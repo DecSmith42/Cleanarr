@@ -1,0 +1,31 @@
+@using Cleanarr.Domain.Scoring
+<MudText Typo="Typo.subtitle2" Class="mt-2">Score breakdown (policy v@(Score.PolicyVersion))</MudText>
+<MudSimpleTable Dense="true">
+    <thead>
+    <tr>
+        <th>Rule</th>
+        <th>Normalized</th>
+        <th>Weight</th>
+        <th>Contribution</th>
+        <th>Explanation</th>
+    </tr>
+    </thead>
+    <tbody>
+    @foreach (var contribution in Score.Contributions)
+    {
+        <tr>
+            <td>@contribution.DisplayName</td>
+            <td>@contribution.NormalizedValue.ToString("0.00")</td>
+            <td>@contribution.Weight.ToString("0.00")</td>
+            <td>@contribution.WeightedContribution.ToString("0.000")</td>
+            <td>@contribution.Explanation</td>
+        </tr>
+    }
+    </tbody>
+</MudSimpleTable>
+
+@code
+{
+    [Parameter][EditorRequired]
+    public required ScoreBreakdown Score { get; set; }
+}

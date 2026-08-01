@@ -1,0 +1,50 @@
+﻿@page "/"
+
+<PageTitle>Overview</PageTitle>
+
+<MudStack Spacing="4">
+    <div>
+        <MudText Typo="Typo.h3" GutterBottom="true">Your media library, under control.</MudText>
+        <MudText Typo="Typo.subtitle1" Color="Color.Secondary">
+            Rank movies and whole TV shows with independent cleanup policies and preview storage recommendations.
+        </MudText>
+    </div>
+
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+        Cleanarr is in early development. Storage recommendations are preview-only. Radarr movies and whole Sonarr
+        series can be deleted only through separate, explicit confirmed actions.
+    </MudAlert>
+
+    <MudGrid>
+        <MudItem xs="12" md="4">
+            <MudPaper Class="pa-6" Height="100%">
+                <MudIcon Icon="@Icons.Material.Filled.Hub" Color="Color.Primary" Size="Size.Large" aria-hidden="true"/>
+                <MudText Typo="Typo.h5" Class="mt-3" GutterBottom="true">Connect</MudText>
+                <MudText>
+                    Combine Radarr and Sonarr inventory with Tautulli activity and TMDb metadata.
+                </MudText>
+            </MudPaper>
+        </MudItem>
+        <MudItem xs="12" md="4">
+            <MudPaper Class="pa-6" Height="100%">
+                <MudIcon Icon="@Icons.Material.Filled.Leaderboard" Color="Color.Primary" Size="Size.Large"
+                         aria-hidden="true"/>
+                <MudText Typo="Typo.h5" Class="mt-3" GutterBottom="true">Rank</MudText>
+                <MudText>
+                    Review Movie ranking and TV ranking with separate policies, explanations, and protection rules.
+                </MudText>
+            </MudPaper>
+        </MudItem>
+        <MudItem xs="12" md="4">
+            <MudPaper Class="pa-6" Height="100%">
+                <MudIcon Icon="@Icons.Material.Filled.DeleteSweep" Color="Color.Primary" Size="Size.Large"
+                         aria-hidden="true"/>
+                <MudText Typo="Typo.h5" Class="mt-3" GutterBottom="true">Clean</MudText>
+                <MudText>
+                    Preview whole-library candidates and projected free space. Whole shows are selected together,
+                    never individual seasons or episodes.
+                </MudText>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+</MudStack>

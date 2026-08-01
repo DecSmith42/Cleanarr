@@ -1,0 +1,297 @@
+namespace Cleanarr.Persistence.Entities;
+
+public sealed class TvPolicyEntity
+{
+    public int Version { get; set; }
+
+    public DateTimeOffset CreatedUtc { get; set; }
+
+    public bool ProtectContinuingSeries { get; set; }
+
+    public long LatestAiringGracePeriodTicks { get; set; }
+
+    public long RecentlyAddedGracePeriodTicks { get; set; }
+
+    public long WatchLookbackWindowTicks { get; set; }
+
+    public long DataFreshnessThresholdTicks { get; set; }
+
+    public long StorageMeasurementFreshnessThresholdTicks { get; set; }
+
+    public long FreeSpaceBufferBytes { get; set; }
+
+    public int MinimumVoteCountForRatingConfidence { get; set; }
+
+    public int EpisodePlaysNormalizationCap { get; set; }
+
+    public int DistinctViewersNormalizationCap { get; set; }
+
+    public double NoPlaysNormalizedValue { get; set; }
+
+    public long MaxTimeSinceLastWatchedForNormalizationTicks { get; set; }
+
+    public long MaxTimeSinceAddedForNormalizationTicks { get; set; }
+
+    public long StorageImpactNormalizationCapBytes { get; set; }
+
+    public List<TvRuleWeightEntity> RuleWeights { get; set; } = [];
+}
+
+public sealed class TvRuleWeightEntity
+{
+    public int PolicyVersion { get; set; }
+
+    public string RuleId { get; set; } = string.Empty;
+
+    public string DisplayName { get; set; } = string.Empty;
+
+    public int Position { get; set; }
+
+    public double Weight { get; set; }
+
+    public bool IsEnabled { get; set; }
+}
+
+public sealed class TvProtectionEntity
+{
+    public Guid Id { get; set; }
+
+    public string Kind { get; set; } = string.Empty;
+
+    public int ExternalId { get; set; }
+
+    public string? Role { get; set; }
+
+    public string DisplayLabel { get; set; } = string.Empty;
+
+    public bool IsActive { get; set; }
+
+    public DateTimeOffset CreatedUtc { get; set; }
+
+    public DateTimeOffset UpdatedUtc { get; set; }
+}
+
+public sealed class TvRunEntity
+{
+    public long Sequence { get; set; }
+
+    public Guid Id { get; set; }
+
+    public DateTimeOffset StartedUtc { get; set; }
+
+    public DateTimeOffset? CompletedUtc { get; set; }
+
+    public string Status { get; set; } = string.Empty;
+
+    public int PolicyVersion { get; set; }
+
+    public long? StorageFreeBytes { get; set; }
+
+    public long? StorageTotalBytes { get; set; }
+
+    public DateTimeOffset? StorageAsOfUtc { get; set; }
+
+    public int? RecommendationItemCount { get; set; }
+
+    public long? RecommendationTotalReclaimedBytes { get; set; }
+
+    public List<TvRunFailureEntity> Failures { get; set; } = [];
+
+    public List<TvSnapshotEntity> Snapshots { get; set; } = [];
+}
+
+public sealed class TvRunFailureEntity
+{
+    public Guid RunId { get; set; }
+
+    public int Position { get; set; }
+
+    public string Source { get; set; } = string.Empty;
+
+    public string ErrorMessage { get; set; } = string.Empty;
+
+    public DateTimeOffset OccurredUtc { get; set; }
+}
+
+public sealed class TvSnapshotEntity
+{
+    public Guid RunId { get; set; }
+
+    public int SonarrId { get; set; }
+
+    public int Position { get; set; }
+
+    public int? TvdbId { get; set; }
+
+    public int? TmdbId { get; set; }
+
+    public string? ImdbId { get; set; }
+
+    public string Title { get; set; } = string.Empty;
+
+    public int Year { get; set; }
+
+    public string Lifecycle { get; set; } = string.Empty;
+
+    public bool InventoryComplete { get; set; } = true;
+
+    public int StoredFileCount { get; set; }
+
+    public int StoredEpisodeCount { get; set; }
+
+    public long StoredBytes { get; set; }
+
+    public DateTimeOffset? LatestAiredUtc { get; set; }
+
+    public DateTimeOffset? LatestAddedUtc { get; set; }
+
+    public int? EpisodePlays { get; set; }
+
+    public int? DistinctViewers { get; set; }
+
+    public DateTimeOffset? LastWatchedUtc { get; set; }
+
+    public double? AudienceRating { get; set; }
+
+    public int? AudienceVotes { get; set; }
+
+    public int PolicyVersion { get; set; }
+
+    public DateTimeOffset EvaluatedUtc { get; set; }
+
+    public DateTimeOffset? WatchWindowStartUtc { get; set; }
+
+    public bool IsEligible { get; set; }
+
+    public bool IsProtected { get; set; }
+
+    public double? TotalScore { get; set; }
+
+    public List<TvSnapshotFindingEntity> Findings { get; set; } = [];
+
+    public List<TvSnapshotContributionEntity> Contributions { get; set; } = [];
+
+    public List<TvSnapshotCreditEntity> Credits { get; set; } = [];
+
+    public List<TvSnapshotTimestampEntity> SourceTimestamps { get; set; } = [];
+}
+
+public sealed class TvSnapshotFindingEntity
+{
+    public Guid RunId { get; set; }
+
+    public int SonarrId { get; set; }
+
+    public string Stage { get; set; } = string.Empty;
+
+    public int Position { get; set; }
+
+    public string Code { get; set; } = string.Empty;
+
+    public string Message { get; set; } = string.Empty;
+}
+
+public sealed class TvSnapshotContributionEntity
+{
+    public Guid RunId { get; set; }
+
+    public int SonarrId { get; set; }
+
+    public int Position { get; set; }
+
+    public string RuleId { get; set; } = string.Empty;
+
+    public string DisplayName { get; set; } = string.Empty;
+
+    public double NormalizedValue { get; set; }
+
+    public double Weight { get; set; }
+
+    public double WeightedValue { get; set; }
+
+    public string Explanation { get; set; } = string.Empty;
+}
+
+public sealed class TvSnapshotCreditEntity
+{
+    public Guid RunId { get; set; }
+
+    public int SonarrId { get; set; }
+
+    public int Position { get; set; }
+
+    public int PersonId { get; set; }
+
+    public string Name { get; set; } = string.Empty;
+
+    public string Role { get; set; } = string.Empty;
+}
+
+public sealed class TvSnapshotTimestampEntity
+{
+    public Guid RunId { get; set; }
+
+    public int SonarrId { get; set; }
+
+    public string Source { get; set; } = string.Empty;
+
+    public DateTimeOffset AsOfUtc { get; set; }
+}
+
+public sealed class TvIdentityMappingEntity
+{
+    public string SourceInstance { get; set; } = string.Empty;
+
+    public string SourceKey { get; set; } = string.Empty;
+
+    public int SonarrId { get; set; }
+
+    public int? TvdbId { get; set; }
+
+    public int TmdbId { get; set; }
+
+    public DateTimeOffset ValidatedUtc { get; set; }
+}
+
+public sealed class TvMetadataEntity
+{
+    public int TmdbId { get; set; }
+
+    public int? TvdbId { get; set; }
+
+    public string? ImdbId { get; set; }
+
+    public double? AudienceRating { get; set; }
+
+    public int? AudienceVotes { get; set; }
+
+    public DateTimeOffset FetchedUtc { get; set; }
+
+    public List<TvMetadataCreditEntity> Credits { get; set; } = [];
+
+    public List<TvMetadataCompanyEntity> Companies { get; set; } = [];
+}
+
+public sealed class TvMetadataCreditEntity
+{
+    public int TmdbId { get; set; }
+
+    public int Position { get; set; }
+
+    public int PersonId { get; set; }
+
+    public string Name { get; set; } = string.Empty;
+
+    public string Role { get; set; } = string.Empty;
+}
+
+public sealed class TvMetadataCompanyEntity
+{
+    public int TmdbId { get; set; }
+
+    public int Position { get; set; }
+
+    public int CompanyId { get; set; }
+
+    public string Name { get; set; } = string.Empty;
+}

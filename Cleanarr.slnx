@@ -1,0 +1,23 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Cleanarr.Application/Cleanarr.Application.csproj" />
+    <Project Path="src/Cleanarr.Domain/Cleanarr.Domain.csproj" />
+    <Project Path="src/Cleanarr.E2EHost/Cleanarr.E2EHost.csproj" />
+    <Project Path="src/Cleanarr.Persistence/Cleanarr.Persistence.csproj" />
+    <Project Path="src/Cleanarr.Plex/Cleanarr.Plex.csproj" />
+    <Project Path="src/Cleanarr.Radarr/Cleanarr.Radarr.csproj" />
+    <Project Path="src/Cleanarr.Sonarr/Cleanarr.Sonarr.csproj" />
+    <Project Path="src/Cleanarr.Tautulli/Cleanarr.Tautulli.csproj" />
+    <Project Path="src/Cleanarr.Tmdb/Cleanarr.Tmdb.csproj" />
+    <Project Path="src/Cleanarr/Cleanarr.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Cleanarr.Application.Tests/Cleanarr.Application.Tests.csproj" />
+    <Project Path="tests/Cleanarr.Domain.Tests/Cleanarr.Domain.Tests.csproj" />
+    <Project Path="tests/Cleanarr.E2E.Tests/Cleanarr.E2E.Tests.csproj" />
+    <Project Path="tests/Cleanarr.E2EHost.Tests/Cleanarr.E2EHost.Tests.csproj" />
+    <Project Path="tests/Cleanarr.Integrations.Tests/Cleanarr.Integrations.Tests.csproj" />
+    <Project Path="tests/Cleanarr.Persistence.Tests/Cleanarr.Persistence.Tests.csproj" />
+  </Folder>
+  <Project Path="_atom/_atom.csproj" />
+</Solution>

@@ -1,0 +1,106 @@
+using Cleanarr.Application.Television;
+
+namespace Cleanarr.Application.DependencyInjection;
+
+/// <summary>
+///     Registers the Cleanarr application/orchestration layer: deterministic domain evaluators and scoring
+///     rules, integration-to-domain gathering and mapping, cross-service identity correlation, the ranking
+///     workflow, the storage-recommendation workflow, the scheduled/manual run scheduler, and the UI query
+///     surface. The host is responsible for registering the persistence layer, the integration clients
+///     (Radarr, Tautulli, TMDb), an <see cref="IStorageMeasurementProvider" />, and for calling this method.
+/// </summary>
+public static class ApplicationServiceCollectionExtensions
+{
+    public static IServiceCollection AddCleanarrApplication(
+        this IServiceCollection services,
+        Action<CleanarrApplicationOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        var options = new CleanarrApplicationOptions();
+        configure?.Invoke(options);
+
+        services.TryAddSingleton<IClock, SystemClock>();
+        services.TryAddSingleton<IRankingProgressReporter, RankingProgressTracker>();
+        services.TryAddSingleton<ITvRankingProgressReporter, TvRankingProgressTracker>();
+        services.TryAddSingleton<ITvStorageMeasurementProvider, NullTvStorageMeasurementProvider>();
+        services.AddScoped<ISonarrInventoryProvider, SonarrInventoryProvider>();
+        services.AddScoped<ITvMetadataProvider, TvMetadataProvider>();
+        services.AddScoped<ITvWatchAggregator, TvWatchAggregator>();
+        services.AddScoped<ITvRankingInputGatherer, TvRankingInputGatherer>();
+        services.AddScoped<ITvRankingWorkflow, TvRankingWorkflow>();
+        services.AddScoped<ITvRankingQueryService, TvRankingQueryService>();
+        services.AddScoped<ITvRankingSettingsService, TvRankingSettingsService>();
+        services.AddScoped<ITvStorageRecommendationWorkflow, TvStorageRecommendationWorkflow>();
+        services.AddScoped<ISonarrSeriesManagementService, SonarrSeriesManagementService>();
+
+        AddScoringRules(services);
+        services.TryAddSingleton<IScoreAggregator, ScoreAggregator>();
+        services.TryAddSingleton<IEligibilityEvaluator, EligibilityEvaluator>();
+        services.TryAddSingleton<IProtectionEvaluator, ProtectionEvaluator>();
+        services.TryAddSingleton<IStorageRecommendationSelector, StorageRecommendationSelector>();
+        services.AddScoped<IMovieProtectionEvaluator, MovieProtectionEvaluator>();
+
+        // Correlation and inventory (scoped so each run fetches a single, consistent Radarr snapshot).
+        services.AddScoped<IRadarrInventoryProvider, RadarrInventoryProvider>();
+        services.AddScoped<IRadarrImportListProvider, RadarrImportListProvider>();
+        services.AddScoped<IKnownMovieCatalog, RadarrKnownMovieCatalog>();
+        services.AddScoped<IRadarrMovieManagementService, RadarrMovieManagementService>();
+
+        services.AddScoped<IMovieIdentityCorrelator>(sp => new TautulliMovieIdentityCorrelator(
+            sp.GetRequiredService<ITautulliClient>(),
+            sp.GetRequiredService<IMovieIdentityMappingCache>(),
+            sp.GetRequiredService<IKnownMovieCatalog>(),
+            sp.GetRequiredService<IClock>(),
+            options.CorrelationCacheFreshnessThreshold));
+
+        services.AddScoped<ITautulliWatchAggregator, TautulliWatchAggregator>();
+
+        services.AddScoped<ITmdbMovieMetadataProvider>(sp => new TmdbMovieMetadataProvider(
+            sp.GetRequiredService<ITmdbClient>(),
+            sp.GetRequiredService<ITmdbMovieMetadataCache>(),
+            sp.GetRequiredService<IClock>(),
+            options.TmdbMetadataCacheFreshnessThreshold,
+            sp.GetRequiredService<ILogger<TmdbMovieMetadataProvider>>()));
+
+        services.AddScoped<IRankingInputGatherer>(sp => new RankingInputGatherer(
+            sp.GetRequiredService<IRadarrInventoryProvider>(),
+            sp.GetRequiredService<IRadarrImportListProvider>(),
+            sp.GetRequiredService<ITautulliWatchAggregator>(),
+            sp.GetRequiredService<ITmdbMovieMetadataProvider>(),
+            options.DebugItemLimit,
+            sp.GetRequiredService<IRankingProgressReporter>()));
+
+        // Safe default until the host supplies a real storage measurement source.
+        services.TryAddSingleton<IStorageMeasurementProvider, NullStorageMeasurementProvider>();
+
+        services.AddScoped<IRankingWorkflow, RankingWorkflow>();
+        services.AddScoped<IStorageRecommendationWorkflow, StorageRecommendationWorkflow>();
+        services.AddScoped<IRankingQueryService, RankingQueryService>();
+        services.AddScoped<IRankingSettingsService, RankingSettingsService>();
+
+        services.AddSingleton(new RankingSchedulerOptions
+        {
+            Interval = options.ScheduleInterval,
+            RunOnStartup = options.RunOnStartup,
+        });
+
+        services.AddSingleton(options);
+        services.AddSingleton<RankingScheduler>();
+        services.AddSingleton<IRankingScheduler>(sp => sp.GetRequiredService<RankingScheduler>());
+        services.AddHostedService(sp => sp.GetRequiredService<RankingScheduler>());
+
+        return services;
+    }
+
+    private static void AddScoringRules(IServiceCollection services) =>
+        services.TryAddEnumerable([
+            ServiceDescriptor.Singleton<IScoringRule, CriticRatingScoringRule>(),
+            ServiceDescriptor.Singleton<IScoringRule, AudienceRatingScoringRule>(),
+            ServiceDescriptor.Singleton<IScoringRule, TimeSinceLastWatchedScoringRule>(),
+            ServiceDescriptor.Singleton<IScoringRule, TotalPlaysScoringRule>(),
+            ServiceDescriptor.Singleton<IScoringRule, DistinctViewersScoringRule>(),
+            ServiceDescriptor.Singleton<IScoringRule, TimeSinceAddedScoringRule>(),
+            ServiceDescriptor.Singleton<IScoringRule, StorageImpactScoringRule>(),
+        ]);
+}

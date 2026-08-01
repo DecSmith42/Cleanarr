@@ -1,0 +1,10 @@
+global using System.Net;
+global using System.Text;
+global using System.Text.Json;
+global using Cleanarr.Plex;
+global using Cleanarr.Radarr;
+global using Cleanarr.Sonarr;
+global using Cleanarr.Tautulli;
+global using Cleanarr.Tmdb;
+global using Microsoft.Extensions.DependencyInjection;
+global using Microsoft.Extensions.Options;

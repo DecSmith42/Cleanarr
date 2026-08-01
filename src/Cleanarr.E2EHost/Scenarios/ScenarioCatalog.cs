@@ -1,0 +1,368 @@
+namespace Cleanarr.E2EHost.Scenarios;
+
+/// <summary>
+///     Builds the fully-populated <see cref="ScenarioDefinition" /> for each <see cref="E2EScenario" />.
+///     Every scenario is pinned to a fixed UTC instant, uses only deterministic in-memory fake clients
+///     (<see cref="Cleanarr.E2EHost.Fakes" />), and seeds through application/persistence interfaces via
+///     <see cref="ScenarioSeeder" /> - never through direct SQL. No real library titles, credentials, or
+///     user data are used anywhere in this catalog.
+/// </summary>
+internal static class ScenarioCatalog
+{
+    /// <summary>The fixed instant every scenario is pinned to, so runs are byte-for-byte reproducible.</summary>
+    public static readonly DateTimeOffset FixedUtcNow = new(2024, 6, 15, 12, 0, 0, TimeSpan.Zero);
+
+    private static readonly IReadOnlyDictionary<int, TautulliMovieMetadata> EmptyMetadata =
+        new Dictionary<int, TautulliMovieMetadata>();
+
+    private static readonly IReadOnlyDictionary<int, TmdbMovieCredits> EmptyCredits =
+        new Dictionary<int, TmdbMovieCredits>();
+
+    private static readonly IReadOnlyDictionary<int, TmdbMovieDetails> EmptyDetails =
+        new Dictionary<int, TmdbMovieDetails>();
+
+    public static ScenarioDefinition Create(E2EScenario scenario) =>
+        TvScenarioFixture.Configure(scenario switch
+        {
+            E2EScenario.Populated => CreatePopulated(),
+            E2EScenario.Empty => CreateEmpty(),
+            E2EScenario.ProtectedIncomplete => CreateProtectedIncomplete(),
+            E2EScenario.IntegrationErrors => CreateIntegrationErrors(),
+            E2EScenario.Loading => CreateLoading(),
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, "Unknown E2E scenario."),
+        });
+
+    private static ScenarioDefinition CreatePopulated()
+    {
+        var utcNow = FixedUtcNow;
+        var longAgo = utcNow.AddYears(-2);
+
+        var movies = new[]
+        {
+            MovieBuilder.Create( // Healthy baseline: released long ago, watched moderately, scored and rankable.
+                100_001,
+                "Harbor Signal",
+                2021,
+                true,
+                7_200_000_000,
+                longAgo,
+                longAgo,
+                68m,
+                audienceScore: 6.8m),
+            MovieBuilder.Create( // Never watched: highest cleanup priority once ranked.
+                100_002,
+                "Silent Foundry",
+                2020,
+                true,
+                9_800_000_000,
+                longAgo,
+                longAgo,
+                54m,
+                audienceScore: 5.5m),
+            MovieBuilder.Create( // Manually protected via a configured protection rule (seeded below).
+                100_003,
+                "Nocturne Atlas",
+                2019,
+                true,
+                8_100_000_000,
+                longAgo,
+                longAgo,
+                71m,
+                audienceScore: 7.2m),
+            MovieBuilder.Create( // Protected: recently added, still inside the recently-added grace period.
+                100_004,
+                "Harbor Lights",
+                2024,
+                true,
+                6_400_000_000,
+                longAgo,
+                utcNow.AddDays(-4),
+                60m,
+                audienceScore: 6.1m),
+            MovieBuilder.Create( // Protected: recently released, still inside the post-release grace period.
+                100_005,
+                "Glass Meridian",
+                2024,
+                true,
+                5_600_000_000,
+                utcNow.AddDays(-4),
+                longAgo,
+                58m,
+                audienceScore: 5.9m),
+            MovieBuilder.Create( // Ineligible: monitored but no file has been imported yet.
+                100_006,
+                "Paper Orbit",
+                2023,
+                false,
+                0,
+                longAgo,
+                longAgo,
+                63m,
+                audienceScore: 6.3m),
+            MovieBuilder.Create( // Ineligible: not released yet (future digital release date).
+                100_007,
+                "Quiet Horizon",
+                2025,
+                false,
+                0,
+                utcNow.AddDays(45),
+                utcNow.AddDays(-1)),
+        };
+
+        var (history, metadataByRatingKey) = BuildWatchFixtures((movies[0], 500_001, 5, 3, utcNow.AddDays(-30)),
+            (movies[1], 500_002, 0, 0, null),
+            (movies[2], 500_003, 8, 4, utcNow.AddDays(-10)),
+            (movies[3], 500_004, 1, 1, utcNow.AddDays(-2)),
+            (movies[4], 500_005, 2, 2, utcNow.AddDays(-3)));
+
+        var (credits, details) = BuildTmdbFixtures(movies);
+
+        return new()
+        {
+            Scenario = E2EScenario.Populated,
+            UtcNow = utcNow,
+            RadarrClient = new FakeRadarrClient(movies,
+                SyntheticServices.HealthyRadarrStatus(utcNow),
+                importListMovies:
+                [
+                    new()
+                    {
+                        TmdbId = 100_001,
+                        Lists = [1],
+                    },
+                ]),
+            SonarrClient = new FakeSonarrClient(SyntheticServices.HealthySonarrStatus(utcNow)),
+            PlexClient = new FakePlexClient(SyntheticServices.HealthyPlexIdentity()),
+            TautulliClient =
+                new FakeTautulliClient(SyntheticServices.HealthyTautulliInfo(), history, metadataByRatingKey),
+            TmdbClient = new FakeTmdbClient(credits, details),
+            StorageMeasurementProvider = new FakeStorageMeasurementProvider(new()
+            {
+                FreeBytes = 100_000_000_000,
+                TotalBytes = 4_000_000_000_000,
+                AsOfUtc = utcNow,
+            }),
+            SeedAsync = async (services, cancellationToken) =>
+            {
+                // A buffer larger than the free space above forces the recommendation selector to
+                // actually pick candidates, instead of trivially reporting the buffer already met.
+                await ScenarioSeeder
+                    .SeedScoringPolicyAsync(services,
+                        TimeSpan.FromDays(14),
+                        TimeSpan.FromDays(14),
+                        TimeSpan.FromDays(14),
+                        300_000_000_000,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+
+                await ScenarioSeeder
+                    .AddProtectionRuleAsync(services,
+                        ProtectionReason.Manual,
+                        "100003",
+                        "Manually protected synthetic title",
+                        null,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+
+                await ScenarioSeeder
+                    .RunRankingWorkflowAsync(services, cancellationToken)
+                    .ConfigureAwait(false);
+            },
+        };
+    }
+
+    private static ScenarioDefinition CreateEmpty()
+    {
+        var utcNow = FixedUtcNow;
+
+        return new()
+        {
+            Scenario = E2EScenario.Empty,
+            UtcNow = utcNow,
+            RadarrClient = new FakeRadarrClient([], SyntheticServices.HealthyRadarrStatus(utcNow)),
+            SonarrClient = new FakeSonarrClient(SyntheticServices.HealthySonarrStatus(utcNow)),
+            PlexClient = new FakePlexClient(SyntheticServices.HealthyPlexIdentity()),
+            TautulliClient = new FakeTautulliClient(SyntheticServices.HealthyTautulliInfo(), [], EmptyMetadata),
+            TmdbClient = new FakeTmdbClient(EmptyCredits, EmptyDetails),
+            StorageMeasurementProvider = new FakeStorageMeasurementProvider(new()
+            {
+                FreeBytes = 2_000_000_000_000,
+                TotalBytes = 4_000_000_000_000,
+                AsOfUtc = utcNow,
+            }),
+            SeedAsync = (services, cancellationToken) =>
+                ScenarioSeeder.RunRankingWorkflowAsync(services, cancellationToken),
+        };
+    }
+
+    private static ScenarioDefinition CreateProtectedIncomplete()
+    {
+        var utcNow = FixedUtcNow;
+        var longAgo = utcNow.AddYears(-2);
+
+        // Radarr-side movies mirroring the seven candidates ScenarioSeeder.SeedProtectedIncompleteAsync
+        // builds directly against the domain evaluators, so /radarr lists the same synthetic titles the
+        // ranking page's protected/incomplete rows refer to.
+        var movies = new[]
+        {
+            MovieBuilder.Create(300_001, "Cinder Vale", 2018, true, 6_500_000_000, longAgo, longAgo),
+            MovieBuilder.Create(300_002, "Amber Relay", 2024, true, 6_500_000_000, utcNow.AddDays(-2), longAgo),
+            MovieBuilder.Create(300_003, "Driftwood Chorus", 2017, false, 0, longAgo, longAgo),
+            MovieBuilder.Create(300_004, "Lantern Ferry", 2016, true, 6_500_000_000, longAgo, longAgo),
+            MovieBuilder.Create(300_005, "Marrow Static", 2019, true, 6_500_000_000, longAgo, longAgo),
+            MovieBuilder.Create(300_006, "Copper Refrain", 2015, true, 6_500_000_000, longAgo, longAgo),
+            MovieBuilder.Create(300_007, "Ivory Static", 2014, true, 6_500_000_000, longAgo, longAgo),
+        };
+
+        var (credits, details) = BuildTmdbFixtures(movies);
+
+        return new()
+        {
+            Scenario = E2EScenario.ProtectedIncomplete,
+            UtcNow = utcNow,
+            RadarrClient = new FakeRadarrClient(movies, SyntheticServices.HealthyRadarrStatus(utcNow)),
+            SonarrClient = new FakeSonarrClient(SyntheticServices.HealthySonarrStatus(utcNow)),
+            PlexClient = new FakePlexClient(SyntheticServices.HealthyPlexIdentity()),
+            TautulliClient = new FakeTautulliClient(SyntheticServices.HealthyTautulliInfo(), [], EmptyMetadata),
+            TmdbClient = new FakeTmdbClient(credits, details),
+            StorageMeasurementProvider = new FakeStorageMeasurementProvider(new()
+            {
+                FreeBytes = 500_000_000_000,
+                TotalBytes = 4_000_000_000_000,
+                AsOfUtc = utcNow,
+            }),
+            // The ranking snapshots for this scenario are built directly against the eligibility/
+            // protection/scoring evaluators (see ScenarioSeeder.SeedProtectedIncompleteAsync's doc
+            // comment for why), not produced by running the real ranking workflow.
+            SeedAsync = ScenarioSeeder.SeedProtectedIncompleteAsync,
+        };
+    }
+
+    private static ScenarioDefinition CreateIntegrationErrors()
+    {
+        var utcNow = FixedUtcNow;
+        var longAgo = utcNow.AddYears(-2);
+
+        var movies = new[]
+        {
+            MovieBuilder.Create(500_001, "Threadbare Compass", 2020, true, 6_000_000_000, longAgo, longAgo),
+            MovieBuilder.Create(500_002, "Salt Line Echo", 2019, true, 6_000_000_000, longAgo, longAgo),
+            MovieBuilder.Create(500_003, "Vellum District", 2021, true, 6_000_000_000, longAgo, longAgo),
+        };
+
+        return new()
+        {
+            Scenario = E2EScenario.IntegrationErrors,
+            UtcNow = utcNow,
+            // Radarr's inventory call succeeds (the ranking workflow needs it to proceed at all) but its
+            // status probe fails independently, matching the "each integration fails independently" rule.
+            RadarrClient = new FakeRadarrClient(movies,
+                SyntheticServices.HealthyRadarrStatus(utcNow),
+                new HttpRequestException("Synthetic E2E failure: Radarr status probe unreachable.")),
+            SonarrClient = new FakeSonarrClient(SyntheticServices.HealthySonarrStatus(utcNow),
+                new HttpRequestException("Synthetic E2E failure: Sonarr status probe unreachable.")),
+            PlexClient = new FakePlexClient(SyntheticServices.HealthyPlexIdentity(),
+                new HttpRequestException("Synthetic E2E failure: Plex identity probe unreachable.")),
+            TautulliClient = new FakeTautulliClient(SyntheticServices.HealthyTautulliInfo(),
+                [],
+                EmptyMetadata,
+                new HttpRequestException("Synthetic E2E failure: Tautulli status probe unreachable."),
+                new HttpRequestException("Synthetic E2E failure: Tautulli history request failed.")),
+            TmdbClient = new FakeTmdbClient(EmptyCredits,
+                EmptyDetails,
+                new HttpRequestException("Synthetic E2E failure: TMDb credits request failed."),
+                new HttpRequestException("Synthetic E2E failure: TMDb details request failed.")),
+            StorageMeasurementProvider = new FakeStorageMeasurementProvider(new()
+            {
+                FreeBytes = 500_000_000_000,
+                TotalBytes = 4_000_000_000_000,
+                AsOfUtc = utcNow,
+            }),
+            // Runs the real workflow: Radarr inventory still loads, but Tautulli/TMDb failures are
+            // recorded as independent per-source failures on the completed run rather than aborting it,
+            // and every movie ends up protected for missing watch data since Tautulli is unavailable.
+            SeedAsync = (services, cancellationToken) =>
+                ScenarioSeeder.RunRankingWorkflowAsync(services, cancellationToken),
+        };
+    }
+
+    private static ScenarioDefinition CreateLoading()
+    {
+        var utcNow = FixedUtcNow;
+        var longAgo = utcNow.AddYears(-2);
+        var delay = TimeSpan.FromSeconds(4);
+
+        var movies = new[]
+        {
+            MovieBuilder.Create(700_001, "Tidewater Ledger", 2022, true, 6_000_000_000, longAgo, longAgo),
+            MovieBuilder.Create(700_002, "Ferrous Bloom", 2021, true, 6_000_000_000, longAgo, longAgo),
+            MovieBuilder.Create(700_003, "Ashgrove Transit", 2020, true, 6_000_000_000, longAgo, longAgo),
+        };
+
+        var (history, metadataByRatingKey) = BuildWatchFixtures((movies[0], 900_001, 3, 2, utcNow.AddDays(-15)),
+            (movies[1], 900_002, 1, 1, utcNow.AddDays(-60)),
+            (movies[2], 900_003, 0, 0, null));
+
+        var (credits, details) = BuildTmdbFixtures(movies);
+
+        return new()
+        {
+            Scenario = E2EScenario.Loading,
+            UtcNow = utcNow,
+            RadarrClient = new FakeRadarrClient(movies, SyntheticServices.HealthyRadarrStatus(utcNow), delay: delay),
+            SonarrClient = new FakeSonarrClient(SyntheticServices.HealthySonarrStatus(utcNow), delay: delay),
+            PlexClient = new FakePlexClient(SyntheticServices.HealthyPlexIdentity(), delay: delay),
+            TautulliClient = new FakeTautulliClient(SyntheticServices.HealthyTautulliInfo(),
+                history,
+                metadataByRatingKey,
+                delay: delay),
+            TmdbClient = new FakeTmdbClient(credits, details, delay: delay),
+            StorageMeasurementProvider = new FakeStorageMeasurementProvider(new()
+            {
+                FreeBytes = 800_000_000_000,
+                TotalBytes = 4_000_000_000_000,
+                AsOfUtc = utcNow,
+            }),
+            // Deliberately does not run the ranking workflow: the host starts with no prior run so
+            // every page/manual "run now" observably passes through its in-progress/loading state
+            // against the artificially delayed fakes above.
+            SeedAsync = (_, _) => Task.CompletedTask,
+        };
+    }
+
+    private static (List<TautulliHistoryRecord> History, Dictionary<int, TautulliMovieMetadata> MetadataByRatingKey)
+        BuildWatchFixtures(
+            params (RadarrMovie Movie, int RatingKey, int Plays, int Viewers, DateTimeOffset? LastWatchedUtc)[] entries)
+    {
+        var history = new List<TautulliHistoryRecord>();
+        var metadataByRatingKey = new Dictionary<int, TautulliMovieMetadata>();
+
+        foreach (var entry in entries)
+        {
+            history.AddRange(TautulliFixture.BuildHistory(entry.Movie,
+                entry.RatingKey,
+                entry.Plays,
+                entry.Viewers,
+                entry.LastWatchedUtc));
+
+            metadataByRatingKey[entry.RatingKey] = TautulliFixture.BuildMetadata(entry.Movie, entry.RatingKey);
+        }
+
+        return (history, metadataByRatingKey);
+    }
+
+    private static (Dictionary<int, TmdbMovieCredits> Credits, Dictionary<int, TmdbMovieDetails> Details)
+        BuildTmdbFixtures(IReadOnlyList<RadarrMovie> movies)
+    {
+        var credits = new Dictionary<int, TmdbMovieCredits>();
+        var details = new Dictionary<int, TmdbMovieDetails>();
+
+        foreach (var movie in movies)
+        {
+            credits[movie.TmdbId] = TmdbFixture.BuildCredits(movie);
+            details[movie.TmdbId] = TmdbFixture.BuildDetails(movie);
+        }
+
+        return (credits, details);
+    }
+}

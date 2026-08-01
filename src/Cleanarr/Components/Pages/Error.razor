@@ -1,0 +1,37 @@
+﻿@page "/Error"
+
+<PageTitle>Error</PageTitle>
+
+<MudStack Spacing="3">
+    <MudText Typo="Typo.h3" Color="Color.Error">Something went wrong</MudText>
+    <MudAlert Severity="Severity.Error">
+        An error occurred while processing your request.
+    </MudAlert>
+
+    @if (ShowRequestId)
+    {
+        <MudText>
+            <strong>Request ID:</strong> <code>@RequestId</code>
+        </MudText>
+    }
+
+    <MudText Typo="Typo.h5">Development mode</MudText>
+    <MudText>
+        The Development environment displays detailed error information and must not be enabled in deployed
+        applications.
+        For local debugging, set <code>ASPNETCORE_ENVIRONMENT</code> to <code>Development</code> and restart the app.
+    </MudText>
+</MudStack>
+
+@code
+{
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? RequestId { get; set; }
+
+    private bool ShowRequestId => !string.IsNullOrEmpty(RequestId);
+
+    protected override void OnInitialized() =>
+        RequestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

@@ -1,0 +1,21 @@
+namespace Cleanarr.Application.Ranking;
+
+/// <summary>
+///     A single movie prepared for a ranking run: its resolved cross-service identity correlation, the
+///     application-owned scoring input mapped from every reachable integration, and the per-source
+///     timestamps the data was retrieved at. <see cref="Input" /> is always present for a correlated
+///     candidate; it is only null for an unresolved identity, which is handled conservatively as a
+///     protection veto rather than being scored.
+/// </summary>
+public sealed record RankingCandidate
+{
+    public required MovieIdentityCorrelation Correlation { get; init; }
+
+    public required string MovieTitle { get; init; }
+
+    public required int ReleaseYear { get; init; }
+
+    public MovieScoringInput? Input { get; init; }
+
+    public required IReadOnlyDictionary<string, DateTimeOffset?> SourceDataTimestamps { get; init; }
+}

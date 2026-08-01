@@ -1,0 +1,40 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <meta name="color-scheme" content="light dark"/>
+    <base href="/"/>
+    <ResourcePreloader/>
+    <link rel="stylesheet" href="@Assets["_content/MudBlazor/MudBlazor.min.css"]"/>
+    <link rel="stylesheet" href="@Assets["app.css"]"/>
+    <link rel="stylesheet" href="@Assets["Cleanarr.styles.css"]"/>
+    <style>
+        @@media (prefers-color-scheme: dark) {
+            html {
+                --mud-palette-background: #111318 !important;
+                --mud-palette-surface: #111318 !important;
+                --mud-palette-text-primary: #E2E2E9 !important;
+                --mud-palette-text-secondary: #C4C6D0 !important;
+            }
+
+            html, body {
+                background-color: #111318;
+                color: #E2E2E9;
+            }
+        }
+    </style>
+    <ImportMap/>
+    <link rel="icon" type="image/png" href="favicon.png"/>
+    <HeadOutlet/>
+</head>
+
+<body>
+<Routes @rendermode="InteractiveServer"/>
+<ReconnectModal/>
+<script src="@Assets["_framework/blazor.web.js"]"></script>
+<script src="@Assets["_content/MudBlazor/MudBlazor.min.js"]"></script>
+</body>
+
+</html>

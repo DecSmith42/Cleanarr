@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+    <IsPackable>false</IsPackable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MudBlazor" Version="9.7.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Lets Cleanarr.E2EHost.Tests verify internal test-only members (e.g. the temp DB path used to
+         assert cleanup) without exposing them as part of the public fixture/factory API. -->
+    <InternalsVisibleTo Include="Cleanarr.E2EHost.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Cleanarr\Cleanarr.csproj" />
+    <ProjectReference Include="..\Cleanarr.Application\Cleanarr.Application.csproj" />
+    <ProjectReference Include="..\Cleanarr.Persistence\Cleanarr.Persistence.csproj" />
+    <ProjectReference Include="..\Cleanarr.Plex\Cleanarr.Plex.csproj" />
+    <ProjectReference Include="..\Cleanarr.Radarr\Cleanarr.Radarr.csproj" />
+    <ProjectReference Include="..\Cleanarr.Sonarr\Cleanarr.Sonarr.csproj" />
+    <ProjectReference Include="..\Cleanarr.Tautulli\Cleanarr.Tautulli.csproj" />
+    <ProjectReference Include="..\Cleanarr.Tmdb\Cleanarr.Tmdb.csproj" />
+  </ItemGroup>
+
+</Project>

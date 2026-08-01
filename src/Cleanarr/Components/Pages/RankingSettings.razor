@@ -1,0 +1,463 @@
+@page "/ranking/settings"
+@page "/ranking/movies/settings"
+@using Cleanarr.Application.Scoring
+@rendermode InteractiveServer
+@inject IWebHostEnvironment HostEnvironment
+@inject CleanarrApplicationOptions ApplicationOptions
+@inject IRankingSettingsService SettingsService
+@inject ISnackbar Snackbar
+
+<PageTitle>Movie ranking settings</PageTitle>
+
+<MudStack Spacing="4">
+    <div>
+        <MudText Typo="Typo.h3" GutterBottom="true">Movie ranking settings</MudText>
+        <MudText Color="Color.Secondary">
+            Configure the scoring policy and protection rules used by the next ranking run. Saving the policy always
+            creates a new immutable version so past ranking snapshots remain traceable to the policy that produced them.
+        </MudText>
+        <MudButton Href="/ranking/movies" StartIcon="@Icons.Material.Filled.ArrowBack" Class="mt-2">
+            Movie ranking
+        </MudButton>
+    </div>
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary"/>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_error</MudAlert>
+    }
+
+    @if (HostEnvironment.IsDevelopment())
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" data-testid="debug-ranking-setting">
+            <MudText Typo="Typo.h6">Development debug ranking</MudText>
+            <MudText>
+                @if (ApplicationOptions.DebugItemLimit is { } limit)
+                {
+                    <span>Only the first @limit Radarr movies are ranked.</span>
+                }
+                else
+                {
+                    <span>All Radarr movies are ranked.</span>
+                }
+                Set <code>Ranking:DebugItemLimit</code> to a positive number in Development configuration, then restart
+                the
+                application. This setting is ignored outside Development.
+            </MudText>
+        </MudAlert>
+    }
+
+    <MudPaper Class="pa-4">
+        <div class="d-flex justify-space-between align-center flex-wrap gap-2">
+            <MudText Typo="Typo.h5">Scoring policy</MudText>
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" data-testid="movie-policy-version">
+                Current version: v@(_policyVersion)
+            </MudChip>
+        </div>
+        <MudText Color="Color.Secondary" Class="mb-4">
+            Durations and free-space buffer apply to every rule; individual rules can also be disabled or re-weighted
+            below.
+        </MudText>
+
+        <MudGrid>
+            <MudItem xs="12" sm="6" md="4">
+                <MudNumericField T="double" Label="Post-release grace period (days)"
+                                 @bind-Value="_policyModel.PostReleaseGracePeriodDays" Min="0" Step="1"/>
+            </MudItem>
+            <MudItem xs="12" sm="6" md="4">
+                <MudNumericField T="double" Label="Recently-added grace period (days)"
+                                 @bind-Value="_policyModel.RecentlyAddedGracePeriodDays" Min="0" Step="1"/>
+            </MudItem>
+            <MudItem xs="12" sm="6" md="4">
+                <MudNumericField T="double" Label="Watch lookback window (days)"
+                                 @bind-Value="_policyModel.WatchLookbackWindowDays" Min="1" Step="1"/>
+            </MudItem>
+            <MudItem xs="12" sm="6" md="4">
+                <MudNumericField T="double" Label="Data freshness threshold (days)"
+                                 @bind-Value="_policyModel.DataFreshnessThresholdDays" Min="1" Step="1"/>
+            </MudItem>
+            <MudItem xs="12" sm="6" md="4">
+                <MudNumericField T="double" Label="Free-space buffer (GB)"
+                                 @bind-Value="_policyModel.FreeSpaceBufferGb" Min="0" Step="1"/>
+            </MudItem>
+        </MudGrid>
+
+        <MudSwitch T="bool"
+                   Class="mt-4"
+                   Label="Protect movies on enabled Radarr import lists"
+                   Color="Color.Primary"
+                   @bind-Value="_policyModel.ProtectRadarrListMovies"
+                   data-testid="protect-radarr-list-movies"/>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            When enabled, list membership is a hard veto. If Radarr cannot report list membership, affected movies
+            remain
+            protected rather than being treated as safe cleanup candidates.
+        </MudText>
+
+        <MudText Typo="Typo.h6" Class="mt-6 mb-2">Scoring rules</MudText>
+        <MudTable Items="_policyModel.Rules" Hover="true" Dense="true" aria-label="Scoring rules"
+                  data-testid="scoring-rules-table">
+            <HeaderContent>
+                <MudTh>Rule</MudTh>
+                <MudTh>Enabled</MudTh>
+                <MudTh>Weight</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Rule">@context.DisplayName</MudTd>
+                <MudTd DataLabel="Enabled">
+                    <MudSwitch T="bool" @bind-Value="context.IsEnabled" Color="Color.Primary"/>
+                </MudTd>
+                <MudTd DataLabel="Weight">
+                    <MudNumericField T="double" @bind-Value="context.Weight" Min="0" Step="0.1"
+                                     Disabled="@(!context.IsEnabled)"/>
+                </MudTd>
+            </RowTemplate>
+        </MudTable>
+
+        <MudButton Class="mt-4"
+                   Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Save"
+                   Disabled="@(_loading || _savingPolicy)"
+                   OnClick="@SavePolicyAsync">
+            Save policy
+        </MudButton>
+    </MudPaper>
+
+    <MudPaper Class="pa-4">
+        <MudText Typo="Typo.h5" GutterBottom="true">Protection rules</MudText>
+        <MudText Color="Color.Secondary" Class="mb-4">
+            Active allowlists and overrides are hard vetoes: a matching movie is never ranked for cleanup regardless of
+            its score. Deactivating a rule here does not delete anything from Radarr, Sonarr, or your library.
+        </MudText>
+
+        <MudTable Items="_protectionRules" Hover="true" Dense="true" aria-label="Protection rules"
+                  data-testid="protection-rules-table">
+            <HeaderContent>
+                <MudTh>Type</MudTh>
+                <MudTh>External ID</MudTh>
+                <MudTh>Label</MudTh>
+                <MudTh>Role</MudTh>
+                <MudTh>Updated</MudTh>
+                <MudTh/>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Type">@GetReasonLabel(context.Reason)</MudTd>
+                <MudTd DataLabel="External ID">@context.ExternalId</MudTd>
+                <MudTd DataLabel="Label">@context.DisplayLabel</MudTd>
+                <MudTd DataLabel="Role">@(context.Role ?? "—")</MudTd>
+                <MudTd DataLabel="Updated">@context.UpdatedUtc.ToLocalTime().ToString("g")</MudTd>
+                <MudTd>
+                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Edit"
+                                   OnClick="@(() => EditRule(context))"
+                                   aria-label="@($"Edit rule {context.DisplayLabel}")"
+                                   data-testid="edit-protection-rule"/>
+                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Block" Color="Color.Error"
+                                   OnClick="@(() => DeactivateRuleAsync(context.Id))"
+                                   aria-label="@($"Deactivate rule {context.DisplayLabel}")"
+                                   data-testid="deactivate-protection-rule"/>
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <MudText Class="pa-4" Color="Color.Secondary">No active protection rules.</MudText>
+            </NoRecordsContent>
+        </MudTable>
+
+        <div data-testid="protection-rule-form">
+            <MudText Typo="Typo.h6" Class="mt-6 mb-2">@(_ruleForm.Id == Guid.Empty
+                    ? "Add rule"
+                    : "Edit rule")</MudText>
+
+            @if (!string.IsNullOrWhiteSpace(_ruleError))
+            {
+                <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-2">@_ruleError</MudAlert>
+            }
+
+            <MudGrid>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudSelect T="ProtectionReason" Label="Type" @bind-Value="_ruleForm.Reason">
+                        @foreach (var reason in ManageableReasons)
+                        {
+                            <MudSelectItem T="ProtectionReason" Value="@reason">@GetReasonLabel(reason)</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudTextField T="string" Label="External ID" @bind-Value="_ruleForm.ExternalId"
+                                  HelperText="TMDb movie/person/company ID, or Radarr tag ID"/>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudTextField T="string" Label="Display label" @bind-Value="_ruleForm.DisplayLabel"/>
+                </MudItem>
+                @if (_ruleForm.Reason == ProtectionReason.AllowlistedPerson)
+                {
+                    <MudItem xs="12" sm="6" md="3">
+                        <MudSelect T="CreditRole?" Label="Role" @bind-Value="_ruleForm.Role">
+                            @foreach (var role in Enum.GetValues<CreditRole>())
+                            {
+                                <MudSelectItem T="CreditRole?" Value="@role">@role</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                }
+            </MudGrid>
+
+            <div class="d-flex gap-2 mt-4">
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Primary"
+                           Disabled="_savingRule"
+                           OnClick="@SaveRuleAsync">
+                    @(_ruleForm.Id == Guid.Empty
+                        ? "Add rule"
+                        : "Update rule")
+                </MudButton>
+                @if (_ruleForm.Id != Guid.Empty)
+                {
+                    <MudButton Variant="Variant.Outlined" OnClick="@ResetRuleForm">Cancel edit</MudButton>
+                }
+            </div>
+        </div>
+    </MudPaper>
+</MudStack>
+
+@code
+{
+    private const double BytesPerGigabyte = 1024d * 1024 * 1024;
+
+    private static readonly ProtectionReason[] ManageableReasons = [ProtectionReason.AllowlistedMovie, ProtectionReason.AllowlistedPerson, ProtectionReason.AllowlistedCompany, ProtectionReason.RadarrTag, ProtectionReason.Manual];
+
+    private bool _loading = true;
+    private bool _savingPolicy;
+    private bool _savingRule;
+    private string? _error;
+    private string? _ruleError;
+    private int _policyVersion;
+    private PolicyEditModel _policyModel = new();
+    private IReadOnlyList<ProtectionRuleDefinition> _protectionRules = [];
+    private RuleFormModel _ruleForm = new();
+
+    protected override async Task OnInitializedAsync() =>
+        await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            var overview = await SettingsService.GetScoringPolicyAsync();
+            ApplyPolicy(overview);
+
+            _protectionRules = await SettingsService.GetActiveProtectionRulesAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = $"Unable to load ranking settings: {ex.Message}";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void ApplyPolicy(ScoringPolicyOverview overview)
+    {
+        _policyVersion = overview.Policy.PolicyVersion;
+
+        _policyModel = new()
+        {
+            PostReleaseGracePeriodDays = overview.Policy.PostReleaseGracePeriod.TotalDays,
+            WatchLookbackWindowDays = overview.Policy.WatchLookbackWindow.TotalDays,
+            DataFreshnessThresholdDays = overview.Policy.DataFreshnessThreshold.TotalDays,
+            RecentlyAddedGracePeriodDays = overview.Policy.RecentlyAddedGracePeriod.TotalDays,
+            FreeSpaceBufferGb = overview.Policy.FreeSpaceBufferBytes / BytesPerGigabyte,
+            ProtectRadarrListMovies = overview.Policy.ProtectRadarrListMovies,
+            Rules = overview
+                .RuleCatalog
+                .Zip(overview.RuleSettings,
+                    (entry, setting) => new RuleEditRow
+                    {
+                        RuleId = entry.RuleId,
+                        DisplayName = entry.DisplayName,
+                        IsEnabled = setting.IsEnabled,
+                        Weight = setting.Weight,
+                    })
+                .ToList(),
+        };
+    }
+
+    private async Task SavePolicyAsync()
+    {
+        _savingPolicy = true;
+        _error = null;
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            var update = new ScoringPolicyUpdate
+            {
+                PostReleaseGracePeriod = TimeSpan.FromDays(_policyModel.PostReleaseGracePeriodDays),
+                WatchLookbackWindow = TimeSpan.FromDays(_policyModel.WatchLookbackWindowDays),
+                DataFreshnessThreshold = TimeSpan.FromDays(_policyModel.DataFreshnessThresholdDays),
+                RecentlyAddedGracePeriod = TimeSpan.FromDays(_policyModel.RecentlyAddedGracePeriodDays),
+                FreeSpaceBufferBytes = (long)Math.Round(_policyModel.FreeSpaceBufferGb * BytesPerGigabyte),
+                ProtectRadarrListMovies = _policyModel.ProtectRadarrListMovies,
+                RuleSettings = _policyModel
+                    .Rules
+                    .Select(r => new ScoringRuleSetting
+                    {
+                        RuleId = r.RuleId,
+                        Weight = r.Weight,
+                        IsEnabled = r.IsEnabled,
+                    })
+                    .ToList(),
+            };
+
+            var saved = await SettingsService.SaveScoringPolicyAsync(update);
+            ApplyPolicy(saved);
+            Snackbar.Add($"Scoring policy saved as version {saved.Policy.PolicyVersion}.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            _error = $"Unable to save the scoring policy: {ex.Message}";
+        }
+        finally
+        {
+            _savingPolicy = false;
+        }
+    }
+
+    private void EditRule(ProtectionRuleDefinition rule)
+    {
+        _ruleError = null;
+
+        _ruleForm = new()
+        {
+            Id = rule.Id,
+            Reason = rule.Reason,
+            ExternalId = rule.ExternalId,
+            DisplayLabel = rule.DisplayLabel,
+            Role = rule.Role is not null && Enum.TryParse<CreditRole>(rule.Role, true, out var role)
+                ? role
+                : null,
+        };
+    }
+
+    private void ResetRuleForm()
+    {
+        _ruleError = null;
+        _ruleForm = new();
+    }
+
+    private async Task SaveRuleAsync()
+    {
+        _savingRule = true;
+        _ruleError = null;
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            var input = new ProtectionRuleInput
+            {
+                Id = _ruleForm.Id,
+                Reason = _ruleForm.Reason,
+                ExternalId = _ruleForm.ExternalId,
+                DisplayLabel = _ruleForm.DisplayLabel,
+                Role = _ruleForm.Reason == ProtectionReason.AllowlistedPerson
+                    ? _ruleForm.Role?.ToString()
+                    : null,
+                IsActive = true,
+            };
+
+            await SettingsService.AddOrUpdateProtectionRuleAsync(input);
+            Snackbar.Add("Protection rule saved.", Severity.Success);
+            ResetRuleForm();
+            _protectionRules = await SettingsService.GetActiveProtectionRulesAsync();
+        }
+        catch (Exception ex)
+        {
+            _ruleError = $"Unable to save the protection rule: {ex.Message}";
+        }
+        finally
+        {
+            _savingRule = false;
+        }
+    }
+
+    private async Task DeactivateRuleAsync(Guid id)
+    {
+        _error = null;
+
+        try
+        {
+            await SettingsService.DeactivateProtectionRuleAsync(id);
+            Snackbar.Add("Protection rule deactivated.", Severity.Success);
+            _protectionRules = await SettingsService.GetActiveProtectionRulesAsync();
+
+            if (_ruleForm.Id == id)
+                ResetRuleForm();
+        }
+        catch (Exception ex)
+        {
+            _error = $"Unable to deactivate the protection rule: {ex.Message}";
+        }
+    }
+
+    private static string GetReasonLabel(ProtectionReason reason) =>
+        reason switch
+        {
+            ProtectionReason.AllowlistedMovie => "Movie",
+            ProtectionReason.AllowlistedPerson => "Person",
+            ProtectionReason.AllowlistedCompany => "Company",
+            ProtectionReason.RadarrTag => "Radarr tag",
+            ProtectionReason.Manual => "Manual",
+            _ => reason.ToString(),
+        };
+
+    private sealed class PolicyEditModel
+    {
+        public double PostReleaseGracePeriodDays { get; set; }
+
+        public double WatchLookbackWindowDays { get; set; }
+
+        public double DataFreshnessThresholdDays { get; set; }
+
+        public double RecentlyAddedGracePeriodDays { get; set; }
+
+        public double FreeSpaceBufferGb { get; set; }
+
+        public bool ProtectRadarrListMovies { get; set; } = true;
+
+        public List<RuleEditRow> Rules { get; set; } = [];
+    }
+
+    private sealed class RuleEditRow
+    {
+        public required string RuleId { get; init; }
+
+        public required string DisplayName { get; init; }
+
+        public bool IsEnabled { get; set; }
+
+        public double Weight { get; set; }
+    }
+
+    private sealed class RuleFormModel
+    {
+        public Guid Id { get; init; } = Guid.Empty;
+
+        public ProtectionReason Reason { get; set; } = ProtectionReason.AllowlistedMovie;
+
+        public string ExternalId { get; set; } = string.Empty;
+
+        public string DisplayLabel { get; set; } = string.Empty;
+
+        public CreditRole? Role { get; set; }
+    }
+}

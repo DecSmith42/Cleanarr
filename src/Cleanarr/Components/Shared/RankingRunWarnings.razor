@@ -1,0 +1,33 @@
+@if (Failures.Count > 0)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-3">
+        <MudText Typo="Typo.subtitle2">Independent source failures</MudText>
+        <MudExpansionPanels MultiExpansion="true" Class="mt-2" Elevation="0">
+            @foreach (var failure in Failures)
+            {
+                var details = DetailSelector(failure);
+
+                <MudExpansionPanel Text="@($"{failure.Source}: {failure.ErrorMessage}")"
+                                   Disabled="@(details.Count == 0)"
+                                   data-testid="ranking-run-warning">
+                    @foreach (var detail in details)
+                    {
+                        <MudText Typo="Typo.body2">@detail</MudText>
+                    }
+                    <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2">
+                        Recorded @failure.OccurredUtc.ToLocalTime().ToString("g")
+                    </MudText>
+                </MudExpansionPanel>
+            }
+        </MudExpansionPanels>
+    </MudAlert>
+}
+
+@code
+{
+    [Parameter][EditorRequired]
+    public required IReadOnlyList<RankingRunSourceFailure> Failures { get; set; }
+
+    [Parameter][EditorRequired]
+    public required Func<RankingRunSourceFailure, IReadOnlyList<string>> DetailSelector { get; set; }
+}

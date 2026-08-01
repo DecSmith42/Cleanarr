@@ -1,0 +1,219 @@
+namespace Cleanarr.E2EHost;
+
+/// <summary>
+///     Starts and stops a full, in-process Cleanarr host for a single <see cref="E2EScenario" />: real
+///     Kestrel on an ephemeral loopback port, the production Blazor UI
+///     (<see cref="App" /> and its static assets), production application/persistence
+///     composition, a unique temporary on-disk SQLite database with real EF Core migrations applied,
+///     deterministic fake integration clients, and scheduled ranking work disabled by default. Intended to
+///     be started and stopped in-process by an xUnit test project via <see cref="CleanarrE2EHost" />.
+/// </summary>
+public static class CleanarrE2EHostFactory
+{
+    /// <summary>
+    ///     Builds, migrates, starts, and seeds a Cleanarr host for <paramref name="scenario" />. The
+    ///     returned <see cref="CleanarrE2EHost" /> exposes the bound loopback <see cref="CleanarrE2EHost.BaseAddress" />;
+    ///     disposing it stops Kestrel and guarantees the temporary database is deleted.
+    /// </summary>
+    public static async Task<CleanarrE2EHost> StartAsync(
+        E2EScenario scenario,
+        CancellationToken cancellationToken = default)
+    {
+        var definition = ScenarioCatalog.Create(scenario);
+        var databaseDirectory = Path.Combine(Directory.GetCurrentDirectory(), "artifacts", "e2e-databases");
+        Directory.CreateDirectory(databaseDirectory);
+        var tempDbPath = Path.Combine(databaseDirectory, $"cleanarr-e2e-{Guid.NewGuid():N}.db");
+
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            // Exercise production composition/behavior (no developer exception page, no
+            // environment-specific configuration files) rather than the Development environment.
+            EnvironmentName = Environments.Production,
+        });
+
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        UseBuildTimeStaticWebAssets(builder);
+        builder.Configuration["Telemetry:Enabled"] = "false";
+
+        builder
+            .Services
+            .AddRazorComponents()
+            .AddInteractiveServerComponents();
+
+        builder.Services.AddMudServices();
+
+        // Registered before persistence/application DI so their TryAddSingleton<IClock, SystemClock>
+        // calls no-op and every layer (scoring, protection, migrations audit stamps) agrees on one
+        // fixed "now" for this scenario.
+        builder.Services.AddSingleton<IClock>(new FrozenClock(definition.UtcNow));
+
+        builder.Services.AddSingleton(definition.RadarrClient);
+        builder.Services.AddSingleton(definition.SonarrClient);
+        builder.Services.AddSingleton(definition.PlexClient);
+        builder.Services.AddSingleton(definition.TautulliClient);
+        builder.Services.AddSingleton(definition.TmdbClient);
+        builder.Services.AddSingleton(definition.StorageMeasurementProvider);
+        builder.Services.AddSingleton(definition.TvStorageMeasurementProvider);
+
+        builder.Services.AddCleanarrPersistence($"Data Source={tempDbPath}");
+        builder.Services.AddCleanarrTelemetry(builder.Configuration, builder.Environment);
+
+        builder.Services.AddCleanarrApplication(options =>
+        {
+            // Scheduled work is disabled by default: no run at startup, and an interval far longer
+            // than any test's lifetime so the periodic timer never fires. Bounded well under
+            // PeriodicTimer's ~24.8-day (int32 millisecond) maximum period.
+            options.RunOnStartup = false;
+            options.ScheduleInterval = TimeSpan.FromDays(20);
+        });
+
+        var readiness = new E2EReadinessState();
+        builder.Services.AddSingleton(readiness);
+
+        var app = builder.Build();
+
+        await app
+            .Services
+            .MigrateDatabaseAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        app.UseExceptionHandler("/Error", true);
+        app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+        app.UseAntiforgery();
+
+        // Explicit manifest name: MapStaticAssets()'s parameterless overload resolves the manifest
+        // from Assembly.GetEntryAssembly(), which is "testhost" (not Cleanarr.E2EHost) when this host
+        // is started in-process from an xUnit test, so the default lookup would fail there.
+        app.MapStaticAssets("Cleanarr.E2EHost.staticwebassets.endpoints.json");
+
+        app
+            .MapRazorComponents<App>()
+            .AddInteractiveServerRenderMode();
+
+        app.MapGet(CleanarrE2EHost.ReadinessPath,
+            (E2EReadinessState state) => state.IsReady
+                ? Results.Ok(new E2EReadinessResponse(true, scenario.ToString()))
+                : Results.Json(new E2EReadinessResponse(false, scenario.ToString()),
+                    statusCode: StatusCodes.Status503ServiceUnavailable));
+
+        try
+        {
+            await app
+                .StartAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            var addressesFeature = app
+                                       .Services
+                                       .GetRequiredService<IServer>()
+                                       .Features
+                                       .Get<IServerAddressesFeature>() ??
+                                   throw new InvalidOperationException(
+                                       "The Kestrel server did not report a bound address.");
+
+            var address = addressesFeature.Addresses.FirstOrDefault() ??
+                          throw new InvalidOperationException("The Kestrel server did not bind to any address.");
+
+            var baseAddress = new Uri(address);
+
+            await definition
+                .SeedAsync(app.Services, cancellationToken)
+                .ConfigureAwait(false);
+
+            readiness.MarkReady();
+
+            return new(app, scenario, baseAddress, tempDbPath);
+        }
+        catch
+        {
+            await StopAndCleanupAsync(app, tempDbPath)
+                .ConfigureAwait(false);
+
+            throw;
+        }
+    }
+
+    /// <summary>
+    ///     Points the web root at the build-time static web assets manifest.
+    /// </summary>
+    /// <remarks>
+    ///     The host deliberately runs as <see cref="Environments.Production" />, and the default host builder only
+    ///     loads <c>*.staticwebassets.runtime.json</c> in Development. Without it there is no <c>wwwroot</c> on disk
+    ///     next to a non-published build, so <c>MapStaticAssets</c> would resolve every endpoint to a missing file and
+    ///     the browser would receive empty responses for the application stylesheet, MudBlazor's bundle, and collocated
+    ///     component scripts. The manifest is also resolved explicitly rather than through
+    ///     <c>UseStaticWebAssets()</c>'s default lookup, because that lookup keys off the entry assembly name, which is
+    ///     <c>testhost</c> when this host is started in-process from an xUnit test.
+    /// </remarks>
+    private static void UseBuildTimeStaticWebAssets(WebApplicationBuilder builder)
+    {
+        var manifestPath = Path.Combine(AppContext.BaseDirectory, "Cleanarr.E2EHost.staticwebassets.runtime.json");
+
+        if (!File.Exists(manifestPath))
+            // A published layout has a real wwwroot directory and no runtime manifest; nothing to do.
+            return;
+
+        builder.WebHost.UseSetting(WebHostDefaults.StaticWebAssetsKey, manifestPath);
+        builder.WebHost.UseStaticWebAssets();
+    }
+
+    /// <summary>Stops Kestrel, disposes the host, and guarantees the temporary SQLite database is removed.</summary>
+    internal static async Task StopAndCleanupAsync(WebApplication app, string tempDbPath)
+    {
+        try
+        {
+            await app
+                .StopAsync()
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            await app
+                .DisposeAsync()
+                .ConfigureAwait(false);
+
+            await DeleteTempDatabaseAsync(tempDbPath)
+                .ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    ///     Deletes the temporary database file and its WAL/SHM/journal siblings. Clears SQLite's connection
+    ///     pools first, since a pooled connection can otherwise keep a Windows file handle open and fail
+    ///     the delete.
+    /// </summary>
+    private static async Task DeleteTempDatabaseAsync(string tempDbPath)
+    {
+        SqliteConnection.ClearAllPools();
+
+        var paths = new[] { "", "-wal", "-shm", "-journal" }
+            .Select(suffix => tempDbPath + suffix)
+            .ToArray();
+
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            foreach (var path in paths)
+                try
+                {
+                    if (File.Exists(path))
+                        File.Delete(path);
+                }
+                catch (IOException) when (attempt < 9) { }
+                catch (UnauthorizedAccessException) when (attempt < 9) { }
+
+            if (paths.All(path => !File.Exists(path)))
+                return;
+
+            SqliteConnection.ClearAllPools();
+
+            await Task
+                .Delay(TimeSpan.FromMilliseconds(50 * (attempt + 1)))
+                .ConfigureAwait(false);
+        }
+
+        var remaining = paths.Where(File.Exists);
+
+        throw new IOException($"Unable to remove E2E database files: {string.Join(", ", remaining)}");
+    }
+}
+
+internal sealed record E2EReadinessResponse(bool Ready, string Scenario);

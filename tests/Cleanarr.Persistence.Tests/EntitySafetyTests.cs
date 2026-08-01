@@ -1,0 +1,88 @@
+namespace Cleanarr.Persistence.Tests;
+
+/// <summary>
+///     Guards the persistence layer against accidentally growing a property that would store API
+///     credentials or individual user activity, matching the repository's rule that ranking/audit
+///     records must never hold that data.
+/// </summary>
+public sealed class EntitySafetyTests
+{
+    private static readonly string[] ForbiddenNameFragments =
+    [
+        "apikey", "api_key", "secret", "password", "token", "credential", "username", "authorization",
+    ];
+
+    private static readonly Type[] EntityTypes =
+    [
+        typeof(ScoringPolicyEntity),
+        typeof(ScoringRuleWeightEntity),
+        typeof(ProtectionRuleEntity),
+        typeof(MovieIdentityMappingEntity),
+        typeof(RankingRunEntity),
+        typeof(RankingRunSourceFailureEntity),
+        typeof(RankingSnapshotEntity),
+        typeof(EligibilityFindingEntity),
+        typeof(ProtectionFindingEntity),
+        typeof(SnapshotSourceTimestampEntity),
+        typeof(ScoreContributionEntity),
+        typeof(TvPolicyEntity),
+        typeof(TvRuleWeightEntity),
+        typeof(TvProtectionEntity),
+        typeof(TvRunEntity),
+        typeof(TvRunFailureEntity),
+        typeof(TvSnapshotEntity),
+        typeof(TvSnapshotFindingEntity),
+        typeof(TvSnapshotContributionEntity),
+        typeof(TvSnapshotCreditEntity),
+        typeof(TvSnapshotTimestampEntity),
+        typeof(TvIdentityMappingEntity),
+        typeof(TvMetadataEntity),
+        typeof(TvMetadataCreditEntity),
+        typeof(TvMetadataCompanyEntity),
+    ];
+
+    public static IEnumerable<object[]> EntityTypeCases() =>
+        EntityTypes.Select(t => new object[] { t });
+
+    [Theory]
+    [MemberData(nameof(EntityTypeCases))]
+    public void Entity_HasNoPropertyNamesResemblingSecretsOrCredentials(Type entityType)
+    {
+        var offendingProperties = entityType
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => ForbiddenNameFragments.Any(f => p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)))
+            .Select(p => p.Name)
+            .ToList();
+
+        Assert.True(offendingProperties.Count == 0,
+            $"{entityType.Name} has properties that look like secrets/credentials: {string.Join(", ", offendingProperties)}");
+    }
+
+    [Fact]
+    public void MovieIdentityMappingEntity_HasNoIndividualUserActivityFields()
+    {
+        var forbidden = new[] { "user", "viewer", "watch", "play" };
+
+        var offendingProperties = typeof(MovieIdentityMappingEntity)
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => forbidden.Any(f => p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)))
+            .Select(p => p.Name)
+            .ToList();
+
+        Assert.Empty(offendingProperties);
+    }
+
+    [Fact]
+    public void RankingSnapshotEntity_HasNoIndividualUserActivityFields()
+    {
+        var forbidden = new[] { "userid", "username", "viewername", "playername" };
+
+        var offendingProperties = typeof(RankingSnapshotEntity)
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => forbidden.Any(f => p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)))
+            .Select(p => p.Name)
+            .ToList();
+
+        Assert.Empty(offendingProperties);
+    }
+}

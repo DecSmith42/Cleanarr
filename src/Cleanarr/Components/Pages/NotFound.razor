@@ -1,0 +1,13 @@
+﻿@page "/not-found"
+@layout MainLayout
+
+<PageTitle>Not found</PageTitle>
+
+<MudStack AlignItems="AlignItems.Start" Spacing="3">
+    <MudText Typo="Typo.h3">Page not found</MudText>
+    <MudText>The content you are looking for does not exist.</MudText>
+    <MudButton Href="/" Variant="Variant.Filled" Color="Color.Primary"
+               StartIcon="@Icons.Material.Filled.Home">
+        Return to overview
+    </MudButton>
+</MudStack>

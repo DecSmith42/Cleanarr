@@ -1,0 +1,373 @@
+using Cleanarr.Application.Ranking;
+using Cleanarr.Application.Television;
+using Cleanarr.Domain.Television;
+using Cleanarr.Sonarr;
+using Cleanarr.Tautulli;
+using Cleanarr.Tmdb;
+
+namespace Cleanarr.Application.Tests.Television;
+
+internal static class TvTestData
+{
+    public static readonly DateTimeOffset Now = new(2026, 9, 19, 12, 0, 0, TimeSpan.Zero);
+
+    public static SeriesScoringInput Input(int id = 1) =>
+        new()
+        {
+            Identity = new(id, 100 + id, 200 + id, $"tt{1000 + id}"),
+            Title = $"Synthetic series {id}",
+            Lifecycle = SeriesLifecycle.Ended,
+            SeriesAddedUtc = Now.AddYears(-2),
+            Episodes = [new(1, 1, 1, Now.AddYears(-1), 10)],
+            Files = [new(10, 1000, Now.AddYears(-1))],
+            InventoryComplete = true,
+            IdentityResolved = true,
+            InventoryAsOfUtc = Now,
+            MetadataComplete = true,
+            MetadataAsOfUtc = Now,
+            AudienceRating = 3,
+            AudienceVotes = 500,
+            Watch = new(0, 0, null, Now.AddDays(-365), Now),
+        };
+
+    public static TvRankingItem Item(int id = 1) =>
+        TvMapping.ToItem(new SeriesEvaluator().Evaluate(Input(id), new(), [], Now));
+
+    public static TautulliEpisodeHistoryRecord Row(
+        long id,
+        int key = 50,
+        int user = 1,
+        int daysAgo = 1,
+        string? guid = null,
+        string? grandparentTitle = null) =>
+        new()
+        {
+            RowId = id,
+            GrandparentRatingKey = key,
+            UserId = user,
+            RatingKey = 999,
+            MediaType = "episode",
+            Date = Now
+                .AddDays(-daysAgo)
+                .ToUnixTimeSeconds(),
+            Guid = guid,
+            GrandparentTitle = grandparentTitle,
+        };
+
+    public static TautulliShowMetadata Show(int key = 50, int tmdbId = 201) =>
+        new()
+        {
+            RatingKey = key,
+            MediaType = "show",
+            Guids = [$"tmdb://{tmdbId}"],
+        };
+}
+
+internal sealed class TvMemoryStores : ITvPolicyStore,
+    ITvProtectionStore,
+    ITvRankingStore,
+    ITvMetadataCache,
+    ITvIdentityMappingCache
+{
+    public TvPolicySettings Policy { get; set; } = new();
+
+    public List<TvProtectionRule> Protections { get; } = [];
+
+    public List<RankingRunRecord> Runs { get; } = [];
+
+    public Dictionary<Guid, IReadOnlyList<TvRankingItem>> Snapshots { get; } = [];
+
+    public Dictionary<int, CachedTvMetadata> Metadata { get; } = [];
+
+    public Dictionary<(string, string), TvIdentityMapping> Mappings { get; } = [];
+
+    public Task<TvIdentityMapping?> GetAsync(
+        string sourceInstance,
+        string sourceKey,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Mappings.GetValueOrDefault((sourceInstance, sourceKey)));
+
+    public Task SaveAsync(TvIdentityMapping mapping, CancellationToken cancellationToken = default)
+    {
+        Mappings[(mapping.SourceInstance, mapping.SourceKey)] = mapping;
+
+        return Task.CompletedTask;
+    }
+
+    public Task<CachedTvMetadata?> GetAsync(int tmdbId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Metadata.GetValueOrDefault(tmdbId));
+
+    public Task SaveAsync(CachedTvMetadata metadata, CancellationToken cancellationToken = default)
+    {
+        Metadata[metadata.TmdbId] = metadata;
+
+        return Task.CompletedTask;
+    }
+
+    public Task<TvPolicySettings> GetCurrentAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(Policy);
+
+    public Task<TvPolicySettings> SaveNewVersionAsync(
+        TvPolicySettings policy,
+        CancellationToken cancellationToken = default)
+    {
+        Policy = policy with
+        {
+            PolicyVersion = Policy.PolicyVersion + 1,
+        };
+
+        return Task.FromResult(Policy);
+    }
+
+    public Task<IReadOnlyList<TvProtectionRule>> GetActiveAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<TvProtectionRule>>(Protections
+            .Where(p => p.IsActive)
+            .ToArray());
+
+    public Task<TvProtectionRule> SaveAsync(TvProtectionRule rule, CancellationToken cancellationToken = default)
+    {
+        var saved = rule with
+        {
+            Id = rule.Id == Guid.Empty
+                ? Guid.NewGuid()
+                : rule.Id,
+        };
+
+        Protections.RemoveAll(r => r.Id == saved.Id);
+        Protections.Add(saved);
+
+        return Task.FromResult(saved);
+    }
+
+    public Task DeactivateAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        Protections.RemoveAll(r => r.Id == id);
+
+        return Task.CompletedTask;
+    }
+
+    public Task StartRunAsync(RankingRunRecord run, CancellationToken cancellationToken = default)
+    {
+        Runs.Add(run);
+
+        return Task.CompletedTask;
+    }
+
+    public Task CompleteRunAsync(
+        RankingRunRecord run,
+        IReadOnlyList<TvRankingItem> snapshots,
+        CancellationToken cancellationToken = default)
+    {
+        Runs[Runs.FindIndex(r => r.RunId == run.RunId)] = run;
+        Snapshots[run.RunId] = snapshots;
+
+        return Task.CompletedTask;
+    }
+
+    public Task FailRunAsync(RankingRunRecord run, CancellationToken cancellationToken = default)
+    {
+        Runs[Runs.FindIndex(r => r.RunId == run.RunId)] = run;
+
+        return Task.CompletedTask;
+    }
+
+    public Task<RankingRunRecord?> GetLatestRunAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(Runs.LastOrDefault());
+
+    public Task<RankingRunRecord?> GetLatestCompletedRunAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(Runs.LastOrDefault(r => r.Status == RankingRunStatus.Completed));
+
+    public Task<IReadOnlyList<TvRankingItem>> GetSnapshotsAsync(
+        Guid runId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Snapshots[runId]);
+}
+
+internal sealed class TvTautulliClient : ITautulliClient
+{
+    public IReadOnlyList<TautulliEpisodeHistoryRecord> Rows { get; set; } = [];
+
+    public Dictionary<int, TautulliShowMetadata> Shows { get; } = [];
+
+    public Exception? Failure { get; set; }
+
+    public int MetadataCalls { get; private set; }
+
+    public Task<IReadOnlyList<TautulliEpisodeHistoryRecord>> GetEpisodeHistoryAsync(
+        DateTimeOffset since,
+        CancellationToken cancellationToken = default) =>
+        Failure is null
+            ? Task.FromResult(Rows)
+            : Task.FromException<IReadOnlyList<TautulliEpisodeHistoryRecord>>(Failure);
+
+    public Task<TautulliShowMetadata> GetShowMetadataAsync(int ratingKey, CancellationToken cancellationToken = default)
+    {
+        MetadataCalls++;
+
+        return Shows.TryGetValue(ratingKey, out var show)
+            ? Task.FromResult(show)
+            : Task.FromException<TautulliShowMetadata>(
+                new HttpRequestException("Synthetic show metadata is unavailable."));
+    }
+
+    public Task<TautulliInfo> GetTautulliInfoAsync(CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<TautulliHistoryRecord>> GetMovieHistoryAsync(
+        DateOnly after,
+        DateOnly before,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("TV must never fetch movie history.");
+
+    public Task<TautulliMovieMetadata> GetMovieMetadataAsync(
+        int ratingKey,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("TV must never fetch movie metadata.");
+}
+
+internal sealed class TvSonarrClient : ISonarrClient
+{
+    public IReadOnlyList<SonarrSeries> Series { get; set; } = [];
+
+    public IReadOnlyList<SonarrEpisode> Episodes { get; set; } = [];
+
+    public IReadOnlyList<SonarrEpisodeFile> Files { get; set; } = [];
+
+    public Exception? Failure { get; set; }
+
+    public int? DeletedSeriesId { get; private set; }
+
+    public Task<IReadOnlyList<SonarrSeries>> GetSeriesAsync(CancellationToken cancellationToken = default) =>
+        Failure is null
+            ? Task.FromResult(Series)
+            : Task.FromException<IReadOnlyList<SonarrSeries>>(Failure);
+
+    public Task<IReadOnlyList<SonarrEpisode>> GetEpisodesAsync(
+        int seriesId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Episodes);
+
+    public Task<IReadOnlyList<SonarrEpisodeFile>> GetEpisodeFilesAsync(
+        int seriesId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Files);
+
+    public Task DeleteSeriesAsync(int seriesId, CancellationToken cancellationToken = default)
+    {
+        DeletedSeriesId = seriesId;
+
+        return Task.CompletedTask;
+    }
+
+    public Task<SonarrSystemStatus> GetSystemStatusAsync(CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+}
+
+internal sealed class TvTmdbClient : ITmdbClient
+{
+    public TmdbTvDetails Details { get; set; } = new()
+    {
+        Id = 201,
+        VoteAverage = 4,
+        VoteCount = 100,
+        CreatedBy =
+        [
+            new()
+            {
+                Id = 5,
+                Name = "Creator",
+            },
+        ],
+        ProductionCompanies =
+        [
+            new()
+            {
+                Id = 8,
+                Name = "Company",
+            },
+        ],
+    };
+
+    public TmdbTvExternalIds ExternalIds { get; set; } = new()
+    {
+        Id = 201,
+        TvdbId = 101,
+        ImdbId = "tt1001",
+    };
+
+    public TmdbTvAggregateCredits Credits { get; set; } = new()
+    {
+        Id = 201,
+        Cast =
+        [
+            new()
+            {
+                Id = 6,
+                Name = "Actor",
+            },
+        ],
+        Crew =
+        [
+            new()
+            {
+                Id = 7,
+                Name = "Writer",
+                Department = "Writing",
+                Jobs =
+                [
+                    new()
+                    {
+                        Job = "Story",
+                    },
+                ],
+            },
+        ],
+    };
+
+    public IReadOnlyList<TmdbTvSearchItem> Results { get; set; } =
+    [
+        new()
+        {
+            Id = 201,
+        },
+    ];
+
+    public int DetailsCalls { get; private set; }
+
+    public Task<TmdbTvDetails> GetTvDetailsAsync(int tvId, CancellationToken cancellationToken = default)
+    {
+        DetailsCalls++;
+
+        return Task.FromResult(Details);
+    }
+
+    public Task<TmdbTvExternalIds> GetTvExternalIdsAsync(int tvId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(ExternalIds);
+
+    public Task<TmdbTvAggregateCredits> GetTvAggregateCreditsAsync(
+        int tvId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Credits);
+
+    public Task<IReadOnlyList<TmdbTvSearchItem>> FindTvByTvdbIdAsync(
+        int tvdbId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Results);
+
+    public Task<TmdbMovieSearchResult> SearchMoviesAsync(
+        string query,
+        int page = 1,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    public Task<TmdbMovieDetails> GetMovieDetailsAsync(int movieId, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    public Task<TmdbMovieCredits> GetMovieCreditsAsync(int movieId, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    public Task<TmdbProductionCompany> GetProductionCompanyAsync(
+        int companyId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+}

@@ -1,0 +1,274 @@
+# AGENTS.md
+
+This file is the working guide for coding agents and contributors.
+
+## Product context
+
+Cleanarr is an early-stage ASP.NET Core application that ranks movie and whole-TV-series cleanup candidates. The
+implemented workflows combine Radarr/Sonarr inventory, Tautulli watch activity, TMDb metadata, independent configurable
+scoring and protection rules, persisted ranking snapshots, and preview-only free-space recommendations.
+
+Cleanarr supports explicitly confirmed deletion of selected Radarr movie or whole-series Sonarr records and their media
+files from the ranking pages. Per-season/per-episode deletion, Sonarr import-list protection, Seerr integration,
+automated cleanup execution, deletion audit records, container packaging, and application authentication/authorization
+are not implemented. Keep user-facing claims and tests explicit about that boundary.
+
+## Repository layout
+
+- `Cleanarr.slnx` - solution entry point
+- `src/` - runtime and library projects
+- `src/Cleanarr/` - Blazor web application, composition root, pages, theme, and static assets
+- `src/Cleanarr.Domain/` - eligibility, protection, scoring, recommendation, and time abstractions
+- `src/Cleanarr.Application/` - ranking orchestration, data gathering, correlation, scheduling, and storage workflows
+- `src/Cleanarr.Persistence/` - EF Core SQLite context, repositories, entities, and migrations
+- `src/Cleanarr.Radarr/` - Radarr API client
+- `src/Cleanarr.Sonarr/` - Sonarr API client
+- `src/Cleanarr.Plex/` - Plex API client
+- `src/Cleanarr.Tautulli/` - Tautulli API client
+- `src/Cleanarr.Tmdb/` - TMDb API client
+- `src/Cleanarr.E2EHost/` - in-process browser-test host with synthetic integrations and scenario data
+- `tests/` - test projects
+- `tests/Cleanarr.Domain.Tests/` - deterministic domain tests
+- `tests/Cleanarr.Application.Tests/` - correlation, protection, ranking, scheduling, and storage tests
+- `tests/Cleanarr.Persistence.Tests/` - SQLite persistence tests
+- `tests/Cleanarr.Integrations.Tests/` - simulated-HTTP tests for all implemented clients
+- `tests/Cleanarr.E2EHost.Tests/` - E2E host infrastructure tests
+- `tests/Cleanarr.E2E.Tests/` - Playwright browser tests
+- `_atom/` - C# build automation and generated solution model
+- `.github/workflows/` - CI workflows; Atom-generated workflows come from `_atom\IBuild.cs`
+- `Directory.Build.props` - repository-wide compiler and package settings
+- `global.json` - .NET SDK selection
+- `GitVersion.yml` - version and branch conventions
+
+There is no `Cleanarr.Seerr` project. Treat Seerr as planned until a client and its tests are added.
+
+## Implemented application surfaces
+
+| Route | Behavior |
+|---|---|
+| `/` | Static product overview |
+| `/status` | Independent Radarr, Sonarr, Plex, and Tautulli checks |
+| `/radarr` | Radarr movies with display-only Tautulli watch statistics matched by title/year |
+| `/ranking/movies` | Movie ranking, credits/protection actions, preview recommendations, and confirmed Radarr deletion |
+| `/ranking/movies/settings` | Versioned movie scoring policy and protection-rule editing |
+| `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations, and confirmed Sonarr deletion |
+| `/ranking/tv/settings` | Independent TV policy, normalization caps, and protection-rule editing |
+| `/Error`, `/not-found` | Production error and status-code pages |
+
+TMDb participates in ranking but has no `/status` card. The ranking workflow correlates stable TMDb/IMDb identities; the
+separate `/radarr` display page uses title/year matching.
+`/ranking` and `/ranking/settings` remain aliases for the movie pages.
+
+## Architecture and runtime behavior
+
+- `Cleanarr.Domain` owns deterministic policy decisions and has no UI, persistence, or integration dependencies.
+- `Cleanarr.Application` gathers external data, correlates identities, evaluates policies, schedules work, and returns
+  application-owned models.
+- `Cleanarr.Persistence` stores immutable policy versions, ranking runs, source failures, snapshots, score contributions,
+  eligibility/protection findings, source timestamps, and identity mappings in SQLite.
+- `Cleanarr` registers typed integration clients and application/persistence services. EF Core migrations run at startup.
+- Manual and scheduled rankings share `RankingScheduler`; its semaphore prevents concurrent runs, and overlapping
+  scheduled runs are skipped rather than queued.
+- Manual runs target one library; scheduled cycles run movies and TV sequentially with independent failure boundaries.
+- TV uses dedicated domain/application models and additive persistence tables. Never coerce a series into a movie
+  identity or reuse a movie policy/protection/cache key for TV.
+- `StorageRecommendationWorkflow` withholds recommendations when storage data is missing or stale. It never turns missing
+  data into permission to clean up.
+- Recommendations remain preview-only. The Radarr and Sonarr management services revalidate stable identities before
+  explicitly confirmed deletion requests remove manager records and files; there is no automated cleanup execution.
+
+Do not bypass these project boundaries by passing integration DTOs into domain logic, querying EF Core directly from
+components, or moving policy decisions into Razor pages.
+
+## Technology and build settings
+
+- .NET 10 (`global.json`)
+- C# 14
+- ASP.NET Core with Blazor Interactive Server
+- MudBlazor 9
+- Entity Framework Core with SQLite
+- Nullable reference types and implicit usings enabled
+- Warnings treated as errors
+
+Use the SDK selected by `global.json`. Do not lower compiler strictness, broadly suppress warnings, or disable nullable
+analysis to work around an issue. Follow `.editorconfig`.
+
+## Commands
+
+Run commands from the repository root:
+
+```powershell
+dotnet restore
+dotnet build Cleanarr.slnx
+dotnet test Cleanarr.slnx
+dotnet run --project src\Cleanarr\Cleanarr.csproj
+```
+
+Run a focused suite with its project:
+
+```powershell
+dotnet test tests\Cleanarr.Domain.Tests\Cleanarr.Domain.Tests.csproj
+dotnet test tests\Cleanarr.Application.Tests\Cleanarr.Application.Tests.csproj
+dotnet test tests\Cleanarr.Persistence.Tests\Cleanarr.Persistence.Tests.csproj
+dotnet test tests\Cleanarr.Integrations.Tests\Cleanarr.Integrations.Tests.csproj
+dotnet test tests\Cleanarr.E2EHost.Tests\Cleanarr.E2EHost.Tests.csproj
+```
+
+There is no separate repository lint command. Compiler analyzers and warnings-as-errors are enforced by the build.
+
+## Atom build automation
+
+[Atom](https://invex-games.github.io/atom/README.html) defines build logic in `_atom\IBuild.cs` and Playwright helpers in
+`_atom\IPlaywrightHelper.cs`. Use the optional global tool:
+
+```powershell
+dotnet tool install --global Invex.Atom.Tool
+atom <Target>
+```
+
+The equivalent direct form is:
+
+```powershell
+dotnet run --project _atom\_atom.csproj -- <Target>
+```
+
+Repository-defined targets are:
+
+| Target | Purpose |
+|---|---|
+| `Build` | Publish and stage the web application |
+| `Test` | Run and stage all six test projects |
+| `UiTestHeadless` | Build the E2E project, install Chromium, and run browser tests headlessly |
+| `UiTest` | Build the E2E project, install Chromium, and run browser tests headed |
+| `PushToRelease` | Upload staged application and test artifacts to a GitHub release |
+| `BuildDocs`, `ServeDocs`, `PublishDocs` | Build, serve, or publish DocFX documentation |
+
+Targets are asynchronous C# definitions. Use `DependsOn` for ordering, artifact declarations for inputs/outputs, and pass
+the provided `CancellationToken`. Declare ordinary inputs with `ParamDefinition`, secrets with `SecretDefinition`, and
+requirements with `RequiresParam`/`UsesParam`. Never print secret values.
+
+`IWorkflowBuildDefinition.Workflows` is the source for Atom-generated GitHub workflows. Run `atom gen` after changing it;
+do not hand-edit generated workflow output. Release and documentation publishing require a GitHub token and must not be
+run casually.
+
+## Browser E2E workflow
+
+Run browser tests whenever a change touches Razor components, routes/layouts, MudBlazor theming, static UI assets, or CSS.
+`Cleanarr.E2E.Tests` uses Chromium against `Cleanarr.E2EHost`; scenarios use synthetic integrations and a temporary SQLite
+database, never live Radarr, Sonarr, Plex, Tautulli, or TMDb services.
+
+Atom installs the pinned Chromium revision automatically. There is no separate `InstallPlaywright` target and no
+`scripts\test-ui.ps1` or `scripts\inspect-ui.ps1` workflow.
+
+```powershell
+# Full suite
+atom UiTestHeadless
+
+# Headless scenario
+atom UiTestHeadless --pw-scenario Populated
+
+# Headed scenario
+atom UiTest --pw-scenario Populated --pw-slow-mo-milliseconds 250
+atom UiTest --pw-scenario Empty --pw-inspector true
+```
+
+`--pw-scenario` accepts `Populated`, `Empty`, `ProtectedIncomplete`, `IntegrationErrors`, `Loading`, `Isolated`, or `All`.
+Both targets accept `--pw-configuration`; only `UiTest` consumes `--pw-slow-mo-milliseconds` and `--pw-inspector`. The
+Atom wrapper currently filters by scenario, not an arbitrary xUnit test expression.
+
+Review the generated screenshot, HTML, trace, console/page/request logs, and manifest under
+`artifacts\playwright\<scenario>\<test>_<route>_<viewport>\`. These artifacts are gitignored, must never be committed, and
+are diagnostic captures rather than screenshot baselines. The harness sanitizes secrets, authorization headers, and
+cookies and removes Playwright-owned processes and temporary databases after runs.
+
+## Configuration and security
+
+The application binds `Radarr`, `Sonarr`, `Plex`, `Tautulli`, and `Tmdb` typed options in `Program.cs`. Ranking scheduler
+options come from `Ranking`; free-space measurement comes from `Storage:Path`; persistence uses
+`ConnectionStrings:Cleanarr`.
+TV uses `Storage:TvPath` independently, with no movie-path fallback. An unset path withholds TV recommendations.
+
+- Keep local credentials in user secrets, environment variables, or an appropriate deployment configuration provider.
+- Never commit API keys, tokens, authorization headers, real media paths, titles, or user activity.
+- The web application currently has no authentication or authorization. Do not imply otherwise and do not expose it to an
+  untrusted network.
+- The Atom `Docker` target uses the .NET SDK `PublishContainer` target to package the web application into a container
+  image. No Compose definition exists; do not document Compose deployment as supported.
+
+## Engineering guidelines
+
+- Register services through dependency injection; avoid service location and global mutable state.
+- Use typed options and typed `HttpClient` clients for external services.
+- Keep service API models at integration boundaries and map them to application-owned models.
+- Use asynchronous APIs and accept `CancellationToken` for network, database, and long-running operations.
+- Preserve nullable correctness and prefer explicit domain types over dictionaries, anonymous cross-layer payloads, or
+  type assertions.
+- Use `DateTimeOffset` and explicit UTC handling for release, added, watch, and persistence timestamps.
+- Use MudBlazor components, layout primitives, and theme tokens. Keep providers in `MainLayout.razor`, DI registration in
+  `Program.cs`, and static asset references in `App.razor`.
+- Put shared colors, typography, and defaults in `MudTheme`; add custom CSS only when component parameters and utilities
+  cannot express the requirement. Do not add new Bootstrap usage.
+- Add or update tests for behavior changes. Integration tests must use simulated HTTP and browser tests must use
+  `Cleanarr.E2EHost` fakes.
+
+## Integration rules
+
+- Treat Radarr, Sonarr, Plex, Tautulli, and TMDb as independently unavailable. Preserve successful results and surface
+  clear source-specific failures.
+- Centralize authentication, base URL handling, API versioning, timeouts, rate-limit behavior, and error translation in
+  each client.
+- Keep each client independently reusable; it must not reference the web application or another integration project.
+- Preserve reverse-proxy path prefixes by normalizing base URLs with a trailing slash and using relative API paths without
+  a leading slash.
+- Reject base URLs containing a query or fragment and reject line breaks in header values.
+- Do not log API keys, access tokens, authorization headers, request URIs containing secrets, or sensitive activity data.
+- Tautulli requires its API key in the query string. Keep default `HttpClient` logging disabled and ensure transport
+  exceptions cannot expose the URI.
+- Preserve source service and stable external identifiers when correlating media.
+- Radarr and Sonarr use authenticated `api/v3/system/status` probes. Plex `identity` is public and confirms reachability,
+  not credential validity.
+- Keep status response models strict enough to reject missing required fields rather than accepting default JSON values.
+- `/status` must continue checking Radarr, Sonarr, Plex, and Tautulli independently.
+- Account explicitly for pagination, partial responses, cancellation, and rate limits. Retry only idempotent operations.
+
+## Scoring, eligibility, and protection rules
+
+- Scoring must be deterministic for identical inputs, policy, and clock.
+- Keep rules independently configurable and testable.
+- Record every weighted contribution so the UI can explain the total.
+- Missing, stale, unresolved, or ambiguous data must produce an explicit finding or failure; never treat it as favorable.
+- Keep eligibility, protection, scoring, ranking, and storage selection as separate stages.
+- Protection rules for movies, people/roles, production companies, Radarr tags, and manual entries are hard vetoes.
+- Saving settings creates a new immutable policy version; do not mutate historical runs or snapshots.
+- A Sonarr series is one candidate, including all locally stored episodes and specials. Deduplicate episode-file IDs
+  before summing sizes; never rank individual episodes/seasons or count a multi-episode file more than once.
+- TV continuing protection defaults on. TV release grace uses latest aired episode; added grace and added-age scoring
+  use the later of series-added and latest file-added time. Unknown required dates/status remain blockers.
+- Aggregate ungrouped Tautulli episode history by resolved show identity, deduplicating history row IDs and viewers.
+  Page by the filtered result count. Missing/unresolved/truncated history is not zero plays; zero means no plays in the
+  complete lookback window, not never watched.
+- TVDb, TMDb TV, TMDb movie, and local Sonarr/Plex identifiers are separate namespaces. Reject conflicting identities.
+- TV metadata uses aggregate credits and details' creator data. Apply protection against all fetched credits, not only
+  top-billed people displayed in the UI. TV critic scoring and automatic import-list protection are not implemented.
+- TV and movie storage previews are independent alternatives, not additive savings. Multi-volume allocation is not
+  implemented. TV exposes no deletion actions or Sonarr write APIs.
+
+## Destructive-operation safety
+
+Media deletion is the highest-risk planned behavior.
+
+- Default any new cleanup functionality to preview/dry-run.
+- Keep candidate calculation separate from deletion execution.
+- Require explicit user confirmation unless a deliberate, documented automation policy is enabled.
+- Revalidate candidates, protections, source data, and storage conditions immediately before execution.
+- Use Radarr or Sonarr managed APIs rather than deleting files directly.
+- Make file removal and future-monitoring/exclusion choices explicit.
+- Make retries idempotent so they cannot issue duplicate destructive requests.
+- Audit target, reason, score breakdown, policy version, timestamp, and outcome without exposing secrets.
+- Never convert an integration, correlation, scoring, persistence, or validation failure into permission to delete.
+
+## Documentation
+
+Keep `README.md` user-focused: implemented features, limitations, setup, configuration, and supported workflows. Keep this
+file contributor-focused: architecture, invariants, commands, and safety rules. Clearly label planned behavior and update
+both files when repository-wide commands, architecture, integration support, or safety constraints change.

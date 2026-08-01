@@ -1,0 +1,36 @@
+namespace Cleanarr.E2EHost;
+
+/// <summary>
+///     A named, strongly typed synthetic data scenario the E2E host can be started with. Each scenario is
+///     deterministic (fixed UTC timestamps, stable synthetic identifiers) and never depends on a real
+///     user's library, credentials, or activity.
+/// </summary>
+public enum E2EScenario
+{
+    /// <summary>
+    ///     Healthy services, several Radarr movies, watch activity, ratings, a completed ranking run,
+    ///     storage recommendations, score breakdowns, and an active protection rule.
+    /// </summary>
+    Populated,
+
+    /// <summary>Healthy services with no movies, no ranking snapshots, and no protection rules.</summary>
+    Empty,
+
+    /// <summary>
+    ///     Released/rankable, protected (grace period and manual), ineligible, ambiguously correlated,
+    ///     stale, and missing-data ranking snapshots, each with a visible explanation.
+    /// </summary>
+    ProtectedIncomplete,
+
+    /// <summary>
+    ///     Independent Radarr/Tautulli/TMDb/Plex/Sonarr failures, rendered without crashing unrelated
+    ///     sections of the UI.
+    /// </summary>
+    IntegrationErrors,
+
+    /// <summary>
+    ///     No pre-existing ranking run and artificially delayed (but ultimately successful) integration
+    ///     clients, so loading indicators and disabled controls can be observed deterministically.
+    /// </summary>
+    Loading,
+}

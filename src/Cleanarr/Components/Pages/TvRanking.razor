@@ -1,0 +1,758 @@
+@page "/ranking/tv"
+@rendermode InteractiveServer
+@using Cleanarr.Application.Television
+@implements IDisposable
+@inject ITvRankingQueryService RankingService
+@inject ITvRankingSettingsService SettingsService
+@inject ITvRankingProgressReporter Progress
+@inject ISonarrSeriesManagementService SonarrSeriesManagement
+@inject IJSRuntime JavaScript
+@inject ISnackbar Snackbar
+
+<PageTitle>TV ranking</PageTitle>
+
+<MudStack Spacing="4">
+    <div class="d-flex justify-space-between align-center gap-4 flex-wrap">
+        <div>
+            <MudText Typo="Typo.h3" GutterBottom="true">TV ranking</MudText>
+            <MudText Color="Color.Secondary">
+                Review whole-series cleanup candidates ranked by the current TV scoring policy. Nothing is deleted
+                automatically.
+            </MudText>
+        </div>
+        <MudStack Row="true" Spacing="2">
+            <MudButton Href="/ranking/tv/settings" Variant="Variant.Outlined"
+                       StartIcon="@Icons.Material.Filled.Tune">TV settings
+            </MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                       StartIcon="@Icons.Material.Filled.PlayArrow"
+                       Disabled="@(_loading || _running || Progress.Current is not null)" OnClick="RunAsync">
+                Run ranking now
+            </MudButton>
+        </MudStack>
+    </div>
+
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+        Recommendations are a dry-run report. Deleting a series is a separate, explicit action that requires
+        confirmation and removes its Sonarr record and every locally stored episode file.
+    </MudAlert>
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+        Sonarr import-list protection is not implemented. Use TV series, people, company, tag, or manual protections
+        for shows you want to keep.
+    </MudAlert>
+
+    @if (_loading || _running || Progress.Current is not null)
+    {
+        <MudPaper Class="pa-4" data-testid="tv-ranking-progress">
+            <MudText Typo="Typo.h6">TV ranking in progress</MudText>
+            @{
+                var progress = _progress ?? Progress.Current;
+            }
+            <RankingPhaseProgress Label="@(progress?.PhaseLabel ??
+                                         (_running
+                                             ? "Waiting to start TV ranking..."
+                                             : "Loading TV ranking..."))"
+                                  Phase="@(progress is null
+                                             ? null
+                                             : (int)progress.Phase)"
+                                  TotalPhases="@progress?.TotalPhases"
+                                  CurrentItem="@(progress?.CurrentItem ?? 0)"
+                                  TotalItems="@progress?.TotalItems"/>
+        </MudPaper>
+    }
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_error</MudAlert>
+    }
+    @if (_runError is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_runError</MudAlert>
+    }
+
+    @if (_overview is not null)
+    {
+        <MudPaper Class="pa-4" data-testid="tv-ranking-latest-run">
+            <MudText Typo="Typo.h6" GutterBottom="true">Latest run</MudText>
+            @if (_overview.LatestRun is not { } run)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                    No ranking run has completed yet. Use "Run ranking now" to calculate cleanup candidates.
+                </MudAlert>
+            }
+            else
+            {
+                <MudGrid>
+                    <MudItem xs="12" sm="3">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Status</MudText>
+                        <MudChip T="string" Color="@GetRunStatusColor(run.Status)"
+                                 Size="Size.Small">@run.Status</MudChip>
+                    </MudItem>
+                    <MudItem xs="12" sm="3">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Started</MudText>
+                        <MudText>@FormatDate(run.StartedUtc)</MudText>
+                    </MudItem>
+                    <MudItem xs="12" sm="3">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Completed</MudText>
+                        <MudText>@(run.CompletedUtc is null
+                                ? "Not completed"
+                                : FormatDate(run.CompletedUtc))</MudText>
+                    </MudItem>
+                    <MudItem xs="12" sm="3">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Policy version</MudText>
+                        <MudText>v@(run.PolicyVersion)</MudText>
+                    </MudItem>
+                </MudGrid>
+
+                <RankingRunWarnings Failures="@run.Failures" DetailSelector="@GetFailureDetails"/>
+            }
+            @if (_overview.SnapshotRun is { } snapshotRun && snapshotRun.RunId != _overview.LatestRun?.RunId)
+            {
+                <MudAlert Severity="Severity.Info" Class="mt-2" Variant="Variant.Outlined">
+                    Displaying the last completed TV snapshot from @FormatDate(snapshotRun.StartedUtc),
+                    policy v@(snapshotRun.PolicyVersion), not the latest attempted run.
+                </MudAlert>
+            }
+        </MudPaper>
+
+        <MudPaper Class="pa-4" data-testid="tv-ranking-recommendation">
+            <MudText Typo="Typo.h6" GutterBottom="true">Storage recommendation</MudText>
+            @if (!_overview.Recommendations.IsAvailable)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                    @_overview.Recommendations.UnavailableReason
+                </MudAlert>
+
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+                    TV storage is measured using <code>Storage:TvPath</code>. TV ranking does not require a storage
+                    preview.
+                </MudText>
+            }
+            else
+            {
+                var recommendation = _overview.Recommendations;
+
+                <MudGrid>
+                    <MudItem xs="12" sm="3">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Current free space</MudText>
+                        <MudText>@FormatBytes(recommendation.CurrentFreeBytes)</MudText>
+                    </MudItem>
+                    <MudItem xs="12" sm="3">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Free-space buffer target</MudText>
+                        <MudText>@FormatBytes(recommendation.TargetFreeBytes)</MudText>
+                    </MudItem>
+                    <MudItem xs="12" sm="3">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Projected free space</MudText>
+                        <MudText>@FormatBytes(recommendation.CurrentFreeBytes + recommendation.TotalReclaimedBytes)</MudText>
+                    </MudItem>
+                    <MudItem xs="12" sm="3">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Meets buffer</MudText>
+                        <MudChip T="string" Size="Size.Small"
+                                 Color="@(recommendation.TargetSatisfied
+                                            ? Color.Success
+                                            : Color.Warning)">
+                            @(recommendation.TargetSatisfied
+                                ? "Yes"
+                                : "No")
+                        </MudChip>
+                    </MudItem>
+                </MudGrid>
+
+                <MudText Class="mt-2">
+                    @recommendation.Items.Count selected candidate(s). This is a separate preview, not additional
+                    savings to add to a movie preview on the same volume.
+                </MudText>
+
+                @if (recommendation.Items.Count > 0)
+                {
+                    <MudDivider Class="my-4"/>
+
+                    <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2" Class="flex-wrap">
+                        <MudNumericField T="int"
+                                         Label="Delete through rank"
+                                         Min="1"
+                                         Max="@recommendation.Items.Count"
+                                         Variant="Variant.Outlined"
+                                         @bind-Value="_deleteThroughRank"
+                                         Style="max-width: 12rem"
+                                         data-testid="tv-delete-through-rank"/>
+                        <MudButton Variant="Variant.Filled"
+                                   Color="Color.Error"
+                                   StartIcon="@Icons.Material.Filled.DeleteSweep"
+                                   Disabled="@(_bulkDeleting || _deletingSonarrIds.Count > 0 || !HasBulkDeletionTargets())"
+                                   OnClick="ConfirmDeleteThroughRankAsync">
+                            Delete recommendations
+                        </MudButton>
+                    </MudStack>
+
+                    <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2">
+                        Permanently deletes every recommended series from rank 1 through the selected rank, including
+                        all episode files managed by Sonarr.
+                    </MudText>
+                }
+            }
+        </MudPaper>
+
+        <MudPaper Class="pa-4">
+            <MudText Typo="Typo.h6" GutterBottom="true">Ranking snapshot</MudText>
+            <MudText Color="Color.Secondary" Class="mb-2">
+                Higher scores indicate stronger cleanup candidates. Open a show for its score explanations and
+                protection findings. Watch activity is limited to the recorded lookback window.
+            </MudText>
+            <MudTable Items="_rows" Hover="true" Dense="true" Breakpoint="Breakpoint.Sm" Class="tv-ranking-table"
+                      aria-label="TV ranking snapshot" data-testid="tv-ranking-snapshot-table">
+                <HeaderContent>
+                    <MudTh/>
+                    <MudTh>
+                        <MudTableSortLabel SortBy="new Func<TvRankingItem, object>(s => s.Title)">Series
+                        </MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>Status</MudTh>
+                    <MudTh>
+                        <MudTableSortLabel
+                            SortBy="new Func<TvRankingItem, object>(s => s.TotalScore ?? double.NegativeInfinity)">Score
+                        </MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel
+                            SortBy="new Func<TvRankingItem, object>(s => s.InventoryComplete ? s.StoredBytes : -1L)">
+                            Reclaimable
+                        </MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel SortBy="new Func<TvRankingItem, object>(s => s.EpisodePlays ?? -1)">Episode
+                            plays
+                        </MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel SortBy="new Func<TvRankingItem, object>(s => s.DistinctViewers ?? -1)">
+                            Distinct viewers
+                        </MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel
+                            SortBy="new Func<TvRankingItem, object>(s => s.LastWatchedUtc ?? DateTimeOffset.MinValue)">
+                            Last watched
+                        </MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>Recommended</MudTh>
+                    <MudTh>Actions</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd>
+                        <MudIconButton Size="Size.Small"
+                                       Icon="@(_expanded.Contains(context.SonarrId)
+                                                 ? Icons.Material.Filled.ExpandLess
+                                                 : Icons.Material.Filled.ExpandMore)"
+                                       OnClick="@(() => Toggle(context.SonarrId))"
+                                       aria-label="@($"Series details for {context.Title}")"
+                                       aria-expanded="@_expanded.Contains(context.SonarrId).ToString().ToLowerInvariant()"
+                                       aria-controls="@($"tv-series-details-{context.SonarrId}")"
+                                       data-testid="tv-ranking-row-toggle"/>
+                    </MudTd>
+                    <MudTd DataLabel="Series">
+                        <MudText>@context.Title @(context.Year > 0
+                                                        ? $"({context.Year})"
+                                                        : string.Empty)</MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                            @context.Lifecycle | Sonarr #@context.SonarrId
+                        </MudText>
+                    </MudTd>
+                    <MudTd DataLabel="Status">
+                        <MudChip T="string" Size="Size.Small" Color="@StatusColor(context)">@Status(context)</MudChip>
+                    </MudTd>
+                    <MudTd DataLabel="Score">@(context.TotalScore?.ToString("0.000") ?? "Not scored")</MudTd>
+                    <MudTd DataLabel="Reclaimable">@(context.InventoryComplete
+                            ? FormatBytes(context.StoredBytes)
+                            : "Unknown")</MudTd>
+                    <MudTd DataLabel="Episode plays">@(context.EpisodePlays?.ToString() ?? "Unknown")</MudTd>
+                    <MudTd DataLabel="Distinct viewers">@(context.DistinctViewers?.ToString() ?? "Unknown")</MudTd>
+                    <MudTd DataLabel="Last watched">
+                        @(context.LastWatchedUtc is not null
+                            ? FormatDate(context.LastWatchedUtc)
+                            : context.EpisodePlays == 0
+                                ? "No plays in lookback"
+                                : "Unknown")
+                    </MudTd>
+                    <MudTd DataLabel="Recommended">
+                        @(_ranks.TryGetValue(context.SonarrId, out var rank)
+                            ? $"#{rank}"
+                            : "No")
+                    </MudTd>
+                    <MudTd DataLabel="Actions">
+                        <MudIconButton Size="Size.Small"
+                                       Icon="@Icons.Material.Filled.DeleteForever"
+                                       Color="Color.Error"
+                                       Disabled="@_deletingSonarrIds.Contains(context.SonarrId)"
+                                       OnClick="@(() => ConfirmDeleteAsync(context))"
+                                       aria-label="@($"Delete {SeriesLabel(context)} from Sonarr and delete its files")"
+                                       data-testid="delete-ranking-series"/>
+                    </MudTd>
+                </RowTemplate>
+                <ChildRowContent>
+                    @if (_expanded.Contains(context.SonarrId))
+                    {
+                        <MudTr id="@($"tv-series-details-{context.SonarrId}")" data-testid="tv-ranking-row-details">
+                            <MudTd colspan="10" Class="pa-4 tv-series-details">
+                                <MudStack Spacing="1" Style="min-width: 0; width: 100%;">
+                                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary"
+                                               StartIcon="@Icons.Material.Filled.Shield"
+                                               Disabled="@(_protecting || IsSeriesProtected(context))"
+                                               OnClick="@(() => ProtectSeriesAsync(context))"
+                                               data-testid="protect-ranking-series">
+                                        @(IsSeriesProtected(context)
+                                            ? "Series protected"
+                                            : "Protect series")
+                                    </MudButton>
+                                    <MudText Class="mt-2">
+                                        @if (context.InventoryComplete)
+                                        {
+                                            <span>@context.StoredFileCount stored files covering @context.StoredEpisodeCount episodes.</span>
+                                        }
+                                        else
+                                        {
+                                            <span>Stored file count, episode count, and reclaimable space are unknown.</span>
+                                        }
+                                        TVDb: @(context.TvdbId?.ToString() ?? "Unresolved") |
+                                        TMDb TV: @(context.TmdbId?.ToString() ?? "Unresolved")
+                                    </MudText>
+                                    <MudText Typo="Typo.body2">
+                                        Latest aired: @FormatDate(context.LatestAiredUtc) |
+                                        Latest addition: @FormatDate(context.LatestAddedUtc)
+                                    </MudText>
+                                    <MudText Typo="Typo.body2">
+                                        Audience rating: @(context.AudienceRating?.ToString("0.0") ?? "Unknown") |
+                                        Votes: @(context.AudienceVotes?.ToString() ?? "Unknown")
+                                    </MudText>
+                                    <MudText Typo="Typo.body2">
+                                        Watch
+                                        window: @FormatDate(context.WatchWindowStartUtc) to @FormatDate(context.EvaluatedUtc).
+                                        TV policy v@(context.PolicyVersion).
+                                    </MudText>
+
+                                    @foreach (var finding in context
+                                                      .EligibilityFindings
+                                                      .Concat(context.ProtectionFindings)
+                                                      .Concat(context.ScoringFindings))
+                                    {
+                                        <MudText Typo="Typo.body2"
+                                                 Class="mt-1">@finding.Code: @finding.Message</MudText>
+                                    }
+
+                                    <MudText Typo="Typo.subtitle2" Class="mt-3">Creators and top cast</MudText>
+                                    @if (context.Credits.Count == 0)
+                                    {
+                                        <MudText Typo="Typo.body2">No credit details available.</MudText>
+                                    }
+                                    @foreach (var person in DisplayCredits(context))
+                                    {
+                                        <div class="d-flex align-center gap-2 flex-wrap">
+                                            <MudText Typo="Typo.body2">@person.Name (@person.Role)</MudText>
+                                            <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Shield"
+                                                       Disabled="@(_protecting || IsPersonProtected(person))"
+                                                       OnClick="@(() => ProtectPersonAsync(person))"
+                                                       aria-label="@($"Protect {person.Role} {person.Name}")">
+                                                @(IsPersonProtected(person)
+                                                    ? "Protected"
+                                                    : "Protect")
+                                            </MudButton>
+                                        </div>
+                                    }
+
+                                    @if (context.Contributions.Count > 0)
+                                    {
+                                        <MudText Typo="Typo.subtitle2" Class="mt-3">TV score breakdown</MudText>
+
+                                        <MudSimpleTable Dense="true">
+                                            <thead>
+                                            <tr>
+                                                <th>Rule</th>
+                                                <th>Normalized</th>
+                                                <th>Weight</th>
+                                                <th>Contribution</th>
+                                                <th>Explanation</th>
+                                            </tr>
+                                            </thead>
+                                            <tbody>
+                                            @foreach (var contribution in context.Contributions)
+                                            {
+                                                <tr>
+                                                    <td>@contribution.DisplayName</td>
+                                                    <td>@contribution.NormalizedValue.ToString("0.00")</td>
+                                                    <td>@contribution.Weight.ToString("0.00")</td>
+                                                    <td>@contribution.WeightedValue.ToString("0.000")</td>
+                                                    <td>@contribution.Explanation</td>
+                                                </tr>
+                                            }
+                                            </tbody>
+                                        </MudSimpleTable>
+                                    }
+                                    <MudText Typo="Typo.caption" Class="mt-2">
+                                        Source timestamps - Sonarr: @FormatDate(context.InventoryAsOfUtc);
+                                        Tautulli: @FormatDate(context.WatchAsOfUtc);
+                                        TMDb: @FormatDate(context.MetadataAsOfUtc).
+                                    </MudText>
+                                </MudStack>
+                            </MudTd>
+                        </MudTr>
+                    }
+                </ChildRowContent>
+                <NoRecordsContent>
+                    <MudText Class="pa-4">No TV ranking snapshots are available yet.</MudText>
+                </NoRecordsContent>
+                <PagerContent>
+                    <MudTablePager/>
+                </PagerContent>
+            </MudTable>
+        </MudPaper>
+    }
+</MudStack>
+
+@code
+{
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly HashSet<int> _expanded = [];
+    private readonly Dictionary<int, int> _ranks = [];
+    private TvRankingOverview? _overview;
+    private IReadOnlyList<TvRankingItem> _rows = [];
+    private IReadOnlyList<TvProtectionRule> _protections = [];
+    private TvRankingProgress? _progress;
+    private Task? _progressMonitor;
+    private bool _loading = true;
+    private bool _running;
+    private bool _protecting;
+    private bool _bulkDeleting;
+    private int _deleteThroughRank = 1;
+    private readonly HashSet<int> _deletingSonarrIds = [];
+    private string? _error;
+    private string? _runError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _progress = Progress.Current;
+        _progressMonitor = MonitorProgressAsync();
+        await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        _loading = true;
+        _error = null;
+
+        try
+        {
+            _overview = await RankingService.GetOverviewAsync(_lifetime.Token);
+            _protections = await SettingsService.GetActiveProtectionRulesAsync(_lifetime.Token);
+
+            _rows = _overview
+                .Snapshots
+                .OrderByDescending(s => s.CanRecommend)
+                .ThenByDescending(s => s.TotalScore)
+                .ThenBy(s => s.Title, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            _ranks.Clear();
+
+            for (var index = 0; index < _overview.Recommendations.Items.Count; index++)
+                _ranks[_overview.Recommendations.Items[index].SonarrId] = index + 1;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            _error = $"Unable to load TV ranking: {ex.Message}";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task RunAsync()
+    {
+        _running = true;
+        _runError = null;
+
+        try
+        {
+            await RankingService.TriggerManualRunAsync();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            _runError = $"TV ranking failed: {ex.Message}";
+        }
+        finally
+        {
+            _running = false;
+            _progress = null;
+        }
+
+        if (!_lifetime.IsCancellationRequested)
+            await RefreshAsync();
+    }
+
+    private void Toggle(int id)
+    {
+        if (!_expanded.Add(id))
+            _expanded.Remove(id);
+    }
+
+    private bool IsSeriesProtected(TvRankingItem item) =>
+        _protections.Any(p => (p.Kind == TvProtectionKind.Series && p.ExternalId == item.TvdbId) || (p.Kind == TvProtectionKind.Manual && p.ExternalId == item.SonarrId));
+
+    private bool IsPersonProtected(TvPersonCredit credit) =>
+        _protections.Any(p => p.Kind == TvProtectionKind.Person && p.ExternalId == credit.PersonId && p.Role == credit.Role);
+
+    private Task ProtectSeriesAsync(TvRankingItem item) =>
+        ProtectAsync(new()
+        {
+            Kind = item.TvdbId is > 0
+                ? TvProtectionKind.Series
+                : TvProtectionKind.Manual,
+            ExternalId = item.TvdbId is > 0
+                ? item.TvdbId.Value
+                : item.SonarrId,
+            DisplayLabel = item.Title,
+        });
+
+    private Task ProtectPersonAsync(TvPersonCredit person) =>
+        ProtectAsync(new()
+        {
+            Kind = TvProtectionKind.Person,
+            ExternalId = person.PersonId,
+            Role = person.Role,
+            DisplayLabel = person.Name,
+        });
+
+    private async Task ProtectAsync(TvProtectionRule rule)
+    {
+        _protecting = true;
+        _error = null;
+
+        try
+        {
+            await SettingsService.SaveProtectionRuleAsync(rule, _lifetime.Token);
+            _protections = await SettingsService.GetActiveProtectionRulesAsync(_lifetime.Token);
+            Snackbar.Add("TV protection saved. Run TV ranking again to update the snapshot.", Severity.Success);
+            _overview = await RankingService.GetOverviewAsync(_lifetime.Token);
+            _ranks.Clear();
+
+            for (var index = 0; index < _overview.Recommendations.Items.Count; index++)
+                _ranks[_overview.Recommendations.Items[index].SonarrId] = index + 1;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            _error = $"Unable to save TV protection: {ex.Message}";
+        }
+        finally
+        {
+            _protecting = false;
+        }
+    }
+
+    private static IEnumerable<TvPersonCredit> DisplayCredits(TvRankingItem item) =>
+        item
+            .Credits
+            .Where(c => c.Role == TvCreditRole.Creator)
+            .Concat(item
+                .Credits
+                .Where(c => c.Role == TvCreditRole.Cast)
+                .Take(5));
+
+    private static string Status(TvRankingItem item) =>
+        !item.IsEligible
+            ? "Ineligible"
+            : item.IsProtected
+                ? "Protected"
+                : item.TotalScore is null
+                    ? "Incomplete"
+                    : "Rankable";
+
+    private static Color StatusColor(TvRankingItem item) =>
+        item.CanRecommend
+            ? Color.Success
+            : item.IsProtected
+                ? Color.Info
+                : Color.Warning;
+
+    private static Color GetRunStatusColor(RankingRunStatus status) =>
+        status switch
+        {
+            RankingRunStatus.Completed => Color.Success,
+            RankingRunStatus.Failed => Color.Error,
+            RankingRunStatus.Running => Color.Info,
+            _ => Color.Default,
+        };
+
+    private static string FormatDate(DateTimeOffset? value) =>
+        value
+            ?.ToLocalTime()
+            .ToString("g") ??
+        "Unknown";
+
+    private static string FormatBytes(long? bytes) =>
+        bytes is null
+            ? "Unknown"
+            : $"{bytes.Value / (1024d * 1024 * 1024):N1} GB";
+
+    private async Task MonitorProgressAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_lifetime.Token))
+            {
+                var current = Progress.Current;
+
+                if (current == _progress)
+                    continue;
+
+                var completed = _progress is not null && current is null;
+                _progress = current;
+
+                if (completed && !_running)
+                    await RefreshAsync();
+
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+    }
+
+    private IReadOnlyList<string> GetFailureDetails(RankingRunSourceFailure failure)
+    {
+        if (_overview?.LatestRun is not { } run || _overview.SnapshotRun?.RunId != run.RunId)
+            return [];
+
+        return _overview
+            .Snapshots
+            .Where(item => FailureAffects(failure.Source, item))
+            .Select(SeriesLabel)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static bool FailureAffects(string source, TvRankingItem item) =>
+        source.Equals("TMDb", StringComparison.OrdinalIgnoreCase)
+            ? item.MetadataAsOfUtc is null
+            : source.Equals("Tautulli", StringComparison.OrdinalIgnoreCase)
+                ? item.WatchAsOfUtc is null
+                : source.Equals("Sonarr", StringComparison.OrdinalIgnoreCase) && !item.InventoryComplete;
+
+    private static string SeriesLabel(TvRankingItem item) =>
+        item.Year > 0
+            ? $"{item.Title} ({item.Year})"
+            : item.Title;
+
+    private async Task ConfirmDeleteAsync(TvRankingItem item)
+    {
+        var label = SeriesLabel(item);
+        var confirmed = await JavaScript.InvokeAsync<bool>("confirm", $"Permanently delete {label}? This removes the Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list.");
+
+        if (!confirmed)
+            return;
+
+        _deletingSonarrIds.Add(item.SonarrId);
+
+        try
+        {
+            await SonarrSeriesManagement.DeleteSeriesAsync(item.SonarrId, item.TvdbId, item.TmdbId, CancellationToken.None);
+            RemoveSeries(item.SonarrId);
+            Snackbar.Add($"{label} and its files were deleted from Sonarr.", Severity.Success);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Unable to delete {label}: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _deletingSonarrIds.Remove(item.SonarrId);
+        }
+    }
+
+    private async Task ConfirmDeleteThroughRankAsync()
+    {
+        if (_bulkDeleting)
+            return;
+
+        var targets = _rows
+            .Where(item => _ranks.TryGetValue(item.SonarrId, out var rank) && rank <= _deleteThroughRank)
+            .OrderBy(item => _ranks[item.SonarrId])
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            Snackbar.Add("No remaining recommendations exist within the selected rank.", Severity.Warning);
+
+            return;
+        }
+
+        var highestRank = _ranks[targets[^1].SonarrId];
+        var confirmed = await JavaScript.InvokeAsync<bool>("confirm", $"Permanently delete {targets.Count} recommended series, ranks 1 through {highestRank}? " + "This removes every selected Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list.");
+
+        if (!confirmed)
+            return;
+
+        _bulkDeleting = true;
+        await InvokeAsync(StateHasChanged);
+        var deleted = new List<int>();
+        var failures = new List<string>();
+
+        foreach (var target in targets)
+        {
+            _deletingSonarrIds.Add(target.SonarrId);
+
+            try
+            {
+                await SonarrSeriesManagement.DeleteSeriesAsync(target.SonarrId, target.TvdbId, target.TmdbId, CancellationToken.None);
+                deleted.Add(target.SonarrId);
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                failures.Add($"{SeriesLabel(target)}: {ex.Message}");
+            }
+            finally
+            {
+                _deletingSonarrIds.Remove(target.SonarrId);
+            }
+        }
+
+        foreach (var sonarrId in deleted)
+            RemoveSeries(sonarrId);
+
+        _bulkDeleting = false;
+
+        Snackbar.Add(failures.Count == 0
+                ? $"{deleted.Count} recommended series and their files were deleted from Sonarr."
+                : $"Deleted {deleted.Count} of {targets.Count} recommended series. " + $"{failures.Count} failed: {string.Join("; ", failures)}",
+            failures.Count == 0
+                ? Severity.Success
+                : Severity.Error);
+    }
+
+    private bool HasBulkDeletionTargets() =>
+        _rows.Any(item => _ranks.TryGetValue(item.SonarrId, out var rank) && rank <= _deleteThroughRank);
+
+    private void RemoveSeries(int sonarrId)
+    {
+        _rows = _rows
+            .Where(item => item.SonarrId != sonarrId)
+            .ToList();
+
+        _expanded.Remove(sonarrId);
+        _ranks.Remove(sonarrId);
+    }
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        _ = _progressMonitor;
+    }
+}

@@ -1,0 +1,161 @@
+using System.ComponentModel;
+
+namespace Atom;
+
+internal interface IPlaywrightHelper : IBuildAccessor
+{
+    [ParamDefinition("pw-configuration", "The build configuration to use for browser operations.")]
+    string PlaywrightConfiguration => GetParam(() => PlaywrightConfiguration, "Debug");
+
+    [ParamDefinition("pw-scenario", "The browser test scenario to run.")]
+    string PlaywrightScenario => GetParam(() => PlaywrightScenario, "All");
+
+    [ParamDefinition("pw-slow-mo-milliseconds", "Delay each Playwright operation by this many milliseconds.")]
+    int PlaywrightSlowMoMilliseconds => GetParam(() => PlaywrightSlowMoMilliseconds);
+
+    [ParamDefinition("pw-inspector", "Open the Playwright Inspector during headed inspection.")]
+    bool PlaywrightInspector => GetParam(() => PlaywrightInspector);
+
+    async Task RunPlaywrightTest(bool headed, CancellationToken cancellationToken)
+    {
+        await InstallPlaywright(cancellationToken);
+
+        var startedAt = DateTime.UtcNow;
+
+        var testProject = Projects.Cleanarr_E2E_Tests.Path(RootedFileSystem);
+
+        var filter = BuildTestFilter(PlaywrightScenario);
+        var arguments = $"test {testProject.ToString().Quoted} -c {PlaywrightConfiguration.Quoted}";
+
+        if (!string.IsNullOrEmpty(filter))
+            arguments += $" --filter {filter.Quoted}";
+
+        var environment = new Dictionary<string, string?>
+        {
+            ["CLEANARR_E2E_HEADED"] = headed
+                ? "1"
+                : "0",
+            ["CLEANARR_E2E_SLOWMO_MS"] = headed && PlaywrightSlowMoMilliseconds > 0
+                ? PlaywrightSlowMoMilliseconds.ToString(CultureInfo.InvariantCulture)
+                : "0",
+            ["PWDEBUG"] = headed && PlaywrightInspector
+                ? "1"
+                : string.Empty,
+        };
+
+        try
+        {
+            await ProcessRunner.RunAsync(new("dotnet", arguments)
+                {
+                    WorkingDirectory = RootedFileSystem.CurrentDirectory.Path,
+                    EnvironmentVariables = environment,
+                },
+                cancellationToken);
+        }
+        finally
+        {
+            StopStrayPlaywrightProcesses(startedAt);
+        }
+    }
+
+    private static string BuildTestFilter(string scenario)
+    {
+        var validScenarios = new[]
+        {
+            "Populated", "Empty", "ProtectedIncomplete", "IntegrationErrors", "Loading", "Isolated",
+        };
+
+        var parts = new List<string>();
+
+        if (scenario.Equals("All", StringComparison.OrdinalIgnoreCase)) { }
+        else if (validScenarios.Contains(scenario, StringComparer.OrdinalIgnoreCase))
+        {
+            parts.Add($"FullyQualifiedName~{scenario}");
+        }
+        else
+        {
+            throw new StepFailedException(
+                $"Unknown scenario '{scenario}'. Expected one of: {string.Join(", ", validScenarios)}, All.");
+        }
+
+        return parts.Count == 0
+            ? string.Empty
+            : string.Join("&", parts);
+    }
+
+    private async Task InstallPlaywright(CancellationToken cancellationToken)
+    {
+        var testProject = Projects.Cleanarr_E2E_Tests.Path(RootedFileSystem);
+        var testProjectDirectory = testProject.Parent!;
+
+        await ProcessRunner.RunAsync(
+            new("dotnet", $"build {testProject.ToString().Quoted} -c {PlaywrightConfiguration.Quoted}")
+            {
+                WorkingDirectory = RootedFileSystem.CurrentDirectory.Path,
+                EnvironmentVariables = (Dictionary<string, string?>?)null ?? [],
+            },
+            cancellationToken);
+
+        var playwrightScript = FindPlaywrightScript(testProjectDirectory, PlaywrightConfiguration);
+        var arguments = $"-NoProfile -File {playwrightScript.Quoted} install chromium";
+
+        if (OperatingSystem.IsLinux())
+            arguments += " --with-deps";
+
+        await ProcessRunner.RunAsync(new("pwsh", arguments)
+            {
+                WorkingDirectory = RootedFileSystem.CurrentDirectory.Path,
+                EnvironmentVariables = (Dictionary<string, string?>?)null ?? [],
+            },
+            cancellationToken);
+    }
+
+    private void StopStrayPlaywrightProcesses(DateTime startedAt)
+    {
+        string[] names = ["node", "chrome", "chromium", "msedge"];
+
+        foreach (var name in names)
+        foreach (var process in Process.GetProcessesByName(name))
+            try
+            {
+                if (process.StartTime.ToUniversalTime() < startedAt)
+                    continue;
+
+                var path = process.MainModule?.FileName;
+
+                if (path is null ||
+                    (!path.Contains("\\ms-playwright\\", StringComparison.OrdinalIgnoreCase) &&
+                     !path.Contains("/ms-playwright/", StringComparison.OrdinalIgnoreCase) &&
+                     !path.Contains("\\.playwright\\", StringComparison.OrdinalIgnoreCase) &&
+                     !path.Contains("/.playwright/", StringComparison.OrdinalIgnoreCase)))
+                    continue;
+
+                process.Kill(true);
+
+                Logger.LogWarning("Stopped stray Playwright process {ProcessName} (PID {ProcessId}).",
+                    process.ProcessName,
+                    process.Id);
+            }
+            catch (InvalidOperationException) { }
+            catch (Win32Exception) { }
+    }
+
+    private string FindPlaywrightScript(string testProjectDirectory, string configuration)
+    {
+        var fileSystem = RootedFileSystem.FileSystem;
+        var configurationDirectory = fileSystem.Path.Combine(testProjectDirectory, "bin", configuration);
+
+        if (!fileSystem.Directory.Exists(configurationDirectory))
+            throw new StepFailedException($"No build output found at '{configurationDirectory}'.");
+
+        var script = fileSystem
+            .Directory
+            .EnumerateFiles(configurationDirectory, "playwright.ps1", SearchOption.AllDirectories)
+            .OrderByDescending(fileSystem.File.GetLastWriteTimeUtc)
+            .FirstOrDefault();
+
+        return script ??
+               throw new StepFailedException(
+                   $"Could not find a generated 'playwright.ps1' under '{configurationDirectory}'.");
+    }
+}

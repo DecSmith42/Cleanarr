@@ -1,0 +1,213 @@
+﻿@page "/status"
+@using System.Text.Json
+@rendermode InteractiveServer
+@inject IPlexClient PlexClient
+@inject IRadarrClient RadarrClient
+@inject ISonarrClient SonarrClient
+@inject ITautulliClient TautulliClient
+
+<PageTitle>Service status</PageTitle>
+
+<MudStack Spacing="4">
+    <div class="d-flex justify-space-between align-center gap-4 flex-wrap">
+        <div>
+            <MudText Typo="Typo.h3" GutterBottom="true">Service status</MudText>
+            <MudText Color="Color.Secondary">
+                Check connectivity and basic service identity using the configured development options.
+            </MudText>
+        </div>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Refresh"
+                   Disabled="_loading"
+                   OnClick="@RefreshAsync">
+            Refresh
+        </MudButton>
+    </div>
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary"/>
+    }
+
+    <MudGrid>
+        @foreach (var service in _services)
+        {
+            <MudItem xs="12" md="6" lg="4">
+                <MudCard Class="h-100" data-testid="@($"service-status-{service.Name.ToLowerInvariant()}")">
+                    <MudCardHeader>
+                        <CardHeaderContent>
+                            <MudText Typo="Typo.h6">@service.Name</MudText>
+                            <MudText Typo="Typo.body2" Color="Color.Secondary">@service.Endpoint</MudText>
+                        </CardHeaderContent>
+                        <CardHeaderAvatar>
+                            <MudIcon Icon="@GetStatusIcon(service)"
+                                     Color="@GetStatusColor(service)"
+                                     Size="Size.Medium"
+                                     aria-hidden="true"/>
+                        </CardHeaderAvatar>
+                    </MudCardHeader>
+                    <MudCardContent aria-live="polite">
+                        <MudText Color="@GetStatusColor(service)" Typo="Typo.subtitle2">
+                            @GetStatusLabel(service)
+                        </MudText>
+                        <MudText Class="mt-2">
+                            @GetStatusDetail(service)
+                        </MudText>
+                    </MudCardContent>
+                </MudCard>
+            </MudItem>
+        }
+    </MudGrid>
+
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+        Plex identity endpoints are public and confirm reachability, but do not validate their configured credentials.
+    </MudAlert>
+</MudStack>
+
+@code
+{
+    private readonly List<ServiceStatus> _services = [new("Radarr", "Authenticated system status"), new("Sonarr", "Authenticated system status"), new("Plex", "Server identity"), new("Tautulli", "Authenticated server information")];
+
+    private bool _loading = true;
+
+    protected override async Task OnInitializedAsync() =>
+        await RefreshAsync();
+
+    private async Task RefreshAsync()
+    {
+        _loading = true;
+        SetPending();
+        await InvokeAsync(StateHasChanged);
+
+        var checks = new[] { CheckServiceAsync(_services[0], GetRadarrStatusAsync), CheckServiceAsync(_services[1], GetSonarrStatusAsync), CheckServiceAsync(_services[2], GetPlexStatusAsync), CheckServiceAsync(_services[3], GetTautulliStatusAsync) };
+
+        await Task.WhenAll(checks);
+        _loading = false;
+    }
+
+    private async Task CheckServiceAsync(ServiceStatus service, Func<Task<string>> check)
+    {
+        try
+        {
+            service.MarkHealthy(await check());
+        }
+        catch (HttpRequestException exception)
+        {
+            service.MarkFailed(exception.Message);
+        }
+        catch (InvalidDataException exception)
+        {
+            service.MarkFailed(exception.Message);
+        }
+        catch (InvalidOperationException exception)
+        {
+            service.MarkFailed(exception.Message);
+        }
+        catch (JsonException exception)
+        {
+            service.MarkFailed(exception.Message);
+        }
+        catch (OperationCanceledException)
+        {
+            service.MarkFailed("The request was cancelled.");
+        }
+    }
+
+    private async Task<string> GetRadarrStatusAsync()
+    {
+        var status = await RadarrClient.GetSystemStatusAsync();
+
+        return $"{status.AppName} {status.Version}";
+    }
+
+    private async Task<string> GetSonarrStatusAsync()
+    {
+        var status = await SonarrClient.GetSystemStatusAsync();
+
+        return $"{status.AppName} {status.Version}";
+    }
+
+    private async Task<string> GetPlexStatusAsync()
+    {
+        var identity = await PlexClient.GetIdentityAsync();
+
+        return $"Server {identity.Version} ({identity.MachineIdentifier})";
+    }
+
+    private async Task<string> GetTautulliStatusAsync()
+    {
+        var info = await TautulliClient.GetTautulliInfoAsync();
+
+        return $"{info.TautulliVersion} on {info.TautulliPlatform ?? "unknown platform"}";
+    }
+
+    private void SetPending()
+    {
+        foreach (var service in _services)
+            service.MarkPending();
+    }
+
+    private static Color GetStatusColor(ServiceStatus service) =>
+        service.State switch
+        {
+            ServiceState.Healthy => Color.Success,
+            ServiceState.Failed => Color.Error,
+            _ => Color.Default,
+        };
+
+    private static string GetStatusIcon(ServiceStatus service) =>
+        service.State switch
+        {
+            ServiceState.Healthy => Icons.Material.Filled.CheckCircle,
+            ServiceState.Failed => Icons.Material.Filled.Error,
+            _ => Icons.Material.Filled.HourglassTop,
+        };
+
+    private static string GetStatusLabel(ServiceStatus service) =>
+        service.State switch
+        {
+            ServiceState.Healthy => "Available",
+            ServiceState.Failed => "Unavailable",
+            _ => "Checking",
+        };
+
+    private static string GetStatusDetail(ServiceStatus service) =>
+        service.Detail ?? "Waiting for a response.";
+
+    private enum ServiceState
+    {
+        Pending,
+        Healthy,
+        Failed,
+    }
+
+    private sealed class ServiceStatus(string name, string endpoint)
+    {
+        public string Name { get; } = name;
+
+        public string Endpoint { get; } = endpoint;
+
+        public ServiceState State { get; private set; } = ServiceState.Pending;
+
+        public string? Detail { get; private set; }
+
+        public void MarkPending()
+        {
+            State = ServiceState.Pending;
+            Detail = null;
+        }
+
+        public void MarkHealthy(string detail)
+        {
+            State = ServiceState.Healthy;
+            Detail = detail;
+        }
+
+        public void MarkFailed(string detail)
+        {
+            State = ServiceState.Failed;
+            Detail = detail;
+        }
+    }
+}

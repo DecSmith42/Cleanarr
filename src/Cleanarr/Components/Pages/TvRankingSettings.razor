@@ -1,0 +1,547 @@
+@page "/ranking/tv/settings"
+@rendermode InteractiveServer
+@using Cleanarr.Application.Television
+@implements IDisposable
+@inject ITvRankingSettingsService SettingsService
+@inject ISnackbar Snackbar
+@inject IWebHostEnvironment HostEnvironment
+@inject CleanarrApplicationOptions ApplicationOptions
+
+<PageTitle>TV ranking settings</PageTitle>
+
+<MudStack Spacing="4">
+    <div>
+        <MudText Typo="Typo.h3" GutterBottom="true">TV ranking settings</MudText>
+        <MudText Color="Color.Secondary">
+            TV policies and protections are independent of movies. Saving a policy creates a new immutable TV version;
+            historical snapshots remain unchanged.
+        </MudText>
+        <MudButton Href="/ranking/tv" StartIcon="@Icons.Material.Filled.ArrowBack" Class="mt-2">TV ranking</MudButton>
+    </div>
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+        Recommendations are preview-only. All rules apply to the whole series, including its locally stored specials.
+        Episode plays count individual plays; viewers are deduplicated across the series. No critic rating is inferred.
+    </MudAlert>
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+        Sonarr import-list protection is not supported. Configure explicit protections below for shows you want to keep.
+        TV free-space previews require a separately configured <code>Storage:TvPath</code>.
+    </MudAlert>
+    @if (HostEnvironment.IsDevelopment())
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" data-testid="tv-debug-ranking-setting">
+            @if (ApplicationOptions.TvDebugItemLimit is { } limit)
+            {
+                <span>Only the first @limit Sonarr series are ranked.</span>
+            }
+            else
+            {
+                <span>All Sonarr series are ranked.</span>
+            }
+            Set <code>Ranking:TvDebugItemLimit</code> to a positive number in Development configuration and restart.
+            This limit is ignored outside Development and is separate from the movie limit.
+        </MudAlert>
+    }
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary"/>
+    }
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_error</MudAlert>
+    }
+
+    @if (_policy is not null)
+    {
+        <MudPaper Class="pa-4">
+            <div class="d-flex justify-space-between align-center flex-wrap gap-2">
+                <MudText Typo="Typo.h5">TV scoring policy</MudText>
+                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" data-testid="tv-policy-version">
+                    Current version: v@(_policy.PolicyVersion)
+                </MudChip>
+            </div>
+            <MudForm @ref="_policyForm">
+                <MudSwitch T="bool" @bind-Value="_model.ProtectContinuingSeries" Color="Color.Primary"
+                           Label="Protect continuing shows" data-testid="protect-continuing-series"/>
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
+                    Disabling this veto permits continuing shows to be considered, but never bypasses recent episode,
+                    missing-data, or explicit protections. Unknown lifecycle status remains a blocker.
+                </MudText>
+                <MudGrid>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="double" Label="Latest-airing grace period (days)"
+                                         @bind-Value="_model.LatestAiringGraceDays" Min="0" Step="1" Required="true"/>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="double" Label="Recently-added grace period (days)"
+                                         @bind-Value="_model.RecentlyAddedGraceDays" Min="0" Step="1" Required="true"/>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="double" Label="Watch lookback window (days)"
+                                         @bind-Value="_model.WatchLookbackDays" Min="1" Step="1" Required="true"/>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="double" Label="Data freshness threshold (days)"
+                                         @bind-Value="_model.DataFreshnessDays" Min="1" Step="1" Required="true"/>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="double" Label="Storage freshness threshold (hours)"
+                                         @bind-Value="_model.StorageFreshnessHours" Min="0.01" Step="1"
+                                         Required="true"/>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="double" Label="Free-space buffer (GiB)"
+                                         @bind-Value="_model.FreeSpaceBufferGib" Min="0" Step="1" Format="0.###"
+                                         Required="true"/>
+                    </MudItem>
+                </MudGrid>
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+                    Airing grace starts at the latest aired episode. Added grace and added-age scoring use the later
+                    of the series-added date and latest episode-file addition.
+                </MudText>
+
+                <MudText Typo="Typo.h6" Class="mt-6 mb-2">TV scoring rules</MudText>
+                <MudTable Items="_model.Rules" Hover="true" Dense="true" aria-label="TV scoring rules"
+                          data-testid="tv-scoring-rules-table">
+                    <HeaderContent>
+                        <MudTh>Rule</MudTh>
+                        <MudTh>Enabled</MudTh>
+                        <MudTh>Weight</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd DataLabel="Rule">@context.DisplayName</MudTd>
+                        <MudTd DataLabel="Enabled">
+                            <MudSwitch T="bool" @bind-Value="context.IsEnabled" Color="Color.Primary"
+                                       aria-label="@($"Enable {context.DisplayName}")"/>
+                        </MudTd>
+                        <MudTd DataLabel="Weight">
+                            <MudNumericField T="double" @bind-Value="context.Weight" Min="0" Step="0.1"
+                                             Disabled="@(!context.IsEnabled)" Required="true"
+                                             aria-label="@($"{context.DisplayName} weight")"/>
+                        </MudTd>
+                    </RowTemplate>
+                </MudTable>
+
+                <MudText Typo="Typo.h6" Class="mt-6 mb-2">TV normalization</MudText>
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
+                    Caps bound each rule's influence. These values only affect TV; changing them does not alter movies.
+                </MudText>
+                <MudGrid>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="int" Label="Episode plays cap" @bind-Value="_model.EpisodePlaysCap"
+                                         Min="1" Required="true"/>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="int" Label="Distinct viewers cap" @bind-Value="_model.DistinctViewersCap"
+                                         Min="1" Required="true"/>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="int" Label="Votes for full rating confidence"
+                                         @bind-Value="_model.VoteConfidence"
+                                         Min="1" Required="true"/>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="double" Label="Watch recency cap (days)"
+                                         @bind-Value="_model.WatchRecencyCapDays"
+                                         Min="1" Step="1" Required="true"/>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="double" Label="Latest-addition age cap (days)"
+                                         @bind-Value="_model.AddedAgeCapDays"
+                                         Min="1" Step="1" Required="true"/>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="double" Label="Whole-series storage cap (GiB)"
+                                         @bind-Value="_model.StorageCapGib"
+                                         Min="0.01" Step="1" Format="0.###" Required="true"/>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="double" Label="No plays in lookback value" @bind-Value="_model.NoPlaysValue"
+                                         Min="0" Max="1" Step="0.1" Required="true"/>
+                    </MudItem>
+                </MudGrid>
+                <MudButton Class="mt-4" Variant="Variant.Filled" Color="Color.Primary"
+                           StartIcon="@Icons.Material.Filled.Save" Disabled="@(_loading || _savingPolicy)"
+                           OnClick="SavePolicyAsync">
+                    Save TV policy
+                </MudButton>
+            </MudForm>
+        </MudPaper>
+
+        <MudPaper Class="pa-4">
+            <MudText Typo="Typo.h5" GutterBottom="true">TV protection rules</MudText>
+            <MudText Color="Color.Secondary" Class="mb-3">
+                Protections are hard vetoes for whole shows. Series rules use TVDb IDs; manual rules use Sonarr series
+                IDs; people and companies use TMDb IDs; tag rules use Sonarr tag IDs. TV rules do not protect movies.
+            </MudText>
+            <MudTable Items="_protections" Hover="true" Dense="true" aria-label="TV protection rules"
+                      data-testid="tv-protection-rules-table">
+                <HeaderContent>
+                    <MudTh>Type</MudTh>
+                    <MudTh>ID</MudTh>
+                    <MudTh>Label</MudTh>
+                    <MudTh>Role</MudTh>
+                    <MudTh>Actions</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd DataLabel="Type">@KindLabel(context.Kind)</MudTd>
+                    <MudTd DataLabel="ID">@context.ExternalId</MudTd>
+                    <MudTd DataLabel="Label">@context.DisplayLabel</MudTd>
+                    <MudTd DataLabel="Role">@(context.Role?.ToString() ?? "Not applicable")</MudTd>
+                    <MudTd DataLabel="Actions">
+                        <MudButton Size="Size.Small" Disabled="@_savingRule" OnClick="@(() => EditProtection(context))">
+                            Edit
+                        </MudButton>
+                        <MudButton Size="Size.Small" Disabled="@_savingRule"
+                                   OnClick="@(() => DeactivateProtectionAsync(context.Id))">Deactivate
+                        </MudButton>
+                    </MudTd>
+                </RowTemplate>
+                <NoRecordsContent>
+                    <MudText Class="pa-4">No explicit TV protection rules.</MudText>
+                </NoRecordsContent>
+            </MudTable>
+            @if (_ruleError is not null)
+            {
+                <MudAlert Severity="Severity.Error" Class="mt-3" Variant="Variant.Outlined">@_ruleError</MudAlert>
+            }
+            <MudForm @ref="_protectionForm">
+                <MudGrid Class="mt-3">
+                    <MudItem xs="12" sm="6" md="3">
+                        <MudSelect T="TvProtectionKind" Label="Protection type" @bind-Value="_rule.Kind">
+                            @foreach (var kind in Enum.GetValues<TvProtectionKind>())
+                            {
+                                <MudSelectItem T="TvProtectionKind" Value="@kind">@KindLabel(kind)</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="3">
+                        <MudNumericField T="int?" Label="@ExternalIdLabel" @bind-Value="_rule.ExternalId"
+                                         Min="1" Required="true"/>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="3">
+                        <MudTextField T="string" Label="Protection label" @bind-Value="_rule.DisplayLabel"
+                                      Required="true"/>
+                    </MudItem>
+                    @if (_rule.Kind == TvProtectionKind.Person)
+                    {
+                        <MudItem xs="12" sm="6" md="3">
+                            <MudSelect T="TvCreditRole" Label="Person role" @bind-Value="_rule.Role">
+                                @foreach (var role in Enum.GetValues<TvCreditRole>())
+                                {
+                                    <MudSelectItem T="TvCreditRole" Value="@role">@role</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudItem>
+                    }
+                </MudGrid>
+                <MudStack Row="true" Spacing="2" Class="mt-4">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@_savingRule"
+                               OnClick="SaveProtectionAsync">Save TV protection
+                    </MudButton>
+                    <MudButton Disabled="@_savingRule" OnClick="ResetProtection">Clear</MudButton>
+                </MudStack>
+            </MudForm>
+        </MudPaper>
+    }
+</MudStack>
+
+@code
+{
+    private const double BytesPerGib = 1024d * 1024 * 1024;
+    private readonly CancellationTokenSource _lifetime = new();
+    private MudForm? _policyForm;
+    private MudForm? _protectionForm;
+    private TvPolicySettings? _policy;
+    private PolicyModel _model = new();
+    private RuleModel _rule = new();
+    private IReadOnlyList<TvProtectionRule> _protections = [];
+    private bool _loading = true;
+    private bool _savingPolicy;
+    private bool _savingRule;
+    private string? _error;
+    private string? _ruleError;
+
+    private string ExternalIdLabel =>
+        _rule.Kind switch
+        {
+            TvProtectionKind.Series => "TVDb series ID",
+            TvProtectionKind.Person => "TMDb person ID",
+            TvProtectionKind.Company => "TMDb company ID",
+            TvProtectionKind.SonarrTag => "Sonarr tag ID",
+            _ => "Sonarr series ID",
+        };
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            ApplyPolicy(await SettingsService.GetPolicyAsync(_lifetime.Token));
+            _protections = await SettingsService.GetActiveProtectionRulesAsync(_lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or HttpRequestException or IOException)
+        {
+            _error = $"Unable to load TV settings: {ex.Message}";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void ApplyPolicy(TvPolicySettings policy)
+    {
+        _policy = policy;
+
+        _model = new()
+        {
+            ProtectContinuingSeries = policy.ProtectContinuingSeries,
+            LatestAiringGraceDays = policy.LatestAiringGracePeriod.TotalDays,
+            RecentlyAddedGraceDays = policy.RecentlyAddedGracePeriod.TotalDays,
+            WatchLookbackDays = policy.WatchLookbackWindow.TotalDays,
+            DataFreshnessDays = policy.DataFreshnessThreshold.TotalDays,
+            StorageFreshnessHours = policy.StorageMeasurementFreshnessThreshold.TotalHours,
+            FreeSpaceBufferGib = policy.FreeSpaceBufferBytes / BytesPerGib,
+            VoteConfidence = policy.MinimumVoteCountForRatingConfidence,
+            EpisodePlaysCap = policy.EpisodePlaysNormalizationCap,
+            DistinctViewersCap = policy.DistinctViewersNormalizationCap,
+            NoPlaysValue = policy.NoPlaysNormalizedValue,
+            WatchRecencyCapDays = policy.MaxTimeSinceLastWatchedForNormalization.TotalDays,
+            AddedAgeCapDays = policy.MaxTimeSinceAddedForNormalization.TotalDays,
+            StorageCapGib = policy.StorageImpactNormalizationCapBytes / BytesPerGib,
+            Rules = policy
+                .RuleSettings
+                .Select(r => new RuleWeightModel
+                {
+                    RuleId = r.RuleId,
+                    DisplayName = r.DisplayName,
+                    Weight = r.Weight,
+                    IsEnabled = r.IsEnabled,
+                })
+                .ToList(),
+        };
+    }
+
+    private async Task SavePolicyAsync()
+    {
+        if (_policyForm is null || _policy is null)
+            throw new InvalidOperationException("TV settings are not loaded.");
+
+        await _policyForm.ValidateAsync();
+
+        if (!_policyForm.IsValid)
+        {
+            _error = "Correct the highlighted TV policy values before saving.";
+
+            return;
+        }
+
+        _savingPolicy = true;
+        _error = null;
+
+        try
+        {
+            var updated = _policy with
+            {
+                ProtectContinuingSeries = _model.ProtectContinuingSeries,
+                LatestAiringGracePeriod = TimeSpan.FromDays(_model.LatestAiringGraceDays),
+                RecentlyAddedGracePeriod = TimeSpan.FromDays(_model.RecentlyAddedGraceDays),
+                WatchLookbackWindow = TimeSpan.FromDays(_model.WatchLookbackDays),
+                DataFreshnessThreshold = TimeSpan.FromDays(_model.DataFreshnessDays),
+                StorageMeasurementFreshnessThreshold = TimeSpan.FromHours(_model.StorageFreshnessHours),
+                FreeSpaceBufferBytes = ToBytes(_model.FreeSpaceBufferGib),
+                MinimumVoteCountForRatingConfidence = _model.VoteConfidence,
+                EpisodePlaysNormalizationCap = _model.EpisodePlaysCap,
+                DistinctViewersNormalizationCap = _model.DistinctViewersCap,
+                NoPlaysNormalizedValue = _model.NoPlaysValue,
+                MaxTimeSinceLastWatchedForNormalization = TimeSpan.FromDays(_model.WatchRecencyCapDays),
+                MaxTimeSinceAddedForNormalization = TimeSpan.FromDays(_model.AddedAgeCapDays),
+                StorageImpactNormalizationCapBytes = ToBytes(_model.StorageCapGib),
+                RuleSettings = _model
+                    .Rules
+                    .Select(r => new TvRuleSetting(r.RuleId, r.DisplayName, r.Weight, r.IsEnabled))
+                    .ToList(),
+            };
+
+            ApplyPolicy(await SettingsService.SavePolicyAsync(updated, _lifetime.Token));
+            Snackbar.Add($"TV scoring policy saved as version {_policy.PolicyVersion}. Run TV ranking to apply it.", Severity.Success);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or OverflowException)
+        {
+            _error = $"Unable to save TV policy: {ex.Message}";
+        }
+        finally
+        {
+            _savingPolicy = false;
+        }
+    }
+
+    private void EditProtection(TvProtectionRule rule)
+    {
+        _ruleError = null;
+
+        _rule = new()
+        {
+            Id = rule.Id,
+            Kind = rule.Kind,
+            ExternalId = rule.ExternalId,
+            DisplayLabel = rule.DisplayLabel,
+            Role = rule.Role ?? TvCreditRole.Cast,
+        };
+    }
+
+    private void ResetProtection()
+    {
+        _rule = new();
+        _ruleError = null;
+    }
+
+    private async Task SaveProtectionAsync()
+    {
+        if (_protectionForm is null)
+            throw new InvalidOperationException("TV protections are not loaded.");
+
+        await _protectionForm.ValidateAsync();
+
+        if (!_protectionForm.IsValid)
+        {
+            _ruleError = "Correct the highlighted protection values before saving.";
+
+            return;
+        }
+
+        _savingRule = true;
+        _ruleError = null;
+
+        try
+        {
+            await SettingsService.SaveProtectionRuleAsync(new()
+                {
+                    Id = _rule.Id,
+                    Kind = _rule.Kind,
+                    ExternalId = _rule.ExternalId ?? throw new ArgumentException("A positive external ID is required."),
+                    DisplayLabel = _rule.DisplayLabel.Trim(),
+                    Role = _rule.Kind == TvProtectionKind.Person
+                        ? _rule.Role
+                        : null,
+                },
+                _lifetime.Token);
+
+            _protections = await SettingsService.GetActiveProtectionRulesAsync(_lifetime.Token);
+            ResetProtection();
+            Snackbar.Add("TV protection saved. Run TV ranking to update snapshots.", Severity.Success);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            _ruleError = $"Unable to save TV protection: {ex.Message}";
+        }
+        finally
+        {
+            _savingRule = false;
+        }
+    }
+
+    private async Task DeactivateProtectionAsync(Guid id)
+    {
+        _savingRule = true;
+        _ruleError = null;
+
+        try
+        {
+            await SettingsService.DeactivateProtectionRuleAsync(id, _lifetime.Token);
+            _protections = await SettingsService.GetActiveProtectionRulesAsync(_lifetime.Token);
+
+            if (_rule.Id == id)
+                ResetProtection();
+
+            Snackbar.Add("TV protection deactivated. Historical snapshots are unchanged.", Severity.Success);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            _ruleError = $"Unable to deactivate TV protection: {ex.Message}";
+        }
+        finally
+        {
+            _savingRule = false;
+        }
+    }
+
+    private static long ToBytes(double gibibytes)
+    {
+        if (!double.IsFinite(gibibytes) || gibibytes < 0)
+            throw new ArgumentException("Storage values must be finite and nonnegative.");
+
+        return checked((long)Math.Round(gibibytes * BytesPerGib));
+    }
+
+    private static string KindLabel(TvProtectionKind kind) =>
+        kind == TvProtectionKind.SonarrTag
+            ? "Sonarr tag"
+            : kind.ToString();
+
+    private sealed class PolicyModel
+    {
+        public bool ProtectContinuingSeries { get; set; }
+
+        public double LatestAiringGraceDays { get; set; }
+
+        public double RecentlyAddedGraceDays { get; set; }
+
+        public double WatchLookbackDays { get; set; }
+
+        public double DataFreshnessDays { get; set; }
+
+        public double StorageFreshnessHours { get; set; }
+
+        public double FreeSpaceBufferGib { get; set; }
+
+        public int VoteConfidence { get; set; }
+
+        public int EpisodePlaysCap { get; set; }
+
+        public int DistinctViewersCap { get; set; }
+
+        public double NoPlaysValue { get; set; }
+
+        public double WatchRecencyCapDays { get; set; }
+
+        public double AddedAgeCapDays { get; set; }
+
+        public double StorageCapGib { get; set; }
+
+        public List<RuleWeightModel> Rules { get; set; } = [];
+    }
+
+    private sealed class RuleWeightModel
+    {
+        public required string RuleId { get; init; }
+
+        public required string DisplayName { get; init; }
+
+        public double Weight { get; set; }
+
+        public bool IsEnabled { get; set; }
+    }
+
+    private sealed class RuleModel
+    {
+        public Guid Id { get; init; }
+
+        public TvProtectionKind Kind { get; set; }
+
+        public int? ExternalId { get; set; }
+
+        public string DisplayLabel { get; set; } = string.Empty;
+
+        public TvCreditRole Role { get; set; } = TvCreditRole.Cast;
+    }
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

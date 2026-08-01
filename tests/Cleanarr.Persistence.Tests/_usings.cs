@@ -1,0 +1,17 @@
+global using System.Reflection;
+global using Cleanarr.Application.Correlation;
+global using Cleanarr.Application.Protection;
+global using Cleanarr.Application.Ranking;
+global using Cleanarr.Application.Scoring;
+global using Cleanarr.Domain.Eligibility;
+global using Cleanarr.Domain.Movies;
+global using Cleanarr.Domain.Protection;
+global using Cleanarr.Domain.Ranking;
+global using Cleanarr.Domain.Recommendations;
+global using Cleanarr.Domain.Scoring;
+global using Cleanarr.Domain.Scoring.Rules;
+global using Cleanarr.Domain.Time;
+global using Cleanarr.Persistence.Entities;
+global using Cleanarr.Persistence.Repositories;
+global using Microsoft.Data.Sqlite;
+global using Microsoft.EntityFrameworkCore;

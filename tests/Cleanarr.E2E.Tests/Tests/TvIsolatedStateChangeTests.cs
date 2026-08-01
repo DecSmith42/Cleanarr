@@ -1,0 +1,303 @@
+using System.Runtime.CompilerServices;
+using Cleanarr.Application.Ranking;
+using Cleanarr.Application.Settings;
+using Cleanarr.Application.Television;
+using Cleanarr.E2E.Tests.Infrastructure;
+using Cleanarr.E2EHost;
+using Cleanarr.E2EHost.Fakes;
+using Cleanarr.Sonarr;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Playwright;
+using static Microsoft.Playwright.Assertions;
+
+namespace Cleanarr.E2E.Tests.Tests;
+
+[Collection(Collections.Isolated)]
+public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ETestBase
+{
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task TvSettings_SaveReloadAndDoNotChangeMovies(Viewport viewport) =>
+        RunTvIsolatedAsync(E2EScenario.Empty,
+            viewport,
+            AppRoutes.TvRankingSettings,
+            async (session, host) =>
+            {
+                await using var scope = host.Services.CreateAsyncScope();
+                var tvSettings = scope.ServiceProvider.GetRequiredService<ITvRankingSettingsService>();
+                var movieSettings = scope.ServiceProvider.GetRequiredService<IRankingSettingsService>();
+                var originalMovie = await movieSettings.GetScoringPolicyAsync();
+                var originalTv = await tvSettings.GetPolicyAsync();
+                var page = session.Page;
+                await Ui.FillFieldAsync(page.GetByLabel("Latest-airing grace period (days)"), "21");
+                await Ui.FillFieldAsync(page.GetByLabel("Free-space buffer (GiB)"), "250");
+                await Ui.FillFieldAsync(page.GetByLabel("Episode plays cap"), "88");
+                await Ui.FillFieldAsync(page.GetByLabel("Whole-series storage cap (GiB)"), "90");
+
+                await page
+                    .GetByTestId("protect-continuing-series")
+                    .UncheckAsync();
+
+                await Ui.FillFieldAsync(page
+                        .GetByTestId("tv-scoring-rules-table")
+                        .Locator("td[data-label=\"Weight\"] input")
+                        .First,
+                    "2.5");
+
+                await Ui
+                    .Button(page, "Save TV policy")
+                    .ClickAsync();
+
+                await Expect(page.GetByTestId("tv-policy-version"))
+                    .ToContainTextAsync($"v{originalTv.PolicyVersion + 1}");
+
+                await session.GotoAsync(AppRoutes.TvRankingSettings);
+
+                await Expect(page.GetByLabel("Latest-airing grace period (days)"))
+                    .ToHaveValueAsync("21");
+
+                await Expect(page.GetByLabel("Free-space buffer (GiB)"))
+                    .ToHaveValueAsync("250");
+
+                await Expect(page.GetByLabel("Episode plays cap"))
+                    .ToHaveValueAsync("88");
+
+                await Expect(page.GetByLabel("Whole-series storage cap (GiB)"))
+                    .ToHaveValueAsync("90");
+
+                await Expect(page.GetByTestId("protect-continuing-series"))
+                    .Not
+                    .ToBeCheckedAsync();
+
+                await Expect(page
+                        .GetByTestId("tv-scoring-rules-table")
+                        .Locator("td[data-label=\"Weight\"] input")
+                        .First)
+                    .ToHaveValueAsync("2.5");
+
+                await using var reload = host.Services.CreateAsyncScope();
+
+                var persistedMovie = await reload
+                    .ServiceProvider
+                    .GetRequiredService<IRankingSettingsService>()
+                    .GetScoringPolicyAsync();
+
+                Assert.Equal(originalMovie.Policy.PolicyVersion, persistedMovie.Policy.PolicyVersion);
+                Assert.Equal(originalMovie.Policy.FreeSpaceBufferBytes, persistedMovie.Policy.FreeSpaceBufferBytes);
+
+                var persistedTv = await reload
+                    .ServiceProvider
+                    .GetRequiredService<ITvRankingSettingsService>()
+                    .GetPolicyAsync();
+
+                Assert.Equal(TimeSpan.FromDays(21), persistedTv.LatestAiringGracePeriod);
+                Assert.False(persistedTv.ProtectContinuingSeries);
+                Assert.Equal(88, persistedTv.EpisodePlaysNormalizationCap);
+                Assert.Equal(90L * 1024 * 1024 * 1024, persistedTv.StorageImpactNormalizationCapBytes);
+            });
+
+    [Fact]
+    public Task TvManualRun_UpdatesOnlyTvAndNeverIssuesDestructiveRequests() =>
+        RunTvIsolatedAsync(E2EScenario.Loading,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                await using var scope = host.Services.CreateAsyncScope();
+
+                var originalMovie = await scope
+                    .ServiceProvider
+                    .GetRequiredService<IRankingQueryService>()
+                    .GetOverviewAsync();
+
+                var originalTv = await scope
+                    .ServiceProvider
+                    .GetRequiredService<ITvRankingQueryService>()
+                    .GetOverviewAsync();
+
+                var destructiveRequests = new List<string>();
+
+                session.Page.Request += (_, request) =>
+                {
+                    if (request.Method == "DELETE" ||
+                        request.Url.Contains("/api/v3/", StringComparison.OrdinalIgnoreCase))
+                        destructiveRequests.Add(request.Method);
+                };
+
+                var run = Ui.Button(session.Page, "Run ranking now");
+                await run.ClickAsync();
+
+                await Expect(run)
+                    .ToBeDisabledAsync();
+
+                await Expect(session.Page.GetByTestId("tv-ranking-progress"))
+                    .ToBeVisibleAsync();
+
+                await Expect(run)
+                    .ToBeEnabledAsync();
+
+                await Expect(session.Page.GetByTestId("tv-ranking-latest-run"))
+                    .ToContainTextAsync("Completed");
+
+                await using var reload = host.Services.CreateAsyncScope();
+
+                var tv = await reload
+                    .ServiceProvider
+                    .GetRequiredService<ITvRankingQueryService>()
+                    .GetOverviewAsync();
+
+                var movie = await reload
+                    .ServiceProvider
+                    .GetRequiredService<IRankingQueryService>()
+                    .GetOverviewAsync();
+
+                Assert.NotEqual(originalTv.LatestRun?.RunId, tv.LatestRun?.RunId);
+                Assert.Equal(originalMovie.LatestRun?.RunId, movie.LatestRun?.RunId);
+                Assert.Equal(7, tv.Snapshots.Count);
+                Assert.Empty(destructiveRequests);
+            });
+
+    [Fact]
+    public Task TvManualRun_RemainsVisibleAfterReload() =>
+        RunTvIsolatedAsync(E2EScenario.Loading,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, _) =>
+            {
+                var page = session.Page;
+
+                await Ui
+                    .Button(page, "Run ranking now")
+                    .ClickAsync();
+
+                await Expect(page.GetByTestId("tv-ranking-progress"))
+                    .ToBeVisibleAsync();
+
+                var secondPage = await page.Context.NewPageAsync();
+                await secondPage.GotoAsync(new Uri(session.BaseAddress, AppRoutes.TvRanking).ToString());
+
+                await Expect(secondPage.GetByTestId("tv-ranking-progress"))
+                    .ToBeVisibleAsync();
+
+                await secondPage.CloseAsync();
+
+                await page.ReloadAsync();
+
+                await Expect(page.GetByTestId("tv-ranking-progress"))
+                    .ToBeVisibleAsync();
+
+                await Expect(page.GetByTestId("tv-ranking-progress"))
+                    .ToContainTextAsync("Phase");
+
+                await Expect(page.GetByTestId("tv-ranking-latest-run"))
+                    .ToContainTextAsync("Completed");
+            });
+
+    [Fact]
+    public Task TvSeriesDeletion_RevalidatesAndDeletesThroughSonarr() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                page.Dialog += async (_, dialog) => await dialog.AcceptAsync();
+
+                var row = page
+                    .GetByTestId("tv-ranking-snapshot-table")
+                    .Locator("tr")
+                    .Filter(new()
+                    {
+                        Has = page.Locator("[aria-controls=\"tv-series-details-100002\"]"),
+                    });
+
+                await row
+                    .GetByTestId("delete-ranking-series")
+                    .ClickAsync();
+
+                await Expect(row)
+                    .ToHaveCountAsync(0);
+
+                var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
+                Assert.Contains(100_002, sonarr.DeletedSeriesIds);
+            });
+
+    [Fact]
+    public Task TvQuickProtection_IsPersistedOnlyInTvSettings() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+
+                await page
+                    .Locator("[aria-controls=\"tv-series-details-100002\"]")
+                    .ClickAsync();
+
+                var details = page.Locator("#tv-series-details-100002");
+
+                await Expect(details)
+                    .ToBeVisibleAsync();
+
+                await details
+                    .GetByRole(AriaRole.Button,
+                        new()
+                        {
+                            Name = "Protect series",
+                            Exact = true,
+                        })
+                    .ClickAsync();
+
+                await details
+                    .GetByRole(AriaRole.Button,
+                        new()
+                        {
+                            Name = "Protect Creator Creator for Moss Archive",
+                            Exact = true,
+                        })
+                    .ClickAsync();
+
+                await session.GotoAsync(AppRoutes.TvRankingSettings);
+
+                await Expect(page.GetByTestId("tv-protection-rules-table"))
+                    .ToContainTextAsync("Moss Archive");
+
+                await Expect(page.GetByTestId("tv-protection-rules-table"))
+                    .ToContainTextAsync("Creator for Moss Archive");
+
+                await using var scope = host.Services.CreateAsyncScope();
+
+                var movieRules = await scope
+                    .ServiceProvider
+                    .GetRequiredService<IRankingSettingsService>()
+                    .GetActiveProtectionRulesAsync();
+
+                Assert.DoesNotContain(movieRules,
+                    rule => rule.DisplayLabel.Contains("Moss Archive", StringComparison.Ordinal));
+
+                var tvRules = await scope
+                    .ServiceProvider
+                    .GetRequiredService<ITvRankingSettingsService>()
+                    .GetActiveProtectionRulesAsync();
+
+                Assert.Contains(tvRules,
+                    rule => rule.Kind == TvProtectionKind.Series &&
+                            rule.DisplayLabel.Contains("Moss Archive", StringComparison.Ordinal));
+
+                Assert.Contains(tvRules,
+                    rule => rule.Kind == TvProtectionKind.Person && rule.Role == TvCreditRole.Creator);
+            });
+
+    private async Task RunTvIsolatedAsync(
+        E2EScenario scenario,
+        Viewport viewport,
+        string route,
+        Func<PageSession, CleanarrE2EHost, Task> body,
+        [CallerMemberName] string testName = "")
+    {
+        await using var host = await fixture.StartHostAsync(scenario);
+        await RunAsync(fixture.Browser, host.Host, viewport, route, session => body(session, host.Host), testName);
+    }
+}

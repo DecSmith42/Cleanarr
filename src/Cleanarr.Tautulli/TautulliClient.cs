@@ -1,0 +1,351 @@
+namespace Cleanarr.Tautulli;
+
+public sealed class TautulliClient : ITautulliClient
+{
+    private const int HistoryPageSize = 1000;
+    private readonly string _apiKey;
+    private readonly HttpClient _httpClient;
+
+    public TautulliClient(HttpClient httpClient, IOptions<TautulliOptions> options)
+    {
+        ArgumentNullException.ThrowIfNull(httpClient);
+        ArgumentNullException.ThrowIfNull(options);
+
+        _httpClient = httpClient;
+        _apiKey = options.Value.ApiKey;
+    }
+
+    public async Task<TautulliInfo> GetTautulliInfoAsync(CancellationToken cancellationToken = default)
+    {
+        var requestUri = string.Concat("api/v2?cmd=",
+            Uri.EscapeDataString("get_tautulli_info"),
+            "&out_type=",
+            Uri.EscapeDataString("json"),
+            "&apikey=",
+            Uri.EscapeDataString(_apiKey));
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
+        request.Headers.Accept.Add(new("application/json"));
+
+        HttpResponseMessage response;
+
+        try
+        {
+            response = await _httpClient
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new HttpRequestException("The Tautulli request failed before a response was received.",
+                null,
+                exception.StatusCode);
+        }
+
+        using (response)
+        {
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException(
+                    $"Tautulli returned HTTP status {(int)response.StatusCode} ({response.StatusCode}).",
+                    null,
+                    response.StatusCode);
+
+            var envelope = await response
+                .Content
+                .ReadFromJsonAsync<TautulliEnvelope<TautulliInfo>>(cancellationToken)
+                .ConfigureAwait(false);
+
+            if (envelope?.Response is null)
+                throw new InvalidOperationException("Tautulli returned an invalid response envelope.");
+
+            if (!string.Equals(envelope.Response.Result, "success", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Tautulli reported that the request failed.");
+
+            var info = envelope.Response.Data;
+
+            if (info is null)
+                throw new InvalidOperationException("Tautulli returned no server information.");
+
+            if (string.IsNullOrWhiteSpace(info.TautulliVersion))
+                throw new InvalidOperationException("Tautulli returned server information without a version.");
+
+            return info;
+        }
+    }
+
+    public async Task<IReadOnlyList<TautulliHistoryRecord>> GetMovieHistoryAsync(
+        DateOnly after,
+        DateOnly before,
+        CancellationToken cancellationToken = default)
+    {
+        if (after > before)
+            throw new ArgumentException("The history start date must not be after the end date.", nameof(after));
+
+        var records = new List<TautulliHistoryRecord>();
+        var start = 0;
+        var recordsTotal = 0;
+
+        do
+        {
+            var requestUri = string.Concat("api/v2?cmd=get_history",
+                "&out_type=json",
+                "&media_type=movie",
+                "&grouping=0",
+                "&after=",
+                Uri.EscapeDataString(after.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+                "&before=",
+                Uri.EscapeDataString(before.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+                "&order_column=date",
+                "&order_dir=desc",
+                "&start=",
+                start,
+                "&length=",
+                HistoryPageSize,
+                "&apikey=",
+                Uri.EscapeDataString(_apiKey));
+
+            var page = await SendAsync<TautulliHistoryPage>(requestUri, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (page is null)
+                throw new InvalidOperationException("Tautulli returned no watch history.");
+
+            recordsTotal = page.RecordsTotal;
+            records.AddRange(page.Records);
+
+            if (page.Records.Count == 0 || records.Count >= recordsTotal)
+                break;
+
+            start += page.Records.Count;
+        } while (start < recordsTotal);
+
+        return records;
+    }
+
+    public async Task<TautulliMovieMetadata> GetMovieMetadataAsync(
+        int ratingKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (ratingKey <= 0)
+            throw new ArgumentOutOfRangeException(nameof(ratingKey),
+                ratingKey,
+                "The rating key must be a positive value.");
+
+        var requestUri = string.Concat("api/v2?cmd=get_metadata",
+            "&out_type=json",
+            "&rating_key=",
+            ratingKey,
+            "&apikey=",
+            Uri.EscapeDataString(_apiKey));
+
+        var metadata = await SendAsync<TautulliMovieMetadata>(requestUri, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (metadata is null)
+            throw new InvalidOperationException("Tautulli returned no metadata for the requested item.");
+
+        if (metadata.RatingKey is not { } returnedRatingKey || returnedRatingKey != ratingKey)
+            throw new InvalidOperationException(
+                "Tautulli returned metadata for a different rating key than requested.");
+
+        if (!string.Equals(metadata.MediaType, "movie", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Tautulli returned metadata for a non-movie item.");
+
+        return metadata;
+    }
+
+    public async Task<IReadOnlyList<TautulliEpisodeHistoryRecord>> GetEpisodeHistoryAsync(
+        DateTimeOffset since,
+        CancellationToken cancellationToken = default)
+    {
+        if (since.Offset != TimeSpan.Zero)
+            throw new ArgumentException("The history start must be UTC.", nameof(since));
+
+        var until = DateTimeOffset.UtcNow;
+
+        if (since > until || since.Date == DateTime.MinValue.Date)
+            throw new ArgumentOutOfRangeException(nameof(since));
+
+        var records = new Dictionary<long, TautulliEpisodeHistoryRecord>();
+        var start = 0;
+        int? filtered = null;
+        int? total = null;
+        long? previousDate = null;
+
+        do
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // The API filters calendar dates; request boundary days and enforce the exact UTC window locally.
+            var requestUri = string.Concat("api/v2?cmd=get_history&out_type=json&media_type=episode",
+                "&grouping=0&include_activity=0&after=",
+                since
+                    .AddDays(-1)
+                    .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                "&before=",
+                until
+                    .AddDays(1)
+                    .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                "&order_column=date&order_dir=desc&start=",
+                start.ToString(CultureInfo.InvariantCulture),
+                "&length=",
+                HistoryPageSize.ToString(CultureInfo.InvariantCulture),
+                "&apikey=",
+                Uri.EscapeDataString(_apiKey));
+
+            var page = await SendTvAsync<TautulliEpisodeHistoryPage>(requestUri, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (page is null ||
+                page.Records is null ||
+                page.RecordsFiltered < 0 ||
+                page.RecordsTotal < page.RecordsFiltered ||
+                (filtered.HasValue && filtered != page.RecordsFiltered) ||
+                (total.HasValue && total != page.RecordsTotal))
+                throw new InvalidDataException("Tautulli returned incomplete or changing episode history.");
+
+            filtered = page.RecordsFiltered;
+            total = page.RecordsTotal;
+
+            foreach (var record in page.Records)
+            {
+                if (record is null ||
+                    record.RowId <= 0 ||
+                    record.Date <= 0 ||
+                    record.Date > 253402300799 ||
+                    record.Started is < 0 or > 253402300799 ||
+                    record.Stopped is < 0 or > 253402300799 ||
+                    record.Started > record.Stopped ||
+                    !string.Equals(record.MediaType, "episode", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Tautulli returned an invalid episode history row.");
+
+                if (records.TryGetValue(record.RowId, out var existing))
+                {
+                    if (existing != record)
+                        throw new InvalidDataException("Tautulli returned conflicting episode history rows.");
+
+                    continue;
+                }
+
+                if (previousDate < record.Date)
+                    throw new InvalidDataException("Tautulli returned unstable episode history ordering.");
+
+                previousDate = record.Date;
+                records.Add(record.RowId, record);
+            }
+
+            if (records.Count > filtered)
+                throw new InvalidDataException("Tautulli returned inconsistent episode history counts.");
+
+            if (page.Records.Count == 0 && records.Count < filtered)
+                throw new InvalidDataException("Tautulli episode history was truncated.");
+
+            start = checked(start + page.Records.Count);
+        } while (start < filtered);
+
+        if (records.Count != filtered)
+            throw new InvalidDataException("Tautulli episode history was truncated or changed during pagination.");
+
+        return records
+            .Values
+            .Where(record => DateTimeOffset.FromUnixTimeSeconds(record.Date) >= since &&
+                             DateTimeOffset.FromUnixTimeSeconds(record.Date) <= until)
+            .ToArray();
+    }
+
+    public async Task<TautulliShowMetadata> GetShowMetadataAsync(
+        int ratingKey,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(ratingKey);
+
+        var requestUri = string.Concat("api/v2?cmd=get_metadata&out_type=json&rating_key=",
+            ratingKey.ToString(CultureInfo.InvariantCulture),
+            "&apikey=",
+            Uri.EscapeDataString(_apiKey));
+
+        var metadata = await SendTvAsync<TautulliShowMetadata>(requestUri, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (metadata is null ||
+            metadata.RatingKey != ratingKey ||
+            !string.Equals(metadata.MediaType, "show", StringComparison.OrdinalIgnoreCase) ||
+            metadata.Guids is null ||
+            metadata.Guids.Any(string.IsNullOrWhiteSpace))
+            throw new InvalidDataException("Tautulli returned incomplete or mismatched show metadata.");
+
+        return metadata;
+    }
+
+    private async Task<T?> SendTvAsync<T>(string requestUri, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await SendAsync<T>(requestUri, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new HttpRequestException("The Tautulli request failed.", null, exception.StatusCode);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("The Tautulli request was canceled.", cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new HttpRequestException("The Tautulli request timed out.");
+        }
+        catch (JsonException)
+        {
+            throw new InvalidDataException("Tautulli returned an invalid response.");
+        }
+        catch (IOException)
+        {
+            throw new InvalidDataException("Tautulli returned an incomplete response.");
+        }
+    }
+
+    private async Task<T?> SendAsync<T>(string requestUri, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
+        request.Headers.Accept.Add(new("application/json"));
+
+        HttpResponseMessage response;
+
+        try
+        {
+            response = await _httpClient
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new HttpRequestException("The Tautulli request failed before a response was received.",
+                null,
+                exception.StatusCode);
+        }
+
+        using (response)
+        {
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException(
+                    $"Tautulli returned HTTP status {(int)response.StatusCode} ({response.StatusCode}).",
+                    null,
+                    response.StatusCode);
+
+            var envelope = await response
+                .Content
+                .ReadFromJsonAsync<TautulliEnvelope<T>>(cancellationToken)
+                .ConfigureAwait(false);
+
+            if (envelope?.Response is null)
+                throw new InvalidOperationException("Tautulli returned an invalid response envelope.");
+
+            if (!string.Equals(envelope.Response.Result, "success", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Tautulli reported that the request failed.");
+
+            return envelope.Response.Data;
+        }
+    }
+}

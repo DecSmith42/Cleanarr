@@ -1,0 +1,396 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Cleanarr.E2E.Tests.Infrastructure;
+using Microsoft.Playwright;
+using static Microsoft.Playwright.Assertions;
+
+namespace Cleanarr.E2E.Tests.Tests;
+
+/// <summary>
+///     Interaction coverage for the fully populated scenario: navigation, the independent service-status
+///     checks, the Radarr inventory table (including a calculated, Tautulli-derived column), and the
+///     ranking page's run summary, storage recommendation, sorting, and per-row score explanation.
+///     Every test here is read-only, so they safely share one seeded host.
+/// </summary>
+[Collection(Collections.Populated)]
+public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixture)
+    : ScenarioTestBase<PopulatedScenarioFixture>(fixture)
+{
+    /// <summary>
+    ///     The scenario's highest scored cleanup candidate. Only two of the seven seeded movies are
+    ///     eligible, unprotected, and fully measured, so this one is stable across runs.
+    /// </summary>
+    private const int ScoredCandidateTmdbId = 100_002;
+
+    [Fact]
+    public Task Theme_FollowsSystemColorPreference() =>
+        RunAsync(Viewport.Desktop,
+            AppRoutes.Home,
+            async session =>
+            {
+                var page = session.Page;
+                var body = page.Locator("body");
+
+                await Expect(body)
+                    .ToHaveCSSAsync("background-color", "rgb(249, 249, 255)");
+
+                await page.EmulateMediaAsync(new()
+                {
+                    ColorScheme = ColorScheme.Dark,
+                });
+
+                await Expect(body)
+                    .ToHaveCSSAsync("background-color", "rgb(17, 19, 24)");
+
+                await session.GotoAsync(AppRoutes.Home);
+
+                await Expect(body)
+                    .ToHaveCSSAsync("background-color", "rgb(17, 19, 24)");
+
+                await page.EmulateMediaAsync(new()
+                {
+                    ColorScheme = ColorScheme.Light,
+                });
+
+                await Expect(body)
+                    .ToHaveCSSAsync("background-color", "rgb(249, 249, 255)");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task Navigation_ReachesEveryRouteFromTheDrawer(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Home,
+            async session =>
+            {
+                var page = session.Page;
+
+                await Ui.NavigateAsync(page, "Service status", AppRoutes.Status, "Service status");
+                await Ui.NavigateAsync(page, "Radarr", AppRoutes.Radarr, "Radarr movies");
+                await Ui.NavigateAsync(page, "Movie ranking", AppRoutes.Ranking, "Movie ranking");
+
+                await Ui.NavigateAsync(page,
+                    "Movie ranking settings",
+                    AppRoutes.RankingSettings,
+                    "Movie ranking settings");
+
+                await Ui.NavigateAsync(page, "TV ranking", AppRoutes.TvRanking, "TV ranking");
+                await Ui.NavigateAsync(page, "TV ranking settings", AppRoutes.TvRankingSettings, "TV ranking settings");
+                await Ui.NavigateAsync(page, "Overview", AppRoutes.Home, "Your media library, under control.");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task Navigation_ExposesAccessibleNamesAndKeyboardFocus(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Home,
+            async session =>
+            {
+                var page = session.Page;
+
+                await Expect(Ui.DrawerToggle(page))
+                    .ToHaveAttributeAsync("aria-label", "Toggle navigation");
+
+                await Ui.OpenNavigationAsync(page);
+
+                foreach (var name in new[]
+                         {
+                             "Overview",
+                             "Service status",
+                             "Radarr",
+                             "Movie ranking",
+                             "Movie ranking settings",
+                             "TV ranking",
+                             "TV ranking settings",
+                         })
+                    await Expect(Ui.NavigationLink(page, name))
+                        .ToBeVisibleAsync();
+
+                var rankingLink = Ui.NavigationLink(page, "Movie ranking");
+                await rankingLink.FocusAsync();
+
+                await Expect(rankingLink)
+                    .ToBeFocusedAsync();
+
+                await page.Keyboard.PressAsync("Enter");
+
+                await Expect(page)
+                    .ToHaveURLAsync(new Regex("/ranking/movies/?$"));
+
+                await Expect(Ui.Heading(page, "Movie ranking"))
+                    .ToBeVisibleAsync();
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task Status_ReportsEveryServiceAsAvailableAndRefreshes(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Status,
+            async session =>
+            {
+                var page = session.Page;
+                var refresh = Ui.Button(page, "Refresh");
+
+                await Expect(refresh)
+                    .ToBeEnabledAsync();
+
+                foreach (var service in new[] { "radarr", "sonarr", "plex", "tautulli" })
+                    await Expect(page.GetByTestId($"service-status-{service}"))
+                        .ToContainTextAsync("Available");
+
+                await refresh.ClickAsync();
+
+                foreach (var service in new[] { "radarr", "sonarr", "plex", "tautulli" })
+                    await Expect(page.GetByTestId($"service-status-{service}"))
+                        .ToContainTextAsync("Available");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task Radarr_ListsSyntheticMovies(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Radarr,
+            async session =>
+            {
+                var page = session.Page;
+                var table = page.GetByTestId("radarr-movies-table");
+
+                await Expect(Ui.CellsFor(table, "Title"))
+                    .ToHaveCountAsync(7);
+
+                await Expect(table)
+                    .ToContainTextAsync("Harbor Signal");
+
+                await Expect(Ui.CellsFor(table, "Watched past year"))
+                    .ToHaveCountAsync(7);
+            });
+
+    /// <summary>
+    ///     Sorting is exercised at the desktop viewport only: below MudBlazor's <c>Sm</c> breakpoint the
+    ///     table switches to its stacked layout, which hides the header row - and with it the only sort
+    ///     control the page offers - so there is no mobile sort interaction to drive.
+    /// </summary>
+    [Fact]
+    public Task Radarr_SortsSourceAndCalculatedColumns() =>
+        RunAsync(Viewport.Desktop,
+            AppRoutes.Radarr,
+            async session =>
+            {
+                var table = session.Page.GetByTestId("radarr-movies-table");
+
+                await Expect(Ui.CellsFor(table, "Title"))
+                    .ToHaveCountAsync(7);
+
+                // Source column: sorted straight from the Radarr payload.
+                await Ui.SortByAsync(table, "Title");
+
+                var ascendingTitles = await Ui.ReadCellTextsAsync(Ui.CellsFor(table, "Title"));
+                Assert.Equal("Glass Meridian", ascendingTitles[0]);
+                Assert.Equal("Silent Foundry", ascendingTitles[^1]);
+
+                await Ui.SortByAsync(table, "Title", SortOrder.Descending);
+
+                var descendingTitles = await Ui.ReadCellTextsAsync(Ui.CellsFor(table, "Title"));
+                Assert.Equal("Silent Foundry", descendingTitles[0]);
+                Assert.Equal("Glass Meridian", descendingTitles[^1]);
+
+                // Calculated column: derived in the page from Tautulli watch history, not from Radarr.
+                await Ui.SortByAsync(table, "Watched past year");
+
+                var ascendingCounts = await ReadIntegersAsync(Ui.CellsFor(table, "Watched past year"));
+                Assert.Equal(ascendingCounts.OrderBy(count => count), ascendingCounts);
+
+                await Ui.SortByAsync(table, "Watched past year", SortOrder.Descending);
+
+                var descendingCounts = await ReadIntegersAsync(Ui.CellsFor(table, "Watched past year"));
+                Assert.Equal(descendingCounts.OrderByDescending(count => count), descendingCounts);
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task Ranking_ShowsCompletedRunRecommendationAndSnapshots(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var page = session.Page;
+
+                var latestRun = page.GetByTestId("ranking-latest-run");
+
+                await Expect(latestRun)
+                    .ToContainTextAsync("Completed");
+
+                await Expect(latestRun)
+                    .ToContainTextAsync("Policy version");
+
+                // Storage measurement is deterministic in this scenario, so the recommendation panel must
+                // render its measured state rather than the unavailable/stale warnings.
+                var recommendation = page.GetByTestId("ranking-recommendation");
+
+                await Expect(recommendation)
+                    .ToContainTextAsync("Current free space");
+
+                await Expect(recommendation)
+                    .ToContainTextAsync("Free-space buffer target");
+
+                await Expect(recommendation)
+                    .ToContainTextAsync("Projected free space");
+
+                var table = page.GetByTestId("ranking-snapshot-table");
+
+                await Expect(Ui.CellsFor(table, "Movie"))
+                    .ToHaveCountAsync(7);
+
+                await Expect(table)
+                    .ToContainTextAsync("Rankable");
+
+                await Expect(table)
+                    .ToContainTextAsync("Protected");
+            });
+
+    /// <summary>
+    ///     Sorting is exercised at the desktop viewport only, for the reason documented on
+    ///     <see cref="Radarr_SortsSourceAndCalculatedColumns" />. TMDb #100002 is the scenario's highest
+    ///     scored candidate, so descending order must surface it first.
+    /// </summary>
+    [Fact]
+    public Task Ranking_SortsByScore() =>
+        RunAsync(Viewport.Desktop,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var table = session.Page.GetByTestId("ranking-snapshot-table");
+
+                await Expect(Ui.CellsFor(table, "Movie"))
+                    .ToHaveCountAsync(7);
+
+                // Ascending puts every unscored (ineligible/protected/incomplete) snapshot first.
+                await Ui.SortByAsync(table, "Score");
+
+                var ascendingScores = await Ui.ReadCellTextsAsync(Ui.CellsFor(table, "Score"));
+                Assert.Equal("\u2014", ascendingScores[0]);
+
+                // Descending puts the highest scored cleanup candidate first.
+                await Ui.SortByAsync(table, "Score", SortOrder.Descending);
+
+                var descendingScores = await Ui.ReadCellTextsAsync(Ui.CellsFor(table, "Score"));
+                Assert.Matches(@"^\d+\.\d{3}$", descendingScores[0]);
+
+                var topMovie = (await Ui.ReadCellTextsAsync(Ui.CellsFor(table, "Movie")))[0];
+
+                Assert.Equal(ScoredCandidateTmdbId,
+                    int.Parse(TmdbIdPattern()
+                            .Match(topMovie)
+                            .Groups[1].Value,
+                        CultureInfo.InvariantCulture));
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task Ranking_ExplainsAScoredCandidateAndCollapsesAgain(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var page = session.Page;
+
+                var details = await Ui.ExpandRankingRowAsync(page, ScoredCandidateTmdbId);
+
+                await Expect(details)
+                    .ToContainTextAsync("Score breakdown");
+
+                await Expect(details)
+                    .ToContainTextAsync("Contribution");
+
+                await Expect(details)
+                    .ToContainTextAsync("Director for Silent Foundry");
+
+                await Expect(details)
+                    .ToContainTextAsync("Lead performer for Silent Foundry");
+
+                await Expect(details.GetByRole(AriaRole.Button,
+                        new()
+                        {
+                            Name = "Protect movie",
+                            Exact = true,
+                        }))
+                    .ToBeVisibleAsync();
+
+                var toggle = Ui.RankingRowToggle(page, ScoredCandidateTmdbId);
+                await toggle.ClickAsync();
+
+                await Expect(toggle)
+                    .ToHaveAttributeAsync("aria-expanded", "false");
+
+                await Expect(Ui.RankingRowDetails(page, ScoredCandidateTmdbId))
+                    .ToHaveCountAsync(0);
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task Ranking_ExplainsRadarrListProtection(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var details = await Ui.ExpandRankingRowAsync(session.Page, 100_001);
+
+                await Expect(details)
+                    .ToContainTextAsync("Present on one or more enabled Radarr import lists.");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task RankingSettings_ShowsPersistedPolicyVersionAndProtectionRules(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.RankingSettings,
+            async session =>
+            {
+                var page = session.Page;
+
+                await Expect(page.GetByTestId("movie-policy-version"))
+                    .ToBeVisibleAsync();
+
+                await Expect(page.GetByLabel("Protect movies on enabled Radarr import lists"))
+                    .ToBeCheckedAsync();
+
+                var rulesTable = page.GetByTestId("scoring-rules-table");
+
+                await Expect(Ui.CellsFor(rulesTable, "Rule")
+                        .First)
+                    .ToBeVisibleAsync();
+
+                var protectionTable = page.GetByTestId("protection-rules-table");
+
+                await Expect(protectionTable)
+                    .ToContainTextAsync("Manually protected synthetic title");
+
+                await Expect(protectionTable)
+                    .ToContainTextAsync("Manual");
+            });
+
+    /// <summary>Extracts the TMDb identifier from a ranking table's movie cell (e.g. "TMDb #100001").</summary>
+    [GeneratedRegex(@"TMDb #(\d+)")]
+    private static partial Regex TmdbIdPattern();
+
+    private static async Task<IReadOnlyList<int>> ReadIntegersAsync(ILocator cells)
+    {
+        var texts = await Ui.ReadCellTextsAsync(cells);
+
+        return
+        [
+            .. texts.Select(text =>
+                int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+                    ? value
+                    : throw new InvalidOperationException($"Expected an integer cell value but found '{text}'.")),
+        ];
+    }
+}

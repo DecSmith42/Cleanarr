@@ -1,0 +1,410 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
+using Cleanarr.E2E.Tests.Infrastructure;
+using Cleanarr.E2EHost;
+using Microsoft.Playwright;
+using static Microsoft.Playwright.Assertions;
+
+namespace Cleanarr.E2E.Tests.Tests;
+
+/// <summary>
+///     Coverage for every interaction that changes persisted state: saving a new immutable scoring-policy
+///     version, editing rule weights, and adding, editing, or deactivating protection rules, plus the
+///     manual ranking run. Each test starts its own freshly seeded host with its own temporary database,
+///     so these tests never observe each other's writes, need no reset step, and can run in any order.
+/// </summary>
+[Collection(Collections.Isolated)]
+public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ETestBase
+{
+    private const string PolicyVersionPattern = @"Current version: v(\d+)";
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task SavePolicy_CreatesANewVersionAndReloadsThePersistedValues(Viewport viewport) =>
+        RunIsolatedAsync(E2EScenario.Empty,
+            viewport,
+            AppRoutes.RankingSettings,
+            async session =>
+            {
+                var page = session.Page;
+                var originalVersion = await ReadPolicyVersionAsync(page);
+
+                await Ui.FillFieldAsync(page.GetByLabel("Post-release grace period (days)"), "21");
+                await Ui.FillFieldAsync(page.GetByLabel("Free-space buffer (GB)"), "250");
+
+                await page
+                    .GetByLabel("Protect movies on enabled Radarr import lists")
+                    .UncheckAsync();
+
+                var weight = page
+                    .GetByTestId("scoring-rules-table")
+                    .Locator("td[data-label=\"Weight\"] input")
+                    .First;
+
+                await Ui.FillFieldAsync(weight, "2.5");
+
+                await Ui
+                    .Button(page, "Save policy")
+                    .ClickAsync();
+
+                // Saving always creates a new immutable version so historic snapshots stay traceable.
+                await Expect(PolicyVersionChip(page))
+                    .ToContainTextAsync($"Current version: v{originalVersion + 1}");
+
+                // Reload from persistence rather than trusting the in-memory edit model.
+                await session.GotoAsync(AppRoutes.RankingSettings);
+
+                await Expect(page.GetByLabel("Post-release grace period (days)"))
+                    .ToHaveValueAsync("21");
+
+                await Expect(page.GetByLabel("Free-space buffer (GB)"))
+                    .ToHaveValueAsync("250");
+
+                await Expect(page.GetByLabel("Protect movies on enabled Radarr import lists"))
+                    .Not
+                    .ToBeCheckedAsync();
+
+                await Expect(page
+                        .GetByTestId("scoring-rules-table")
+                        .Locator("td[data-label=\"Weight\"] input")
+                        .First)
+                    .ToHaveValueAsync("2.5");
+
+                await Expect(PolicyVersionChip(page))
+                    .ToContainTextAsync($"Current version: v{originalVersion + 1}");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task SavePolicy_ClampsADurationBelowItsAllowedMinimum(Viewport viewport) =>
+        RunIsolatedAsync(E2EScenario.Empty,
+            viewport,
+            AppRoutes.RankingSettings,
+            async session =>
+            {
+                var page = session.Page;
+                var lookback = page.GetByLabel("Watch lookback window (days)");
+
+                await Ui.FillFieldAsync(lookback, "-5");
+
+                // The watch lookback window must stay at least one day: a negative window would silently
+                // make every title look unwatched.
+                await Expect(lookback)
+                    .ToHaveValueAsync("1");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task ProtectionRules_CanBeAddedEditedAndDeactivated(Viewport viewport) =>
+        RunIsolatedAsync(E2EScenario.Empty,
+            viewport,
+            AppRoutes.RankingSettings,
+            async session =>
+            {
+                var page = session.Page;
+                var table = page.GetByTestId("protection-rules-table");
+
+                await Expect(table)
+                    .ToContainTextAsync("No active protection rules.");
+
+                await Ui.FillFieldAsync(page.GetByLabel("External ID"), "424242");
+                await Ui.FillFieldAsync(page.GetByLabel("Display label"), "Synthetic protected title");
+
+                await Ui
+                    .Button(page, "Add rule")
+                    .ClickAsync();
+
+                await Expect(table)
+                    .ToContainTextAsync("Synthetic protected title");
+
+                await Expect(Ui.CellsFor(table, "External ID"))
+                    .ToHaveCountAsync(1);
+
+                await page
+                    .GetByRole(AriaRole.Button,
+                        new()
+                        {
+                            Name = "Edit rule Synthetic protected title",
+                            Exact = true,
+                        })
+                    .ClickAsync();
+
+                var form = page.GetByTestId("protection-rule-form");
+
+                await Expect(form)
+                    .ToContainTextAsync("Edit rule");
+
+                await Expect(page.GetByLabel("External ID"))
+                    .ToHaveValueAsync("424242");
+
+                await Ui.FillFieldAsync(page.GetByLabel("Display label"), "Synthetic protected title (renamed)");
+
+                await Ui
+                    .Button(page, "Update rule")
+                    .ClickAsync();
+
+                await Expect(table)
+                    .ToContainTextAsync("Synthetic protected title (renamed)");
+
+                await Expect(Ui.CellsFor(table, "External ID"))
+                    .ToHaveCountAsync(1);
+
+                await page
+                    .GetByRole(AriaRole.Button,
+                        new()
+                        {
+                            Name = "Deactivate rule Synthetic protected title (renamed)",
+                            Exact = true,
+                        })
+                    .ClickAsync();
+
+                // Deactivating only removes the veto; it never deletes anything from Radarr or the library.
+                await Expect(table)
+                    .ToContainTextAsync("No active protection rules.");
+
+                await Expect(Ui.CellsFor(table, "External ID"))
+                    .ToHaveCountAsync(0);
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task ProtectionRules_RejectAnExternalIdThatIsNotAPositiveWholeNumber(Viewport viewport) =>
+        RunIsolatedAsync(E2EScenario.Empty,
+            viewport,
+            AppRoutes.RankingSettings,
+            async session =>
+            {
+                var page = session.Page;
+
+                await Ui.FillFieldAsync(page.GetByLabel("External ID"), "not-a-number");
+                await Ui.FillFieldAsync(page.GetByLabel("Display label"), "Invalid synthetic rule");
+
+                await Ui
+                    .Button(page, "Add rule")
+                    .ClickAsync();
+
+                var form = page.GetByTestId("protection-rule-form");
+
+                await Expect(form)
+                    .ToContainTextAsync("External ID must be a positive whole-number");
+
+                var table = page.GetByTestId("protection-rules-table");
+
+                await Expect(table)
+                    .ToContainTextAsync("No active protection rules.");
+            });
+
+    [Fact]
+    public Task Ranking_CanProtectMovieAndDirectorFromExpandedDetails() =>
+        RunIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var page = session.Page;
+                var details = await Ui.ExpandRankingRowAsync(page, 100_002);
+
+                await details
+                    .GetByRole(AriaRole.Button,
+                        new()
+                        {
+                            Name = "Protect movie",
+                            Exact = true,
+                        })
+                    .ClickAsync();
+
+                await details
+                    .GetByRole(AriaRole.Button,
+                        new()
+                        {
+                            Name = "Protect director Director for Silent Foundry",
+                            Exact = true,
+                        })
+                    .ClickAsync();
+
+                await Ui.NavigateAsync(page,
+                    "Movie ranking settings",
+                    AppRoutes.RankingSettings,
+                    "Movie ranking settings");
+
+                var protectionTable = page.GetByTestId("protection-rules-table");
+
+                await Expect(protectionTable)
+                    .ToContainTextAsync("Silent Foundry (2020)");
+
+                await Expect(protectionTable)
+                    .ToContainTextAsync("Director for Silent Foundry");
+
+                await Expect(protectionTable)
+                    .ToContainTextAsync("Director");
+            });
+
+    [Fact]
+    public Task Ranking_CanExplicitlyDeleteMovieAndFilesFromRadarr() =>
+        RunIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var page = session.Page;
+                var confirmationSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                page.Dialog += async (_, dialog) =>
+                {
+                    Assert.Equal(DialogType.Confirm, dialog.Type);
+                    Assert.Contains("removes the Radarr record and all media files", dialog.Message);
+                    confirmationSeen.SetResult();
+                    await dialog.AcceptAsync();
+                };
+
+                await page
+                    .GetByRole(AriaRole.Button,
+                        new()
+                        {
+                            Name = "Delete Silent Foundry (2020) from Radarr and delete its files",
+                            Exact = true,
+                        })
+                    .ClickAsync();
+
+                await confirmationSeen.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+                var table = page.GetByTestId("ranking-snapshot-table");
+
+                await Expect(Ui.CellsFor(table, "Movie"))
+                    .ToHaveCountAsync(6);
+
+                await Expect(table)
+                    .Not
+                    .ToContainTextAsync("Silent Foundry");
+            });
+
+    [Fact]
+    public Task Ranking_CanDeleteRecommendationsThroughSelectedRank() =>
+        RunIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var page = session.Page;
+                var confirmationSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                page.Dialog += async (_, dialog) =>
+                {
+                    Assert.Equal(DialogType.Confirm, dialog.Type);
+                    Assert.Contains("ranks 1 through 1", dialog.Message);
+                    Assert.Contains("all media files", dialog.Message);
+                    confirmationSeen.SetResult();
+                    await dialog.AcceptAsync();
+                };
+
+                await Ui.FillFieldAsync(page.GetByLabel("Delete through rank"), "1");
+
+                await Ui
+                    .Button(page, "Delete recommendations")
+                    .ClickAsync();
+
+                await confirmationSeen.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+                var table = page.GetByTestId("ranking-snapshot-table");
+
+                await Expect(Ui.CellsFor(table, "Movie"))
+                    .ToHaveCountAsync(6);
+
+                await Expect(table)
+                    .Not
+                    .ToContainTextAsync("Silent Foundry");
+            });
+
+    /// <summary>
+    ///     Drives a real ranking run end to end. Desktop only: the run is viewport-independent and takes
+    ///     roughly a minute against the intentionally slow scenario clients, so running it twice would only
+    ///     add wall-clock time.
+    /// </summary>
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    public Task ManualRun_ReportsProgressAndPersistsTheCompletedRun(Viewport viewport) =>
+        RunIsolatedAsync(E2EScenario.Loading,
+            viewport,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var page = session.Page;
+                var latestRun = page.GetByTestId("ranking-latest-run");
+
+                await Expect(latestRun)
+                    .ToContainTextAsync("No ranking run has completed yet.");
+
+                var runButton = Ui.Button(page, "Run ranking now");
+
+                await Expect(runButton)
+                    .ToBeEnabledAsync();
+
+                await runButton.ClickAsync();
+
+                // The scenario's integration clients are deliberately slow, so the in-progress state is
+                // observable without any sleep in the test.
+                await Expect(runButton)
+                    .ToBeDisabledAsync();
+
+                await Expect(Ui.ProgressIndicator(page)
+                        .First)
+                    .ToBeVisibleAsync();
+
+                await page.ReloadAsync();
+
+                await Expect(page.GetByTestId("ranking-progress"))
+                    .ToContainTextAsync("Phase");
+
+                await Expect(runButton)
+                    .ToBeEnabledAsync(new()
+                    {
+                        Timeout = 300_000,
+                    });
+
+                await Expect(latestRun)
+                    .ToContainTextAsync("Completed");
+
+                await Expect(latestRun)
+                    .ToContainTextAsync("Policy version");
+
+                var table = page.GetByTestId("ranking-snapshot-table");
+
+                await Expect(Ui.CellsFor(table, "Movie"))
+                    .ToHaveCountAsync(3);
+            });
+
+    private static ILocator PolicyVersionChip(IPage page) =>
+        page.GetByTestId("movie-policy-version");
+
+    private static async Task<int> ReadPolicyVersionAsync(IPage page)
+    {
+        var chip = PolicyVersionChip(page);
+
+        await Expect(chip)
+            .ToBeVisibleAsync();
+
+        var text = await chip.InnerTextAsync();
+        var match = Regex.Match(text, PolicyVersionPattern);
+
+        if (!match.Success)
+            throw new InvalidOperationException($"Could not read the current policy version from '{text}'.");
+
+        return int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+    }
+
+    private async Task RunIsolatedAsync(
+        E2EScenario scenario,
+        Viewport viewport,
+        string route,
+        Func<PageSession, Task> body,
+        [CallerMemberName] string testName = "")
+    {
+        await using var host = await fixture.StartHostAsync(scenario);
+        await RunAsync(fixture.Browser, host.Host, viewport, route, body, testName);
+    }
+}

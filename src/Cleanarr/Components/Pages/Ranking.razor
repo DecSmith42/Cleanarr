@@ -1,0 +1,849 @@
+@page "/ranking"
+@page "/ranking/movies"
+@rendermode InteractiveServer
+@implements IDisposable
+@inject IRankingQueryService RankingQueryService
+@inject IRankingProgressReporter RankingProgress
+@inject IRankingSettingsService SettingsService
+@inject IRadarrMovieManagementService RadarrMovieManagement
+@inject IJSRuntime JavaScript
+@inject ISnackbar Snackbar
+
+<PageTitle>Movie ranking</PageTitle>
+
+<MudStack Spacing="4">
+    <div class="d-flex justify-space-between align-center gap-4 flex-wrap">
+        <div>
+            <MudText Typo="Typo.h3" GutterBottom="true">Movie ranking</MudText>
+            <MudText Color="Color.Secondary">
+                Review cleanup candidates ranked by the current scoring policy. Nothing is deleted automatically.
+            </MudText>
+        </div>
+        <MudStack Row="true" Spacing="2">
+            <MudButton Href="/ranking/movies/settings" Variant="Variant.Outlined"
+                       StartIcon="@Icons.Material.Filled.Tune">
+                Movie settings
+            </MudButton>
+            <MudButton Variant="Variant.Filled"
+                       Color="Color.Primary"
+                       StartIcon="@Icons.Material.Filled.PlayArrow"
+                       Disabled="@(_loading || _triggering || RankingProgress.Current is not null)"
+                       OnClick="@TriggerManualRunAsync">
+                Run ranking now
+            </MudButton>
+        </MudStack>
+    </div>
+
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+        Recommendations are a dry-run report. Deleting a movie is a separate, explicit action that requires confirmation
+        and removes both its Radarr record and media files.
+    </MudAlert>
+
+    @if (_loading || _triggering || RankingProgress.Current is not null)
+    {
+        <MudPaper Class="pa-4" data-testid="ranking-progress">
+            <MudText Typo="Typo.h6">Movie ranking in progress</MudText>
+            @{
+                var progress = _progress ?? RankingProgress.Current;
+            }
+            <RankingPhaseProgress Label="@(progress?.PhaseLabel ?? "Waiting to start movie ranking...")"
+                                  Phase="@(progress is null
+                                             ? null
+                                             : (int)progress.Phase)"
+                                  TotalPhases="@progress?.TotalPhases"
+                                  CurrentItem="@(progress?.CurrentItem ?? 0)"
+                                  TotalItems="@progress?.TotalItems"/>
+        </MudPaper>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_error</MudAlert>
+    }
+
+    @if (_overview is not null)
+    {
+        <MudPaper Class="pa-4" data-testid="ranking-latest-run">
+            <MudText Typo="Typo.h6" GutterBottom="true">Latest run</MudText>
+            @if (_overview.LatestRun is null)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                    No ranking run has completed yet. Use "Run ranking now" to calculate cleanup candidates.
+                </MudAlert>
+            }
+            else
+            {
+                var run = _overview.LatestRun;
+
+                <MudGrid>
+                    <MudItem xs="12" sm="6" md="3">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Status</MudText>
+                        <MudChip T="string" Color="@GetRunStatusColor(run.Status)"
+                                 Size="Size.Small">@run.Status</MudChip>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="3">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Started</MudText>
+                        <MudText>@run.StartedUtc.ToLocalTime().ToString("g")</MudText>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="3">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Completed</MudText>
+                        <MudText>@(run
+                                .CompletedUtc
+                                ?.ToLocalTime()
+                                .ToString("g") ??
+                            "In progress")</MudText>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="3">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Policy version</MudText>
+                        <MudText>v@(run.PolicyVersion)</MudText>
+                    </MudItem>
+                </MudGrid>
+
+                <RankingRunWarnings Failures="@run.Failures" DetailSelector="@GetFailureDetails"/>
+            }
+        </MudPaper>
+
+        <MudPaper Class="pa-4" data-testid="ranking-recommendation">
+            <MudText Typo="Typo.h6" GutterBottom="true">Storage recommendation</MudText>
+            @switch (_overview.Recommendations.MeasurementStatus)
+            {
+                case StorageMeasurementStatus.Unavailable:
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                        Storage measurements are unavailable, so cleanup recommendations cannot be produced.
+                    </MudAlert>
+
+                    break;
+                case StorageMeasurementStatus.Stale:
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                        The current storage measurement is stale (older than the configured freshness threshold),
+                        so recommendations are withheld until a fresh measurement is available.
+                    </MudAlert>
+
+                    break;
+                case StorageMeasurementStatus.Available:
+                    var set = _overview.Recommendations.Recommendations!;
+
+                    <MudGrid>
+                        <MudItem xs="12" sm="6" md="3">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Current free space</MudText>
+                            <MudText>@FormatBytes(set.CurrentFreeBytes)</MudText>
+                        </MudItem>
+                        <MudItem xs="12" sm="6" md="3">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Free-space buffer target</MudText>
+                            <MudText>@FormatBytes(set.FreeSpaceBufferBytes)</MudText>
+                        </MudItem>
+                        <MudItem xs="12" sm="6" md="3">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Projected free space</MudText>
+                            <MudText>@FormatBytes(set.ProjectedFreeBytes)</MudText>
+                        </MudItem>
+                        <MudItem xs="12" sm="6" md="3">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Meets buffer</MudText>
+                            <MudChip T="string" Size="Size.Small" Color="@(set.MeetsBuffer
+                                                                             ? Color.Success
+                                                                             : Color.Warning)">
+                                @(set.MeetsBuffer
+                                    ? "Yes"
+                                    : "No")
+                            </MudChip>
+                        </MudItem>
+                    </MudGrid>
+
+                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+                        @set.Items.Count selected candidate(s) as of @set.GeneratedAtUtc.ToLocalTime().ToString("g").
+                    </MudText>
+
+                    @if (set.Items.Count > 0)
+                    {
+                        <MudDivider Class="my-4"/>
+
+                        <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2" Class="flex-wrap">
+                            <MudNumericField T="int"
+                                             Label="Delete through rank"
+                                             Min="1"
+                                             Max="@set.Items.Count"
+                                             Variant="Variant.Outlined"
+                                             @bind-Value="_deleteThroughRank"
+                                             Style="max-width: 12rem"
+                                             data-testid="delete-through-rank"/>
+                            <MudButton Variant="Variant.Filled"
+                                       Color="Color.Error"
+                                       StartIcon="@Icons.Material.Filled.DeleteSweep"
+                                       Disabled="@(_bulkDeleting || _deletingTmdbIds.Count > 0 || !HasBulkDeletionTargets())"
+                                       OnClick="ConfirmDeleteThroughRankAsync">
+                                Delete recommendations
+                            </MudButton>
+                        </MudStack>
+
+                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2">
+                            Permanently deletes every recommended movie from rank 1 through the selected rank, including
+                            its media files.
+                        </MudText>
+                    }
+
+                    break;
+            }
+        </MudPaper>
+
+        <MudPaper Class="pa-4">
+            <MudText Typo="Typo.h6" GutterBottom="true">Ranking snapshot</MudText>
+
+            <MudTable Items="_rows"
+                      Hover="true"
+                      Dense="true"
+                      Breakpoint="Breakpoint.Sm"
+                      aria-label="Ranking snapshot"
+                      data-testid="ranking-snapshot-table">
+                <HeaderContent>
+                    <MudTh/>
+                    <MudTh>Movie</MudTh>
+                    <MudTh>
+                        <MudTableSortLabel SortBy="new Func<SnapshotRow, object>(r => r.StatusRank)">Status
+                        </MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel SortBy="new Func<SnapshotRow, object>(r => r.ScoreValue)">Score
+                        </MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel SortBy="new Func<SnapshotRow, object>(r => r.ReclaimableBytesValue)">
+                            Reclaimable
+                        </MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel SortBy="new Func<SnapshotRow, object>(r => r.LastWatchedValue)">Last
+                            watched
+                        </MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel SortBy="new Func<SnapshotRow, object>(r => r.DistinctViewersValue)">Distinct
+                            viewers
+                        </MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel SortBy="new Func<SnapshotRow, object>(r => r.RecommendationRank)">
+                            Recommended
+                        </MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>Actions</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd>
+                        <MudIconButton Size="Size.Small"
+                                       Icon="@(IsExpanded(context)
+                                                 ? Icons.Material.Filled.ExpandLess
+                                                 : Icons.Material.Filled.ExpandMore)"
+                                       OnClick="@(() => ToggleExpanded(context))"
+                                       aria-label="@GetExpandToggleLabel(context)"
+                                       aria-expanded="@IsExpanded(context).ToString().ToLowerInvariant()"
+                                       aria-controls="@GetRowDetailsId(context)"
+                                       data-testid="ranking-row-toggle"/>
+                    </MudTd>
+                    <MudTd DataLabel="Movie">
+                        @if (!string.IsNullOrWhiteSpace(context.Snapshot.MovieTitle))
+                        {
+                            <MudText>
+                                @context.Snapshot.MovieTitle@(context.Snapshot.ReleaseYear is { } year
+                                                                    ? $" ({year})"
+                                                                    : string.Empty)
+                            </MudText>
+                        }
+                        else
+                        {
+                            <MudText>TMDb #@context.Snapshot.Movie.TmdbId</MudText>
+                        }
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">TMDb
+                            #@context.Snapshot.Movie.TmdbId</MudText>
+                        @if (context.Snapshot.Movie.ImdbId is not null)
+                        {
+                            <MudText Typo="Typo.caption"
+                                     Color="Color.Secondary">@context.Snapshot.Movie.ImdbId</MudText>
+                        }
+                    </MudTd>
+                    <MudTd DataLabel="Status">
+                        <MudChip T="string" Size="Size.Small"
+                                 Color="@GetStatusColor(context)">@GetStatusLabel(context)</MudChip>
+                    </MudTd>
+                    <MudTd DataLabel="Score">@(context.Snapshot.Score is null
+                            ? "—"
+                            : context.Snapshot.Score.TotalScore.ToString("0.000"))</MudTd>
+                    <MudTd DataLabel="Reclaimable">@(context.Snapshot.ReclaimableBytes is null
+                            ? "Unknown"
+                            : FormatBytes(context.Snapshot.ReclaimableBytes.Value))</MudTd>
+                    <MudTd DataLabel="Last watched">@(context
+                            .Snapshot
+                            .LastWatchedUtc
+                            ?.ToLocalTime()
+                            .ToString("d") ??
+                        (context.Snapshot.DistinctViewersInLookback is null
+                            ? "Unknown"
+                            : "Never"))</MudTd>
+                    <MudTd
+                        DataLabel="Distinct viewers">@(context.Snapshot.DistinctViewersInLookback?.ToString() ?? "Unknown")</MudTd>
+                    <MudTd DataLabel="Recommended">
+                        @if (context.IsRecommended)
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Success">
+                                #@context.RecommendationRank</MudChip>
+
+                            <MudText Typo="Typo.caption"
+                                     Color="Color.Secondary">@FormatBytes(context.CumulativeReclaimedBytes!.Value) cumulative
+                            </MudText>
+                        }
+                        else
+                        {
+                            <MudText Color="Color.Secondary">No</MudText>
+                        }
+                    </MudTd>
+                    <MudTd DataLabel="Actions">
+                        <MudIconButton Size="Size.Small"
+                                       Icon="@Icons.Material.Filled.DeleteForever"
+                                       Color="Color.Error"
+                                       Disabled="@(context.Snapshot.Movie.RadarrId is null || _deletingTmdbIds.Contains(context.Snapshot.Movie.TmdbId))"
+                                       OnClick="@(() => ConfirmDeleteAsync(context))"
+                                       aria-label="@($"Delete {GetMovieLabel(context.Snapshot)} from Radarr and delete its files")"
+                                       data-testid="delete-ranking-movie"/>
+                    </MudTd>
+                </RowTemplate>
+                <ChildRowContent>
+                    @if (IsExpanded(context))
+                    {
+                        <MudTr id="@GetRowDetailsId(context)" data-testid="ranking-row-details">
+                            <MudTd colspan="9" Class="pa-4">
+                                <div class="d-flex align-center gap-2 flex-wrap mb-3">
+                                    <MudText Typo="Typo.subtitle2">Protect this movie</MudText>
+                                    <MudButton Size="Size.Small"
+                                               Variant="Variant.Outlined"
+                                               Color="Color.Primary"
+                                               StartIcon="@Icons.Material.Filled.Shield"
+                                               Disabled="@IsMovieProtected(context.Snapshot)"
+                                               OnClick="@(() => ProtectMovieAsync(context.Snapshot))"
+                                               data-testid="protect-ranking-movie">
+                                        @(IsMovieProtected(context.Snapshot)
+                                            ? "Movie protected"
+                                            : "Protect movie")
+                                    </MudButton>
+                                </div>
+
+                                <MudText Typo="Typo.subtitle2">Director</MudText>
+                                @if (GetDirectors(context.Snapshot)
+                                         .Count ==
+                                     0)
+                                {
+                                    <MudText Typo="Typo.body2" Color="Color.Secondary">Director unavailable.</MudText>
+                                }
+                                else
+                                {
+                                    @foreach (var director in GetDirectors(context.Snapshot))
+                                    {
+                                        <div class="d-flex align-center gap-2 flex-wrap mb-1">
+                                            <MudText Typo="Typo.body2">@director.DisplayName</MudText>
+                                            <MudButton Size="Size.Small"
+                                                       Variant="Variant.Text"
+                                                       StartIcon="@Icons.Material.Filled.Shield"
+                                                       Disabled="@IsPersonProtected(director)"
+                                                       OnClick="@(() => ProtectPersonAsync(director))"
+                                                       aria-label="@($"Protect director {director.DisplayName}")">
+                                                @(IsPersonProtected(director)
+                                                    ? "Protected"
+                                                    : "Protect")
+                                            </MudButton>
+                                        </div>
+                                    }
+                                }
+
+                                <MudText Typo="Typo.subtitle2" Class="mt-2">Top cast</MudText>
+                                @if (GetTopCast(context.Snapshot)
+                                         .Count ==
+                                     0)
+                                {
+                                    <MudText Typo="Typo.body2" Color="Color.Secondary">Cast unavailable.</MudText>
+                                }
+                                else
+                                {
+                                    @foreach (var castMember in GetTopCast(context.Snapshot))
+                                    {
+                                        <div class="d-flex align-center gap-2 flex-wrap mb-1">
+                                            <MudText Typo="Typo.body2">@castMember.DisplayName</MudText>
+                                            <MudButton Size="Size.Small"
+                                                       Variant="Variant.Text"
+                                                       StartIcon="@Icons.Material.Filled.Shield"
+                                                       Disabled="@IsPersonProtected(castMember)"
+                                                       OnClick="@(() => ProtectPersonAsync(castMember))"
+                                                       aria-label="@($"Protect cast member {castMember.DisplayName}")">
+                                                @(IsPersonProtected(castMember)
+                                                    ? "Protected"
+                                                    : "Protect")
+                                            </MudButton>
+                                        </div>
+                                    }
+                                }
+
+                                @if (context.Snapshot.Eligibility.Findings.Count > 0)
+                                {
+                                    <MudText Typo="Typo.subtitle2" Class="mt-2">Eligibility</MudText>
+
+                                    @foreach (var finding in context.Snapshot.Eligibility.Findings)
+                                    {
+                                        <MudText Typo="Typo.body2">@finding.Reason: @finding.Explanation</MudText>
+                                    }
+                                }
+                                @if (context.Snapshot.Protection.Findings.Count > 0)
+                                {
+                                    <MudText Typo="Typo.subtitle2" Class="mt-2">Protection</MudText>
+
+                                    @foreach (var finding in context.Snapshot.Protection.Findings)
+                                    {
+                                        <MudText Typo="Typo.body2">@finding.Reason: @finding.Explanation</MudText>
+                                    }
+                                }
+                                @if (context.Snapshot.Score is not null)
+                                {
+                                    <RankingScoreDetails Score="@context.Snapshot.Score"/>
+                                }
+                                else
+                                {
+                                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+                                        No score was calculated for this movie (ineligible, protected, or missing/stale
+                                        required data).
+                                    </MudText>
+                                }
+                            </MudTd>
+                        </MudTr>
+                    }
+                </ChildRowContent>
+                <NoRecordsContent>
+                    <MudText Class="pa-4" Color="Color.Secondary">No ranking snapshots are available yet.</MudText>
+                </NoRecordsContent>
+                <PagerContent>
+                    <MudTablePager/>
+                </PagerContent>
+            </MudTable>
+        </MudPaper>
+    }
+</MudStack>
+
+@code
+{
+    private readonly CancellationTokenSource _lifetime = new();
+    private RankingOverview? _overview;
+    private IReadOnlyList<SnapshotRow> _rows = [];
+    private readonly HashSet<int> _expandedTmdbIds = [];
+    private readonly HashSet<int> _deletingTmdbIds = [];
+    private readonly HashSet<string> _activeProtectionKeys = new(StringComparer.Ordinal);
+    private bool _loading = true;
+    private bool _triggering;
+    private bool _bulkDeleting;
+    private int _deleteThroughRank = 1;
+    private string? _error;
+    private RankingProgressSnapshot? _progress;
+    private Task? _progressMonitor;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _progress = RankingProgress.Current;
+        _progressMonitor = MonitorProgressAsync();
+        await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        _loading = true;
+        _error = null;
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            _overview = await RankingQueryService.GetOverviewAsync();
+            _rows = BuildRows(_overview);
+            var protectionRules = await SettingsService.GetActiveProtectionRulesAsync();
+            _activeProtectionKeys.Clear();
+            _activeProtectionKeys.UnionWith(protectionRules.Select(GetProtectionKey));
+        }
+        catch (Exception ex)
+        {
+            _error = $"Unable to load the ranking overview: {ex.Message}";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task TriggerManualRunAsync()
+    {
+        _triggering = true;
+        _error = null;
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            await RankingQueryService.TriggerManualRunAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = $"The manual ranking run failed: {ex.Message}";
+        }
+        finally
+        {
+            _triggering = false;
+            _progress = null;
+        }
+
+        await RefreshAsync();
+    }
+
+    private static IReadOnlyList<SnapshotRow> BuildRows(RankingOverview overview)
+    {
+        var recommendationByTmdbId = new Dictionary<int, (int Rank, long CumulativeBytes)>();
+        var items = overview.Recommendations.Recommendations?.Items;
+
+        if (items is not null)
+        {
+            for (var i = 0; i < items.Count; i++)
+                recommendationByTmdbId[items[i].Movie.TmdbId] = (i + 1, items[i].CumulativeReclaimedBytes);
+        }
+
+        return overview
+            .Snapshots
+            .Select(snapshot =>
+            {
+                var isRecommended = recommendationByTmdbId.TryGetValue(snapshot.Movie.TmdbId, out var info);
+
+                return new SnapshotRow
+                {
+                    Snapshot = snapshot,
+                    RecommendationRank = isRecommended
+                        ? info.Rank
+                        : 0,
+                    CumulativeReclaimedBytes = isRecommended
+                        ? info.CumulativeBytes
+                        : null,
+                };
+            })
+            .ToList();
+    }
+
+    private bool IsExpanded(SnapshotRow row) =>
+        _expandedTmdbIds.Contains(row.Snapshot.Movie.TmdbId);
+
+    private void ToggleExpanded(SnapshotRow row)
+    {
+        if (!_expandedTmdbIds.Remove(row.Snapshot.Movie.TmdbId))
+            _expandedTmdbIds.Add(row.Snapshot.Movie.TmdbId);
+    }
+
+    private static string GetRowDetailsId(SnapshotRow row) =>
+        $"ranking-row-details-{row.Snapshot.Movie.TmdbId}";
+
+    private string GetExpandToggleLabel(SnapshotRow row) =>
+        IsExpanded(row)
+            ? $"Collapse details for TMDb #{row.Snapshot.Movie.TmdbId}"
+            : $"Expand details for TMDb #{row.Snapshot.Movie.TmdbId}";
+
+    private static Color GetRunStatusColor(RankingRunStatus status) =>
+        status switch
+        {
+            RankingRunStatus.Completed => Color.Success,
+            RankingRunStatus.Failed => Color.Error,
+            RankingRunStatus.Running => Color.Info,
+            _ => Color.Default,
+        };
+
+    private async Task MonitorProgressAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_lifetime.Token))
+            {
+                var current = RankingProgress.Current;
+
+                if (current == _progress)
+                    continue;
+
+                var completed = _progress is not null && current is null;
+                _progress = current;
+
+                if (completed && !_triggering)
+                    await RefreshAsync();
+
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+    }
+
+    private IReadOnlyList<string> GetFailureDetails(RankingRunSourceFailure failure)
+    {
+        if (_overview?.LatestRun is not { } run || (_overview.Snapshots.Any() && _overview.Snapshots[0].RunId != run.RunId))
+            return [];
+
+        var source = failure.Source.Equals("Tmdb", StringComparison.OrdinalIgnoreCase)
+            ? "Tmdb"
+            : failure.Source;
+
+        return _overview
+            .Snapshots
+            .Where(snapshot => snapshot.SourceDataTimestamps.TryGetValue(source, out var timestamp) && timestamp is null)
+            .Select(GetMovieLabel)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static string GetStatusLabel(SnapshotRow row)
+    {
+        if (!row.Snapshot.Eligibility.IsEligible)
+            return "Ineligible";
+
+        if (row.Snapshot.Protection.IsProtected)
+            return "Protected";
+
+        return row.Snapshot.Score is null
+            ? "Incomplete"
+            : "Rankable";
+    }
+
+    private static Color GetStatusColor(SnapshotRow row) =>
+        row.StatusRank switch
+        {
+            0 => Color.Success,
+            1 => Color.Info,
+            2 => Color.Default,
+            _ => Color.Warning,
+        };
+
+    private static string FormatBytes(long bytes) =>
+        $"{bytes / (1024d * 1024 * 1024):N1} GB";
+
+    private bool IsMovieProtected(RankingSnapshot snapshot) =>
+        _activeProtectionKeys.Contains(GetProtectionKey(ProtectionReason.AllowlistedMovie, snapshot.Movie.TmdbId, null));
+
+    private bool IsPersonProtected(MoviePersonCredit credit) =>
+        _activeProtectionKeys.Contains(GetProtectionKey(ProtectionReason.AllowlistedPerson, credit.TmdbPersonId, credit.Role.ToString()));
+
+    private async Task ProtectMovieAsync(RankingSnapshot snapshot)
+    {
+        try
+        {
+            await SettingsService.AddOrUpdateProtectionRuleAsync(new()
+            {
+                Reason = ProtectionReason.AllowlistedMovie,
+                ExternalId = snapshot.Movie.TmdbId.ToString(CultureInfo.InvariantCulture),
+                DisplayLabel = GetMovieLabel(snapshot),
+            });
+
+            _activeProtectionKeys.Add(GetProtectionKey(ProtectionReason.AllowlistedMovie, snapshot.Movie.TmdbId, null));
+            Snackbar.Add($"{GetMovieLabel(snapshot)} was added to the protected list.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Unable to protect {GetMovieLabel(snapshot)}: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task ProtectPersonAsync(MoviePersonCredit credit)
+    {
+        try
+        {
+            await SettingsService.AddOrUpdateProtectionRuleAsync(new()
+            {
+                Reason = ProtectionReason.AllowlistedPerson,
+                ExternalId = credit.TmdbPersonId.ToString(CultureInfo.InvariantCulture),
+                DisplayLabel = credit.DisplayName,
+                Role = credit.Role.ToString(),
+            });
+
+            _activeProtectionKeys.Add(GetProtectionKey(ProtectionReason.AllowlistedPerson, credit.TmdbPersonId, credit.Role.ToString()));
+            Snackbar.Add($"{credit.DisplayName} ({credit.Role}) was added to the protected list.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Unable to protect {credit.DisplayName}: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task ConfirmDeleteAsync(SnapshotRow row)
+    {
+        var radarrId = row.Snapshot.Movie.RadarrId;
+
+        if (radarrId is null)
+            return;
+
+        var movieLabel = GetMovieLabel(row.Snapshot);
+        var confirmed = await JavaScript.InvokeAsync<bool>("confirm", $"Permanently delete {movieLabel}? This removes the Radarr record and all media files. " + "The movie will not be added to Radarr's import exclusion list.");
+
+        if (!confirmed)
+            return;
+
+        _deletingTmdbIds.Add(row.Snapshot.Movie.TmdbId);
+
+        try
+        {
+            await RadarrMovieManagement.DeleteMovieAsync(radarrId.Value, row.Snapshot.Movie.TmdbId);
+
+            _rows = _rows
+                .Where(item => item.Snapshot.Movie.TmdbId != row.Snapshot.Movie.TmdbId)
+                .ToList();
+
+            _expandedTmdbIds.Remove(row.Snapshot.Movie.TmdbId);
+            Snackbar.Add($"{movieLabel} and its files were deleted from Radarr.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Unable to delete {movieLabel}: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _deletingTmdbIds.Remove(row.Snapshot.Movie.TmdbId);
+        }
+    }
+
+    private async Task ConfirmDeleteThroughRankAsync()
+    {
+        if (_bulkDeleting)
+            return;
+
+        var targets = _rows
+            .Where(row => row.IsRecommended && row.RecommendationRank <= _deleteThroughRank)
+            .OrderBy(row => row.RecommendationRank)
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            Snackbar.Add("No remaining recommendations exist within the selected rank.", Severity.Warning);
+
+            return;
+        }
+
+        if (targets.Any(row => row.Snapshot.Movie.RadarrId is null))
+        {
+            Snackbar.Add("The selected recommendations cannot be deleted because a Radarr identity is missing.", Severity.Error);
+
+            return;
+        }
+
+        var highestRank = targets[^1].RecommendationRank;
+        var reclaimedBytes = targets[^1].CumulativeReclaimedBytes ?? 0;
+        var confirmed = await JavaScript.InvokeAsync<bool>("confirm", $"Permanently delete {targets.Count} recommended movie(s), ranks 1 through {highestRank}, reclaiming up to " + $"{FormatBytes(reclaimedBytes)}? This removes every selected Radarr record and all media files. " + "The movies will not be added to Radarr's import exclusion list.");
+
+        if (!confirmed)
+            return;
+
+        _bulkDeleting = true;
+        await InvokeAsync(StateHasChanged);
+
+        foreach (var target in targets)
+            _deletingTmdbIds.Add(target.Snapshot.Movie.TmdbId);
+
+        var deletedTmdbIds = new HashSet<int>();
+        var failures = new List<string>();
+
+        foreach (var target in targets)
+        {
+            var snapshot = target.Snapshot;
+
+            try
+            {
+                await RadarrMovieManagement.DeleteMovieAsync(snapshot.Movie.RadarrId!.Value, snapshot.Movie.TmdbId);
+                deletedTmdbIds.Add(snapshot.Movie.TmdbId);
+                _expandedTmdbIds.Remove(snapshot.Movie.TmdbId);
+            }
+            catch (Exception ex)
+            {
+                failures.Add($"{GetMovieLabel(snapshot)}: {ex.Message}");
+            }
+            finally
+            {
+                _deletingTmdbIds.Remove(snapshot.Movie.TmdbId);
+            }
+        }
+
+        _rows = _rows
+            .Where(row => !deletedTmdbIds.Contains(row.Snapshot.Movie.TmdbId))
+            .ToList();
+
+        _bulkDeleting = false;
+
+        if (failures.Count == 0)
+        {
+            Snackbar.Add($"{deletedTmdbIds.Count} recommended movie(s) and their files were deleted from Radarr.", Severity.Success);
+        }
+        else
+        {
+            Snackbar.Add($"Deleted {deletedTmdbIds.Count} of {targets.Count} recommended movie(s). " + $"{failures.Count} failed: {string.Join("; ", failures)}", Severity.Error);
+        }
+    }
+
+    private bool HasBulkDeletionTargets() =>
+        _rows.Any(row => row.IsRecommended && row.RecommendationRank <= _deleteThroughRank);
+
+    private static IReadOnlyList<MoviePersonCredit> GetDirectors(RankingSnapshot snapshot) =>
+        snapshot
+            .People
+            .Where(credit => credit.Role == CreditRole.Director)
+            .ToList();
+
+    private static IReadOnlyList<MoviePersonCredit> GetTopCast(RankingSnapshot snapshot) =>
+        snapshot
+            .People
+            .Where(credit => credit.Role == CreditRole.Cast)
+            .Take(5)
+            .ToList();
+
+    private static string GetMovieLabel(RankingSnapshot snapshot) =>
+        !string.IsNullOrWhiteSpace(snapshot.MovieTitle)
+            ? snapshot.ReleaseYear is { } year
+                ? $"{snapshot.MovieTitle} ({year})"
+                : snapshot.MovieTitle
+            : $"TMDb #{snapshot.Movie.TmdbId}";
+
+    private static string GetProtectionKey(ProtectionRuleDefinition rule) =>
+        $"{rule.Reason}:{rule.ExternalId}:{rule.Role}";
+
+    private static string GetProtectionKey(ProtectionReason reason, int externalId, string? role) =>
+        $"{reason}:{externalId.ToString(CultureInfo.InvariantCulture)}:{role}";
+
+    private sealed record SnapshotRow
+    {
+        public required RankingSnapshot Snapshot { get; init; }
+
+        public required int RecommendationRank { get; init; }
+
+        public long? CumulativeReclaimedBytes { get; init; }
+
+        public bool IsRecommended => RecommendationRank > 0;
+
+        /// <summary>0 = rankable, 1 = protected, 2 = ineligible, 3 = incomplete (eligible/unprotected but unscored).</summary>
+        public int StatusRank
+        {
+            get
+            {
+                if (!Snapshot.Eligibility.IsEligible)
+                    return 2;
+
+                if (Snapshot.Protection.IsProtected)
+                    return 1;
+
+                return Snapshot.Score is null
+                    ? 3
+                    : 0;
+            }
+        }
+
+        public object ScoreValue => Snapshot.Score?.TotalScore ?? double.NegativeInfinity;
+
+        public object ReclaimableBytesValue => Snapshot.ReclaimableBytes ?? -1L;
+
+        public object LastWatchedValue => Snapshot.LastWatchedUtc ?? DateTimeOffset.MinValue;
+
+        public object DistinctViewersValue => Snapshot.DistinctViewersInLookback ?? -1;
+    }
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        _ = _progressMonitor;
+    }
+}

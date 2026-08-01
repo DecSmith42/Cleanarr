@@ -1,0 +1,71 @@
+name: Browser tests
+
+# Browser (Playwright) E2E tests are kept in their own workflow, separate from unit/integration test
+# jobs, so a UI regression is easy to tell apart from a domain/application/persistence/integration
+# failure. Every test in Cleanarr.E2E.Tests runs against Cleanarr.E2EHost's fake integrations and a
+# per-scenario temporary SQLite database: this workflow never talks to a live Radarr, Sonarr, Plex,
+# Seerr, or Tautulli instance and uses no secrets or credentials.
+#
+# Locally, the same Atom targets used here run through the `atom` global tool or direct `dotnet run`.
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-tests:
+    name: Browser E2E tests (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET (global.json)
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Restore
+        run: dotnet restore Cleanarr.slnx
+
+      - name: Build
+        run: dotnet build Cleanarr.slnx -c Release --no-restore
+
+      # Playwright's browser cache and downloads are intentionally NOT cached here (see
+      # .gitignore/AGENTS.md): the pinned Chromium revision is small, changes only when
+      # Microsoft.Playwright is upgraded, and a stale cache could silently mask a driver/browser
+      # mismatch.
+      - name: Install Chromium (with Linux OS dependencies)
+        run: dotnet run --project _atom/_atom.csproj -- InstallPlaywright --configuration Release --with-deps true --no-build true --headless
+
+      - name: Run browser E2E tests (headless)
+        run: dotnet run --project _atom/_atom.csproj -- TestUi --configuration Release --no-build true --headless
+
+      - name: Upload Playwright artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-artifacts
+          path: artifacts/playwright
+          if-no-files-found: warn
+          retention-days: 7

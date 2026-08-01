@@ -1,0 +1,61 @@
+<MudText Color="Color.Secondary">
+    @if (Phase is > 0 && TotalPhases is > 0)
+    {
+        <span>Phase @Phase of @TotalPhases: </span>
+    }
+    @Label
+</MudText>
+@if (Phase is > 0 && TotalPhases is > 0)
+{
+    <div class="ranking-progress-segments mt-2"
+         role="progressbar"
+         aria-label="@Label"
+         aria-valuemin="1"
+         aria-valuemax="@TotalPhases"
+         aria-valuenow="@Phase">
+        @for (var phaseNumber = 1; phaseNumber <= TotalPhases; phaseNumber++)
+        {
+            <span class="@GetSegmentClass(phaseNumber)">
+                @if (phaseNumber == Phase)
+                {
+                    <span class="ranking-progress-segment-indicator"></span>
+                }
+            </span>
+        }
+    </div>
+}
+else
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="mt-2" aria-label="@Label"/>
+}
+@if (TotalItems is > 0)
+{
+    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+        Item @CurrentItem of @TotalItems
+    </MudText>
+}
+
+@code
+{
+    [Parameter][EditorRequired]
+    public required string Label { get; set; }
+
+    [Parameter]
+    public int CurrentItem { get; set; }
+
+    [Parameter]
+    public int? TotalItems { get; set; }
+
+    [Parameter]
+    public int? Phase { get; set; }
+
+    [Parameter]
+    public int? TotalPhases { get; set; }
+
+    private string GetSegmentClass(int phaseNumber) =>
+        phaseNumber < Phase
+            ? "ranking-progress-segment ranking-progress-segment-complete"
+            : phaseNumber == Phase
+                ? "ranking-progress-segment ranking-progress-segment-active"
+                : "ranking-progress-segment";
+}

@@ -1,0 +1,270 @@
+# Cleanarr
+
+Cleanarr is an ASP.NET Core and Blazor application for identifying movie and whole-TV-series cleanup candidates. It
+combines Radarr and Sonarr inventory, Tautulli viewing activity, and TMDb metadata to produce explainable rankings and
+preview-only storage recommendations. Movies and TV have independent policies, protections, and ranking histories.
+
+> [!IMPORTANT]
+> Cleanarr is in early development. Recommendations remain previews and are never executed automatically. The ranking
+> pages offer explicit, confirmed Radarr and Sonarr actions that delete selected movie or whole-series records and
+> their media files. Per-season and per-episode deletion is not supported.
+
+> [!WARNING]
+> The web application does not currently provide user authentication or authorization. Do not expose it to an untrusted
+> network.
+
+## Current capabilities
+
+- Read Radarr movie inventory and one year of Tautulli movie history.
+- Correlate ranking data through stable TMDb and IMDb identities, with cached mappings and conservative fallback handling.
+- Enrich movies with TMDb details, credits, people, and production-company metadata.
+- Rank released movies using configurable critic rating, audience rating, watch recency, total plays, distinct viewers,
+  date added, and bounded storage-impact rules.
+- Explain every rule's weighted contribution to a movie's cleanup score.
+- Protect movies through hard-veto allowlists for movies, people and roles, production companies, Radarr tags, enabled
+  Radarr import lists, and manual entries.
+- Review directors and top-billed cast in ranking details and add a movie or person/role directly to the protected list.
+- Exclude unreleased, recently released, recently added, unresolved, ambiguous, or stale/incomplete movies according to
+  the active policy.
+- Recalculate rankings manually or on a schedule and persist immutable policy versions, runs, snapshots, findings, and
+  identity mappings in SQLite.
+- Show the current ranking phase and item progress while a manual ranking run is in progress.
+- Preview the smallest ranked candidate set needed to restore a configured free-space buffer.
+- Explicitly delete one selected movie record and its files through Radarr after confirming the destructive action.
+- Explicitly delete one selected whole-series record and all its episode files through Sonarr after confirmation.
+- Check Radarr, Sonarr, Plex, and Tautulli independently on the service-status page.
+- Rank each Sonarr series as one candidate, including all its locally stored seasons, episodes, and specials.
+- Aggregate episode plays and distinct viewers across a show, with series-level TMDb ratings, creators, cast, and companies.
+- Configure separate TV scoring weights, normalization caps, grace periods, and hard-veto protections.
+- Protect continuing shows by default and protect whole shows when episodes recently aired or files were recently added.
+- Preview TV storage recommendations against a separately configured storage volume.
+
+## Pages
+
+| Route | Purpose |
+|---|---|
+| `/` | Product overview |
+| `/status` | Independent Radarr, Sonarr, Plex, and Tautulli health checks |
+| `/radarr` | Radarr movie inventory joined with Tautulli watch counts and last-watched dates |
+| `/ranking/movies` | Movie ranking, credits, protection actions, preview recommendations, and confirmed Radarr deletion |
+| `/ranking/movies/settings` | Movie scoring weights, grace periods, storage policy, and protection rules |
+| `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, preview recommendations, and confirmed Sonarr deletion |
+| `/ranking/tv/settings` | Independent TV scoring policy, normalization caps, and protection rules |
+
+Existing `/ranking` and `/ranking/settings` links remain aliases for the movie pages.
+
+The Radarr inventory page matches its display-only Tautulli statistics by title and year. The ranking workflow uses the
+more conservative stable-ID correlation described above.
+
+## Ranking behavior
+
+- A higher score means a stronger cleanup candidate.
+- All built-in rules are enabled with weight `1` by default. Saving settings creates a new immutable policy version.
+- Distinct-viewer breadth and repeat plays are separate factors.
+- Missing or stale required watch, identity, credit, release, or storage data never grants cleanup permission.
+- Movie, person, company, Radarr-tag, and enabled Radarr import-list protections override ordinary scoring. Import-list
+  protection is enabled by default and can be disabled in ranking settings.
+- If import-list protection is enabled but Radarr cannot report list membership, the run records that source failure and
+  protects movies whose membership is unknown rather than recommending them.
+- Ranking and storage selection are separate: ranking orders eligible movies, then selection stops after the configured
+  free-space buffer would be reached.
+- Scheduled and manual runs are serialized. A scheduled run is skipped rather than queued when another run is active.
+- Recommendations are previews only and never trigger deletion. Separate movie and whole-series delete actions
+  revalidate stable identities and require confirmation before removing the manager record and files.
+
+### TV ranking
+
+TV ranking uses audience rating, episode plays, distinct viewers, watch recency, time since added, and bounded storage
+impact. It does not invent a critic rating. Episode plays count individual history plays; distinct viewers are
+deduplicated across the whole series. "No plays in lookback" does not mean the show has never been watched.
+
+Each series is one candidate, even if it contains multiple seasons or incomplete downloads. Multi-episode files count
+once toward reclaimable bytes. Continuing shows are protected by default; TV settings can disable that veto. The release
+grace period uses the latest aired episode, and the added grace period uses the later of the series-added date and latest
+episode-file addition. Unknown identities, lifecycle status, required timestamps, or incomplete watch/source data are
+explicit findings, never favorable cleanup signals.
+
+TV has independent versioned settings and separate series, manual, person/role, production-company, and Sonarr-tag
+protections. Defaults are not copied from the movie policy. Sonarr import-list protection is **not implemented**: Sonarr's
+public API exposes list configuration, not the membership needed to enforce that protection. Use explicit TV protections
+for shows that should be retained.
+
+Manual ranking targets the selected library. Scheduled cycles run movies and TV sequentially under the same no-overlap
+lock; a source failure in one library does not prevent the other library's run. Movie and TV storage previews are
+independent alternatives, not a combined cleanup plan.
+
+## Integrations
+
+| Service | Implemented use |
+|---|---|
+| Radarr | Authenticated status, inventory, import-list membership, metadata, and explicit movie deletion |
+| Tautulli | Authenticated status, paginated movie/episode history, viewer aggregates, and movie/show GUIDs |
+| TMDb | Movie and TV details, credits, creators, production companies, and stable IDs |
+| Plex | Public server-identity probe |
+| Sonarr | Authenticated status, series/episode/file inventory, whole-series ranking, and explicit series deletion |
+| Seerr | Not implemented; request-history integration is planned |
+
+The `/status` page currently checks Radarr, Sonarr, Plex, and Tautulli. TMDb is used by the ranking workflow but does not
+have a status card. Plex identity confirms reachability, not credential validity.
+
+Integration clients use typed options and typed `HttpClient` registrations. Each implemented client validates its base
+URL and credentials, preserves reverse-proxy path prefixes, and translates service-specific failures. Tests use simulated
+HTTP handlers and never require live services.
+
+## Technology
+
+- .NET 10 and C# 14
+- ASP.NET Core with Blazor Interactive Server
+- MudBlazor 9
+- Entity Framework Core with SQLite
+- xUnit and Microsoft.Playwright
+- Atom C# build automation
+- Docker image packaging through Atom
+
+## Getting started
+
+### Prerequisites
+
+Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). [`global.json`](global.json) selects the
+required SDK.
+
+### Configure
+
+The application reads these configuration sections:
+
+| Section | Purpose |
+|---|---|
+| `Radarr`, `Sonarr`, `Plex`, `Tautulli`, `Tmdb` | Integration base URLs and service-specific credentials |
+| `Ranking:ScheduleInterval` | Scheduled recalculation interval; defaults to six hours |
+| `Ranking:RunOnStartup` | Whether to run ranking when the application starts; defaults to `false` |
+| `Ranking:CorrelationCacheFreshnessThreshold` | Stable-ID mapping revalidation interval; defaults to 30 days |
+| `Ranking:TmdbMetadataCacheFreshnessThreshold` | Persisted TMDb movie metadata refresh interval; defaults to 30 days |
+| `Ranking:DebugItemLimit` | Development-only limit on the first Radarr movies ranked; unset by default and ignored outside Development |
+| `Ranking:TvDebugItemLimit` | Independent Development-only limit on the first Sonarr series ranked; unset by default |
+| `Storage:Path` | Filesystem volume used to calculate free-space recommendations |
+| `Storage:TvPath` | Separate TV storage volume; unset by default, withholding TV storage previews until configured |
+| `ConnectionStrings:Cleanarr` | SQLite connection string; defaults to `Data Source=cleanarr.db` |
+| `Telemetry:Enabled` | Optional OpenTelemetry export switch; export is also enabled when an OTLP endpoint is configured |
+
+Configure exactly one TMDb credential: `Tmdb:AccessToken` for a v4 read-access bearer token or `Tmdb:ApiKey` for a v3 API
+key. Store credentials in user secrets, environment variables, or an appropriate deployment configuration provider;
+never commit real API keys or tokens.
+
+When a library's storage path is blank or unavailable, ranking still works but its storage recommendations are withheld.
+Set `Storage:TvPath` explicitly; it does not fall back to the movie path. The two paths may point to the same volume, but
+their previews must not be added together. Each library currently uses one configured measurement volume; automatic
+multi-volume allocation is not supported. EF Core migrations are applied automatically at startup.
+
+In the Development environment, set `Ranking:DebugItemLimit` to a positive integer to rank only that many movies while
+testing. The limit is applied before TMDb enrichment and is ignored in other environments.
+
+### Run locally
+
+```powershell
+dotnet restore
+dotnet run --project src\Cleanarr\Cleanarr.csproj
+```
+
+The development launch profile serves `http://localhost:5158` and `https://localhost:7264`.
+
+### OpenTelemetry
+
+Cleanarr emits standard OpenTelemetry traces, metrics, and logs. ASP.NET Core, outbound HTTP, EF Core, runtime, and
+process instrumentation are enabled in the web host. Ranking runs also emit bounded application telemetry. Export is
+disabled unless `Telemetry:Enabled` is `true` or one of the standard OTLP endpoint variables is set.
+
+For Rider's OpenTelemetry tools, Aspire Dashboard, or another OTLP collector, configure the standard environment
+variables. For example:
+
+```powershell
+$env:OTEL_EXPORTER_OTLP_ENDPOINT = "http://localhost:18889"
+$env:OTEL_SERVICE_NAME = "Cleanarr"
+dotnet run --project src\Cleanarr\Cleanarr.csproj
+```
+
+Use `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, or
+`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` to configure signals independently. Standard variables such as
+`OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_TRACES_SAMPLER`, and
+`OTEL_RESOURCE_ATTRIBUTES` are passed through by the OpenTelemetry SDK. Store collector authorization headers in
+environment variables, user secrets, or another secret configuration provider.
+
+Telemetry intentionally excludes request headers, bodies, query strings, SQL statements, database connection strings,
+media identifiers, titles, and viewer activity. Tautulli outbound spans are suppressed because its API key is carried in
+the query string.
+
+### Build and test
+
+```powershell
+dotnet build Cleanarr.slnx
+dotnet test Cleanarr.slnx
+```
+
+Warnings are treated as errors. The solution contains domain, application, persistence, integration-client, E2E-host,
+and browser E2E test projects.
+
+### Package a Docker image
+
+Install the .NET 10 SDK, then run:
+
+```powershell
+atom BuildDocker
+```
+
+This uses the .NET SDK's built-in `PublishContainer` target to package `cleanarr:latest` as a Docker-loadable archive.
+Override the image name or tag when needed:
+
+```powershell
+atom BuildDocker --docker-image ghcr.io/example/cleanarr --docker-tag 1.0.0
+```
+
+The archive is written to `_atom\atom-publish\Cleanarr-docker\cleanarr.tar.gz`. Load it into Docker with
+`docker load --input cleanarr.tar.gz`. The container listens on port `8080`. Configure integrations, persistence, storage,
+and telemetry through environment variables or another deployment configuration provider; do not put credentials in the
+image.
+
+## Browser E2E tests
+
+`Cleanarr.E2E.Tests` drives Chromium against `Cleanarr.E2EHost`, an in-process Kestrel host with synthetic integrations
+and a temporary SQLite database per scenario. It never calls live media services.
+
+Cleanarr uses [Atom](https://invex-games.github.io/atom/README.html) for browser-test automation. Install its optional
+global tool with `dotnet tool install --global Invex.Atom.Tool`, or invoke the build project directly. Both UI targets
+build the test project and install the pinned Chromium revision automatically:
+
+```powershell
+# Full headless suite
+atom UiTestHeadless
+
+# One scenario
+atom UiTestHeadless --pw-scenario Populated
+
+# Headed inspection
+atom UiTest --pw-scenario Populated --pw-slow-mo-milliseconds 250
+atom UiTest --pw-scenario Empty --pw-inspector true
+
+# Direct invocation when the global tool is unavailable
+dotnet run --project _atom\_atom.csproj -- UiTestHeadless --pw-scenario All
+```
+
+`--pw-scenario` accepts `Populated`, `Empty`, `ProtectedIncomplete`, `IntegrationErrors`, `Loading`, `Isolated`, or
+`All` (the default). `--pw-configuration` selects the build configuration. `UiTest` also accepts
+`--pw-slow-mo-milliseconds` and `--pw-inspector`.
+
+Each browser session writes a full-page screenshot, rendered HTML, Playwright trace, console/page/request logs, and a
+manifest under `artifacts\playwright\<scenario>\<test>_<route>_<viewport>\`. These files are gitignored review aids, not
+pixel-perfect baselines; never commit them.
+
+## Project status
+
+Cleanarr is not ready to manage a production library automatically. Movie and whole-series TV ranking, preview
+recommendations, and explicitly confirmed deletion through Radarr or Sonarr are implemented. Per-season or per-episode
+ranking/deletion, Sonarr import-list protection, automated cleanup execution, deletion auditing, Seerr request context,
+and application access control remain unimplemented.
+
+## Contributing
+
+See [`AGENTS.md`](AGENTS.md) for the repository architecture, commands, safety invariants, and contribution guidance.
+
+## License
+
+Cleanarr is licensed under the [MIT License](LICENSE.txt).

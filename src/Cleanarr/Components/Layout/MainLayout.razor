@@ -1,0 +1,115 @@
+﻿@inherits LayoutComponentBase
+
+<MudThemeProvider @ref="_themeProvider"
+                  Theme="Theme"
+                  @bind-IsDarkMode="_isDarkMode"
+                  ObserveSystemDarkModeChange="true"/>
+<MudPopoverProvider/>
+<MudDialogProvider/>
+<MudSnackbarProvider/>
+
+<MudLayout>
+    <MudAppBar Elevation="0" Class="cleanarr-appbar">
+        <MudIconButton Icon="@Icons.Material.Filled.Menu"
+                       Color="Color.Inherit"
+                       Edge="Edge.Start"
+                       OnClick="@ToggleDrawer"
+                       aria-label="Toggle navigation"
+                       aria-expanded="@_drawerOpen.ToString().ToLowerInvariant()"
+                       aria-controls="primary-navigation-drawer"
+                       data-testid="nav-drawer-toggle"/>
+        <MudIcon Icon="@Icons.Material.Filled.AutoAwesomeMosaic"
+                 Class="cleanarr-brand-icon ml-2 mr-3"
+                 aria-hidden="true"/>
+        <MudText Typo="Typo.h6" Class="cleanarr-brand">Cleanarr</MudText>
+        <MudSpacer/>
+        <MudChip T="string"
+                 Size="Size.Small"
+                 Variant="Variant.Filled"
+                 Color="Color.Secondary"
+                 Class="cleanarr-stage-chip">
+            Early development
+        </MudChip>
+    </MudAppBar>
+
+    <MudDrawer @bind-Open="_drawerOpen"
+               ClipMode="DrawerClipMode.Always"
+               Elevation="0"
+               Variant="DrawerVariant.Responsive"
+               Class="cleanarr-drawer"
+               id="primary-navigation-drawer">
+        <MudDrawerHeader>
+            <MudText Typo="Typo.overline" Color="Color.Secondary">Library management</MudText>
+        </MudDrawerHeader>
+        <NavMenu/>
+    </MudDrawer>
+
+    <MudMainContent Class="cleanarr-main">
+        <MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="cleanarr-content py-8 px-4">
+            @Body
+        </MudContainer>
+    </MudMainContent>
+</MudLayout>
+
+<div id="blazor-error-ui" data-nosnippet>
+    An unhandled error has occurred.
+    <a href="." class="reload">Reload</a>
+    <span class="dismiss">x</span>
+</div>
+
+@code
+{
+    private static readonly MudTheme Theme = new()
+    {
+        PaletteLight = new PaletteLight
+        {
+            Primary = "#415F91",
+            Secondary = "#565F71",
+            Tertiary = "#705575",
+            Background = "#F9F9FF",
+            Surface = "#F9F9FF",
+            AppbarBackground = "#E9EEFA",
+            AppbarText = "#191C20",
+            DrawerBackground = "#F0F3FA",
+            DrawerText = "#2B3038",
+            TextPrimary = "#191C20",
+            TextSecondary = "#44474E",
+            LinesDefault = "#C4C6D0",
+        },
+        PaletteDark = new PaletteDark
+        {
+            Primary = "#AAC7FF",
+            Secondary = "#BEC6DC",
+            Tertiary = "#DEBCDF",
+            Background = "#111318",
+            Surface = "#111318",
+            AppbarBackground = "#1D2027",
+            AppbarText = "#E2E2E9",
+            DrawerBackground = "#191C20",
+            DrawerText = "#E2E2E9",
+            TextPrimary = "#E2E2E9",
+            TextSecondary = "#C4C6D0",
+            LinesDefault = "#44474E",
+        },
+        LayoutProperties = new()
+        {
+            DefaultBorderRadius = "16px",
+        },
+    };
+
+    private bool _drawerOpen = true;
+    private bool _isDarkMode;
+    private MudThemeProvider? _themeProvider;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && _themeProvider is not null)
+        {
+            _isDarkMode = await _themeProvider.GetSystemDarkModeAsync();
+            StateHasChanged();
+        }
+    }
+
+    private void ToggleDrawer() =>
+        _drawerOpen = !_drawerOpen;
+}

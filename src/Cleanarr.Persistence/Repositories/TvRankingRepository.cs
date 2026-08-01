@@ -1,0 +1,408 @@
+using Cleanarr.Application.Television;
+
+namespace Cleanarr.Persistence.Repositories;
+
+public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> factory) : ITvRankingStore
+{
+    public async Task StartRunAsync(RankingRunRecord run, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+
+        if (run.RunId == Guid.Empty || run.Status != RankingRunStatus.Running || run.CompletedUtc is not null)
+            throw new ArgumentException("A new TV run must have an ID and be running without a completion time.",
+                nameof(run));
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var entity = new TvRunEntity
+        {
+            Id = run.RunId,
+            StartedUtc = run.StartedUtc,
+            PolicyVersion = run.PolicyVersion,
+        };
+
+        ApplyRun(entity, run);
+        db.Add(entity);
+
+        await db
+            .SaveChangesAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task CompleteRunAsync(
+        RankingRunRecord run,
+        IReadOnlyList<TvRankingItem> snapshots,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(snapshots);
+        ValidateTerminalRun(run, RankingRunStatus.Completed);
+
+        if (snapshots.Any(s => s.SonarrId <= 0 || s.PolicyVersion != run.PolicyVersion))
+            throw new ArgumentException("TV snapshots require a positive Sonarr ID and the run's policy version.",
+                nameof(snapshots));
+
+        if (snapshots
+                .Select(s => s.SonarrId)
+                .Distinct()
+                .Count() !=
+            snapshots.Count)
+            throw new ArgumentException("A TV run can contain only one snapshot per Sonarr series.", nameof(snapshots));
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        await using var transaction = await db
+            .Database
+            .BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var entity = await GetRunningAsync(db, run, cancellationToken)
+            .ConfigureAwait(false);
+
+        await db
+            .Set<TvRunFailureEntity>()
+            .Where(f => f.RunId == run.RunId)
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        ApplyRun(entity, run);
+        db.AddRange(snapshots.Select((s, position) => ToEntity(run.RunId, s, position)));
+
+        await db
+            .SaveChangesAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        await transaction
+            .CommitAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task FailRunAsync(RankingRunRecord run, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ValidateTerminalRun(run, RankingRunStatus.Failed);
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        await using var transaction = await db
+            .Database
+            .BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var entity = await GetRunningAsync(db, run, cancellationToken)
+            .ConfigureAwait(false);
+
+        await db
+            .Set<TvRunFailureEntity>()
+            .Where(f => f.RunId == run.RunId)
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        ApplyRun(entity, run);
+
+        await db
+            .SaveChangesAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        await transaction
+            .CommitAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public Task<RankingRunRecord?> GetLatestRunAsync(CancellationToken cancellationToken = default) =>
+        GetLatestAsync(false, cancellationToken);
+
+    public Task<RankingRunRecord?> GetLatestCompletedRunAsync(CancellationToken cancellationToken = default) =>
+        GetLatestAsync(true, cancellationToken);
+
+    public async Task<IReadOnlyList<TvRankingItem>> GetSnapshotsAsync(
+        Guid runId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!await db
+                .Set<TvRunEntity>()
+                .AnyAsync(r => r.Id == runId && r.Status == nameof(RankingRunStatus.Completed), cancellationToken)
+                .ConfigureAwait(false))
+            return [];
+
+        var entities = await db
+            .Set<TvSnapshotEntity>()
+            .AsNoTracking()
+            .AsSplitQuery()
+            .Where(s => s.RunId == runId)
+            .Include(s => s.Findings)
+            .Include(s => s.Contributions)
+            .Include(s => s.Credits)
+            .Include(s => s.SourceTimestamps)
+            .OrderBy(s => s.Position)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return entities
+            .Select(ToItem)
+            .ToList();
+    }
+
+    private async Task<RankingRunRecord?> GetLatestAsync(bool completedOnly, CancellationToken cancellationToken)
+    {
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var query = db
+            .Set<TvRunEntity>()
+            .AsNoTracking();
+
+        if (completedOnly)
+            query = query.Where(r => r.Status == nameof(RankingRunStatus.Completed));
+
+        var entity = await query
+            .Include(r => r.Failures)
+            .OrderByDescending(r => r.StartedUtc)
+            .ThenByDescending(r => r.Sequence)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return entity is null
+            ? null
+            : new()
+            {
+                RunId = entity.Id,
+                StartedUtc = entity.StartedUtc,
+                CompletedUtc = entity.CompletedUtc,
+                Status = Enum.Parse<RankingRunStatus>(entity.Status),
+                PolicyVersion = entity.PolicyVersion,
+                StorageFreeBytes = entity.StorageFreeBytes,
+                StorageTotalBytes = entity.StorageTotalBytes,
+                StorageAsOfUtc = entity.StorageAsOfUtc,
+                RecommendationItemCount = entity.RecommendationItemCount,
+                RecommendationTotalReclaimedBytes = entity.RecommendationTotalReclaimedBytes,
+                Failures = entity
+                    .Failures
+                    .OrderBy(f => f.Position)
+                    .Select(f => new RankingRunSourceFailure
+                    {
+                        Source = f.Source,
+                        ErrorMessage = f.ErrorMessage,
+                        OccurredUtc = f.OccurredUtc,
+                    })
+                    .ToList(),
+            };
+    }
+
+    private static void ValidateTerminalRun(RankingRunRecord run, RankingRunStatus status)
+    {
+        if (run.Status != status || run.CompletedUtc is null || run.CompletedUtc < run.StartedUtc)
+            throw new ArgumentException(
+                "The TV run must have the requested terminal status and a valid completion time.",
+                nameof(run));
+    }
+
+    private static async Task<TvRunEntity> GetRunningAsync(
+        CleanarrDbContext db,
+        RankingRunRecord run,
+        CancellationToken cancellationToken)
+    {
+        var entity = await db
+                         .Set<TvRunEntity>()
+                         .SingleOrDefaultAsync(r => r.Id == run.RunId, cancellationToken)
+                         .ConfigureAwait(false) ??
+                     throw new InvalidOperationException("The TV run has not been started.");
+
+        if (entity.Status != nameof(RankingRunStatus.Running))
+            throw new InvalidOperationException("Only a running TV run can be completed or failed.");
+
+        if (entity.PolicyVersion != run.PolicyVersion || entity.StartedUtc != run.StartedUtc)
+            throw new InvalidOperationException("A TV run's policy and start time cannot be changed.");
+
+        return entity;
+    }
+
+    private static void ApplyRun(TvRunEntity entity, RankingRunRecord run)
+    {
+        entity.Status = run.Status.ToString();
+        entity.CompletedUtc = run.CompletedUtc;
+        entity.StorageFreeBytes = run.StorageFreeBytes;
+        entity.StorageTotalBytes = run.StorageTotalBytes;
+        entity.StorageAsOfUtc = run.StorageAsOfUtc;
+        entity.RecommendationItemCount = run.RecommendationItemCount;
+        entity.RecommendationTotalReclaimedBytes = run.RecommendationTotalReclaimedBytes;
+
+        entity.Failures = run
+            .Failures
+            .Select((f, position) => new TvRunFailureEntity
+            {
+                RunId = run.RunId,
+                Position = position,
+                Source = f.Source,
+                ErrorMessage = f.ErrorMessage,
+                OccurredUtc = f.OccurredUtc,
+            })
+            .ToList();
+    }
+
+    private static TvSnapshotEntity ToEntity(Guid runId, TvRankingItem item, int position)
+    {
+        var entity = new TvSnapshotEntity
+        {
+            RunId = runId,
+            SonarrId = item.SonarrId,
+            Position = position,
+            TvdbId = item.TvdbId,
+            TmdbId = item.TmdbId,
+            ImdbId = item.ImdbId,
+            Title = item.Title,
+            Year = item.Year,
+            Lifecycle = item.Lifecycle,
+            StoredFileCount = item.StoredFileCount,
+            StoredEpisodeCount = item.StoredEpisodeCount,
+            InventoryComplete = item.InventoryComplete,
+            StoredBytes = item.StoredBytes,
+            LatestAiredUtc = item.LatestAiredUtc,
+            LatestAddedUtc = item.LatestAddedUtc,
+            EpisodePlays = item.EpisodePlays,
+            DistinctViewers = item.DistinctViewers,
+            LastWatchedUtc = item.LastWatchedUtc,
+            AudienceRating = item.AudienceRating,
+            AudienceVotes = item.AudienceVotes,
+            PolicyVersion = item.PolicyVersion,
+            EvaluatedUtc = item.EvaluatedUtc,
+            WatchWindowStartUtc = item.WatchWindowStartUtc,
+            IsEligible = item.IsEligible,
+            IsProtected = item.IsProtected,
+            TotalScore = item.TotalScore,
+            Contributions = item
+                .Contributions
+                .Select((c, index) => new TvSnapshotContributionEntity
+                {
+                    RunId = runId,
+                    SonarrId = item.SonarrId,
+                    Position = index,
+                    RuleId = c.RuleId,
+                    DisplayName = c.DisplayName,
+                    NormalizedValue = c.NormalizedValue,
+                    Weight = c.Weight,
+                    WeightedValue = c.WeightedValue,
+                    Explanation = c.Explanation,
+                })
+                .ToList(),
+            Credits = item
+                .Credits
+                .Select((c, index) => new TvSnapshotCreditEntity
+                {
+                    RunId = runId,
+                    SonarrId = item.SonarrId,
+                    Position = index,
+                    PersonId = c.PersonId,
+                    Name = c.Name,
+                    Role = c.Role.ToString(),
+                })
+                .ToList(),
+        };
+
+        AddFindings("Eligibility", item.EligibilityFindings);
+        AddFindings("Protection", item.ProtectionFindings);
+        AddFindings("Scoring", item.ScoringFindings);
+        AddTimestamp("Sonarr", item.InventoryAsOfUtc);
+        AddTimestamp("Tmdb", item.MetadataAsOfUtc);
+        AddTimestamp("Tautulli", item.WatchAsOfUtc);
+
+        return entity;
+
+        void AddFindings(string stage, IReadOnlyList<TvFinding> findings)
+        {
+            entity.Findings.AddRange(findings.Select((f, index) => new TvSnapshotFindingEntity
+            {
+                RunId = runId,
+                SonarrId = item.SonarrId,
+                Stage = stage,
+                Position = index,
+                Code = f.Code,
+                Message = f.Message,
+            }));
+        }
+
+        void AddTimestamp(string source, DateTimeOffset? timestamp)
+        {
+            if (timestamp is { } asOf)
+                entity.SourceTimestamps.Add(new()
+                {
+                    RunId = runId,
+                    SonarrId = item.SonarrId,
+                    Source = source,
+                    AsOfUtc = asOf,
+                });
+        }
+    }
+
+    private static TvRankingItem ToItem(TvSnapshotEntity entity) =>
+        new()
+        {
+            SonarrId = entity.SonarrId,
+            TvdbId = entity.TvdbId,
+            TmdbId = entity.TmdbId,
+            ImdbId = entity.ImdbId,
+            Title = entity.Title,
+            Year = entity.Year,
+            Lifecycle = entity.Lifecycle,
+            InventoryComplete = entity.InventoryComplete,
+            StoredFileCount = entity.StoredFileCount,
+            StoredEpisodeCount = entity.StoredEpisodeCount,
+            StoredBytes = entity.StoredBytes,
+            LatestAiredUtc = entity.LatestAiredUtc,
+            LatestAddedUtc = entity.LatestAddedUtc,
+            EpisodePlays = entity.EpisodePlays,
+            DistinctViewers = entity.DistinctViewers,
+            LastWatchedUtc = entity.LastWatchedUtc,
+            AudienceRating = entity.AudienceRating,
+            AudienceVotes = entity.AudienceVotes,
+            PolicyVersion = entity.PolicyVersion,
+            EvaluatedUtc = entity.EvaluatedUtc,
+            InventoryAsOfUtc = entity.SourceTimestamps.Single(t => t.Source == "Sonarr")
+                .AsOfUtc,
+            MetadataAsOfUtc = entity.SourceTimestamps.SingleOrDefault(t => t.Source == "Tmdb")
+                ?.AsOfUtc,
+            WatchAsOfUtc = entity.SourceTimestamps.SingleOrDefault(t => t.Source == "Tautulli")
+                ?.AsOfUtc,
+            WatchWindowStartUtc = entity.WatchWindowStartUtc,
+            IsEligible = entity.IsEligible,
+            IsProtected = entity.IsProtected,
+            TotalScore = entity.TotalScore,
+            EligibilityFindings = Findings(entity, "Eligibility"),
+            ProtectionFindings = Findings(entity, "Protection"),
+            ScoringFindings = Findings(entity, "Scoring"),
+            Contributions = entity
+                .Contributions
+                .OrderBy(c => c.Position)
+                .Select(c => new TvScoreContribution(c.RuleId,
+                    c.DisplayName,
+                    c.NormalizedValue,
+                    c.Weight,
+                    c.WeightedValue,
+                    c.Explanation))
+                .ToList(),
+            Credits = entity
+                .Credits
+                .OrderBy(c => c.Position)
+                .Select(c => new TvPersonCredit(c.PersonId, c.Name, Enum.Parse<TvCreditRole>(c.Role)))
+                .ToList(),
+        };
+
+    private static IReadOnlyList<TvFinding> Findings(TvSnapshotEntity entity, string stage) =>
+        entity
+            .Findings
+            .Where(f => f.Stage == stage)
+            .OrderBy(f => f.Position)
+            .Select(f => new TvFinding(f.Code, f.Message))
+            .ToList();
+}

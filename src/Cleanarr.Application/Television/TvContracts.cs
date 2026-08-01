@@ -1,0 +1,333 @@
+using Cleanarr.Domain.Television;
+
+namespace Cleanarr.Application.Television;
+
+public sealed record TvRuleSetting(string RuleId, string DisplayName, double Weight = 1, bool IsEnabled = true);
+
+public sealed record TvPolicySettings
+{
+    public int PolicyVersion { get; init; } = 1;
+
+    public bool ProtectContinuingSeries { get; init; } = true;
+
+    public TimeSpan LatestAiringGracePeriod { get; init; } = TimeSpan.FromDays(30);
+
+    public TimeSpan RecentlyAddedGracePeriod { get; init; } = TimeSpan.FromDays(30);
+
+    public TimeSpan WatchLookbackWindow { get; init; } = TimeSpan.FromDays(365);
+
+    public TimeSpan DataFreshnessThreshold { get; init; } = TimeSpan.FromDays(7);
+
+    public TimeSpan StorageMeasurementFreshnessThreshold { get; init; } = TimeSpan.FromHours(1);
+
+    public long FreeSpaceBufferBytes { get; init; }
+
+    public int MinimumVoteCountForRatingConfidence { get; init; } = 100;
+
+    public int EpisodePlaysNormalizationCap { get; init; } = 20;
+
+    public int DistinctViewersNormalizationCap { get; init; } = 5;
+
+    public double NoPlaysNormalizedValue { get; init; } = 1;
+
+    public TimeSpan MaxTimeSinceLastWatchedForNormalization { get; init; } = TimeSpan.FromDays(365);
+
+    public TimeSpan MaxTimeSinceAddedForNormalization { get; init; } = TimeSpan.FromDays(730);
+
+    public long StorageImpactNormalizationCapBytes { get; init; } = 50_000_000_000;
+
+    public IReadOnlyList<TvRuleSetting> RuleSettings { get; init; } =
+    [
+        new(SeriesRuleIds.AudienceRating, "Audience rating"),
+        new(SeriesRuleIds.EpisodePlays, "Episode plays"),
+        new(SeriesRuleIds.DistinctViewers, "Distinct viewers"),
+        new(SeriesRuleIds.WatchRecency, "Watch recency"),
+        new(SeriesRuleIds.TimeSinceAdded, "Time since latest addition"),
+        new(SeriesRuleIds.StorageImpact, "Whole-series storage impact"),
+    ];
+}
+
+public enum TvProtectionKind
+{
+    Series,
+    Manual,
+    Person,
+    Company,
+    SonarrTag,
+}
+
+public enum TvCreditRole
+{
+    Creator,
+    Cast,
+    Director,
+    Writer,
+    OtherCrew,
+}
+
+public sealed record TvProtectionRule
+{
+    public Guid Id { get; init; }
+
+    public TvProtectionKind Kind { get; init; }
+
+    /// <summary>TVDb ID for Series, Sonarr ID for Manual, TMDb ID for Person/Company, or Sonarr tag ID.</summary>
+    public int ExternalId { get; init; }
+
+    public TvCreditRole? Role { get; init; }
+
+    public string DisplayLabel { get; init; } = string.Empty;
+
+    public bool IsActive { get; init; } = true;
+
+    public DateTimeOffset CreatedUtc { get; init; }
+
+    public DateTimeOffset UpdatedUtc { get; init; }
+}
+
+public sealed record TvFinding(string Code, string Message);
+
+public sealed record TvPersonCredit(int PersonId, string Name, TvCreditRole Role);
+
+public sealed record TvScoreContribution(
+    string RuleId,
+    string DisplayName,
+    double NormalizedValue,
+    double Weight,
+    double WeightedValue,
+    string Explanation
+);
+
+public sealed record TvRankingItem
+{
+    public required int SonarrId { get; init; }
+
+    public int? TvdbId { get; init; }
+
+    public int? TmdbId { get; init; }
+
+    public string? ImdbId { get; init; }
+
+    public required string Title { get; init; }
+
+    public int Year { get; init; }
+
+    public string Lifecycle { get; init; } = "Unknown";
+
+    public bool InventoryComplete { get; init; } = true;
+
+    public int StoredFileCount { get; init; }
+
+    public int StoredEpisodeCount { get; init; }
+
+    public long StoredBytes { get; init; }
+
+    public DateTimeOffset? LatestAiredUtc { get; init; }
+
+    public DateTimeOffset? LatestAddedUtc { get; init; }
+
+    public int? EpisodePlays { get; init; }
+
+    public int? DistinctViewers { get; init; }
+
+    public DateTimeOffset? LastWatchedUtc { get; init; }
+
+    public double? AudienceRating { get; init; }
+
+    public int? AudienceVotes { get; init; }
+
+    public int PolicyVersion { get; init; }
+
+    public DateTimeOffset EvaluatedUtc { get; init; }
+
+    public DateTimeOffset InventoryAsOfUtc { get; init; }
+
+    public DateTimeOffset? MetadataAsOfUtc { get; init; }
+
+    public DateTimeOffset? WatchAsOfUtc { get; init; }
+
+    public DateTimeOffset? WatchWindowStartUtc { get; init; }
+
+    public bool IsEligible { get; init; }
+
+    public bool IsProtected { get; init; }
+
+    public double? TotalScore { get; init; }
+
+    public IReadOnlyList<TvFinding> EligibilityFindings { get; init; } = [];
+
+    public IReadOnlyList<TvFinding> ProtectionFindings { get; init; } = [];
+
+    public IReadOnlyList<TvFinding> ScoringFindings { get; init; } = [];
+
+    public IReadOnlyList<TvScoreContribution> Contributions { get; init; } = [];
+
+    public IReadOnlyList<TvPersonCredit> Credits { get; init; } = [];
+
+    public bool CanRecommend =>
+        InventoryComplete && IsEligible && !IsProtected && TotalScore.HasValue && StoredBytes > 0;
+}
+
+public sealed record TvStorageRecommendation
+{
+    public bool IsAvailable { get; init; }
+
+    public string? UnavailableReason { get; init; }
+
+    public long? CurrentFreeBytes { get; init; }
+
+    public long? StorageTotalBytes { get; init; }
+
+    public DateTimeOffset? StorageAsOfUtc { get; init; }
+
+    public long TargetFreeBytes { get; init; }
+
+    public long TotalReclaimedBytes { get; init; }
+
+    public bool TargetSatisfied { get; init; }
+
+    public IReadOnlyList<TvRankingItem> Items { get; init; } = [];
+}
+
+public sealed record TvRankingOverview
+{
+    public RankingRunRecord? LatestRun { get; init; }
+
+    public RankingRunRecord? SnapshotRun { get; init; }
+
+    public IReadOnlyList<TvRankingItem> Snapshots { get; init; } = [];
+
+    public TvStorageRecommendation Recommendations { get; init; } = new()
+    {
+        UnavailableReason = "TV storage has not been measured.",
+    };
+}
+
+public interface ITvRankingQueryService
+{
+    Task<TvRankingOverview> GetOverviewAsync(CancellationToken cancellationToken = default);
+    Task TriggerManualRunAsync(CancellationToken cancellationToken = default);
+}
+
+public interface ITvRankingSettingsService
+{
+    Task<TvPolicySettings> GetPolicyAsync(CancellationToken cancellationToken = default);
+    Task<TvPolicySettings> SavePolicyAsync(TvPolicySettings policy, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<TvProtectionRule>> GetActiveProtectionRulesAsync(CancellationToken cancellationToken = default);
+
+    Task<TvProtectionRule> SaveProtectionRuleAsync(
+        TvProtectionRule rule,
+        CancellationToken cancellationToken = default);
+
+    Task DeactivateProtectionRuleAsync(Guid id, CancellationToken cancellationToken = default);
+}
+
+public interface ITvStorageMeasurementProvider : IStorageMeasurementProvider { }
+
+public enum TvRankingProgressPhase
+{
+    LoadingPolicy = 1,
+    LoadingProtectionRules = 2,
+    GatheringInventory = 3,
+    GatheringWatchActivity = 4,
+    EnrichingMetadata = 5,
+    EvaluatingAndScoring = 6,
+    SavingResults = 7,
+}
+
+public sealed record TvRankingProgress(
+    TvRankingProgressPhase Phase,
+    string PhaseLabel,
+    int CurrentItem = 0,
+    int? TotalItems = null
+)
+{
+    public int TotalPhases =>
+        Enum.GetValues<TvRankingProgressPhase>()
+            .Length;
+}
+
+public interface ITvRankingProgressReporter
+{
+    TvRankingProgress? Current { get; }
+
+    void Report(TvRankingProgressPhase phase, string phaseLabel, int currentItem = 0, int? totalItems = null);
+    void Complete();
+}
+
+public interface ITvPolicyStore
+{
+    Task<TvPolicySettings> GetCurrentAsync(CancellationToken cancellationToken = default);
+    Task<TvPolicySettings> SaveNewVersionAsync(TvPolicySettings policy, CancellationToken cancellationToken = default);
+}
+
+public interface ITvProtectionStore
+{
+    Task<IReadOnlyList<TvProtectionRule>> GetActiveAsync(CancellationToken cancellationToken = default);
+    Task<TvProtectionRule> SaveAsync(TvProtectionRule rule, CancellationToken cancellationToken = default);
+    Task DeactivateAsync(Guid id, CancellationToken cancellationToken = default);
+}
+
+public interface ITvRankingStore
+{
+    Task StartRunAsync(RankingRunRecord run, CancellationToken cancellationToken = default);
+
+    Task CompleteRunAsync(
+        RankingRunRecord run,
+        IReadOnlyList<TvRankingItem> snapshots,
+        CancellationToken cancellationToken = default);
+
+    Task FailRunAsync(RankingRunRecord run, CancellationToken cancellationToken = default);
+    Task<RankingRunRecord?> GetLatestRunAsync(CancellationToken cancellationToken = default);
+    Task<RankingRunRecord?> GetLatestCompletedRunAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<TvRankingItem>> GetSnapshotsAsync(Guid runId, CancellationToken cancellationToken = default);
+}
+
+public sealed record CachedTvMetadata
+{
+    public int TmdbId { get; init; }
+
+    public int? TvdbId { get; init; }
+
+    public string? ImdbId { get; init; }
+
+    public double? AudienceRating { get; init; }
+
+    public int? AudienceVotes { get; init; }
+
+    public DateTimeOffset FetchedUtc { get; init; }
+
+    public IReadOnlyList<SeriesPersonCredit> Credits { get; init; } = [];
+
+    public IReadOnlyList<SeriesCompany> Companies { get; init; } = [];
+}
+
+public sealed record TvIdentityMapping(
+    string SourceInstance,
+    string SourceKey,
+    int SonarrId,
+    int? TvdbId,
+    int TmdbId,
+    DateTimeOffset ValidatedUtc
+);
+
+public interface ITvMetadataCache
+{
+    Task<CachedTvMetadata?> GetAsync(int tmdbId, CancellationToken cancellationToken = default);
+    Task SaveAsync(CachedTvMetadata metadata, CancellationToken cancellationToken = default);
+}
+
+public interface ITvIdentityMappingCache
+{
+    Task<TvIdentityMapping?> GetAsync(
+        string sourceInstance,
+        string sourceKey,
+        CancellationToken cancellationToken = default);
+
+    Task SaveAsync(TvIdentityMapping mapping, CancellationToken cancellationToken = default);
+}
+
+public interface ITvRankingWorkflow
+{
+    Task RunAsync(CancellationToken cancellationToken = default);
+}

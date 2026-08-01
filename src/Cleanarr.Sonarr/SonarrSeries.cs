@@ -1,0 +1,39 @@
+namespace Cleanarr.Sonarr;
+
+public sealed class SonarrSeries
+{
+    [JsonRequired]
+    public int Id { get; init; }
+
+    public int? TvdbId { get; init; }
+
+    public int? TmdbId { get; init; }
+
+    public string? ImdbId { get; init; }
+
+    public string Title { get; init; } = string.Empty;
+
+    public int? Year { get; init; }
+
+    public string Status { get; init; } = string.Empty;
+
+    public bool? Monitored { get; init; }
+
+    public DateTimeOffset? Added { get; init; }
+
+    [JsonRequired]
+    public IReadOnlyList<int> Tags { get; init; } = [];
+
+    public SonarrSeriesStatistics? Statistics { get; init; }
+}
+
+public sealed class SonarrSeriesStatistics
+{
+    public int? EpisodeFileCount { get; init; }
+
+    public int? EpisodeCount { get; init; }
+
+    public int? TotalEpisodeCount { get; init; }
+
+    public long? SizeOnDisk { get; init; }
+}
