@@ -39,6 +39,9 @@ public sealed class EntitySafetyTests
         typeof(TvMetadataEntity),
         typeof(TvMetadataCreditEntity),
         typeof(TvMetadataCompanyEntity),
+        typeof(DeletionAuditEntity),
+        typeof(DeletionAuditReasonEntity),
+        typeof(DeletionAuditContributionEntity),
     ];
 
     public static IEnumerable<object[]> EntityTypeCases() =>
@@ -64,6 +67,23 @@ public sealed class EntitySafetyTests
         var forbidden = new[] { "user", "viewer", "watch", "play" };
 
         var offendingProperties = typeof(MovieIdentityMappingEntity)
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => forbidden.Any(f => p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)))
+            .Select(p => p.Name)
+            .ToList();
+
+        Assert.Empty(offendingProperties);
+    }
+
+    [Theory]
+    [InlineData(typeof(DeletionAuditEntity))]
+    [InlineData(typeof(DeletionAuditReasonEntity))]
+    [InlineData(typeof(DeletionAuditContributionEntity))]
+    public void DeletionAuditEntities_HaveNoRawErrorOrUserActivityFields(Type entityType)
+    {
+        var forbidden = new[] { "message", "exception", "uri", "url", "user", "viewer", "watch", "plays" };
+
+        var offendingProperties = entityType
             .GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(p => forbidden.Any(f => p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)))
             .Select(p => p.Name)

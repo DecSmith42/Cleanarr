@@ -644,7 +644,8 @@ public sealed class TvPersistenceTests : IDisposable
         await using (var command = connection.CreateCommand())
         {
             command.CommandText =
-                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'Tv%' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__EF%'";
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'Tv%' " +
+                "AND name NOT LIKE 'DeletionAudit%' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__EF%'";
 
             await using var reader = await command.ExecuteReaderAsync();
 

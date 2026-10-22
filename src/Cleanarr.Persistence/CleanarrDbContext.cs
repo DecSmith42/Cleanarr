@@ -2,9 +2,9 @@ namespace Cleanarr.Persistence;
 
 /// <summary>
 ///     The EF Core SQLite context for Cleanarr's versioned scoring policy, protection rules, cached
-///     movie identity mappings, and ranking run/snapshot/contribution history. Stores no API credentials
-///     and no individual user activity: only stable identifiers, aggregate scoring inputs/outputs, and
-///     configuration.
+///     movie identity mappings, ranking run/snapshot/contribution history, and the deletion audit trail. Stores no
+///     API credentials and no individual user activity: only stable identifiers, aggregate scoring inputs/outputs,
+///     configuration, and deletion outcomes.
 /// </summary>
 public sealed class CleanarrDbContext(DbContextOptions<CleanarrDbContext> options) : DbContext(options)
 {
@@ -57,5 +57,6 @@ public sealed class CleanarrDbContext(DbContextOptions<CleanarrDbContext> option
         modelBuilder.ApplyConfiguration(new SnapshotSourceTimestampEntityConfiguration());
         modelBuilder.ApplyConfiguration(new ScoreContributionEntityConfiguration());
         TvEntityConfigurations.Configure(modelBuilder);
+        DeletionAuditEntityConfigurations.Configure(modelBuilder);
     }
 }

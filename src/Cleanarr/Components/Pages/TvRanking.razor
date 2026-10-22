@@ -657,7 +657,7 @@
 
         try
         {
-            await SonarrSeriesManagement.DeleteSeriesAsync(item.SonarrId, item.TvdbId, item.TmdbId, CancellationToken.None);
+            await SonarrSeriesManagement.DeleteSeriesAsync(item.SonarrId, item.TvdbId, item.TmdbId, DeletionTrigger.SingleRow, CancellationToken.None);
             RemoveSeries(item.SonarrId);
             Snackbar.Add($"{label} and its files were deleted from Sonarr.", Severity.Success);
         }
@@ -706,7 +706,7 @@
 
             try
             {
-                await SonarrSeriesManagement.DeleteSeriesAsync(target.SonarrId, target.TvdbId, target.TmdbId, CancellationToken.None);
+                await SonarrSeriesManagement.DeleteSeriesAsync(target.SonarrId, target.TvdbId, target.TmdbId, DeletionTrigger.Bulk, CancellationToken.None);
                 deleted.Add(target.SonarrId);
             }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)

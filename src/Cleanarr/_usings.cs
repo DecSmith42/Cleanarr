@@ -1,6 +1,7 @@
 global using System.Diagnostics;
 global using System.Globalization;
 global using System.Reflection;
+global using Cleanarr.Application.Deletion;
 global using Cleanarr.Application.DependencyInjection;
 global using Cleanarr.Application.Diagnostics;
 global using Cleanarr.Application.Radarr;

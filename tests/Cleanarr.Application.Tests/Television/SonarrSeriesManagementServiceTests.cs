@@ -1,8 +1,11 @@
+using Cleanarr.Application.Deletion;
 using Cleanarr.Application.Protection;
 using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Television;
+using Cleanarr.Application.Tests.Deletion;
 using Cleanarr.Domain.Time;
 using Cleanarr.Sonarr;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Cleanarr.Application.Tests.Television;
 
@@ -17,7 +20,7 @@ public sealed class SonarrSeriesManagementServiceTests
 
         await harness
             .CreateService()
-            .DeleteSeriesAsync(7, 101, 201);
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow);
 
         Assert.Equal(7, harness.Sonarr.DeletedSeriesId);
     }
@@ -28,11 +31,15 @@ public sealed class SonarrSeriesManagementServiceTests
         var harness = new Harness();
         harness.Sonarr.Series = [Series(tvdbId: 999)];
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => harness
+        await Assert.ThrowsAsync<DeletionIdentityChangedException>(() => harness
             .CreateService()
-            .DeleteSeriesAsync(7, 101, 201));
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow));
 
         Assert.Null(harness.Sonarr.DeletedSeriesId);
+
+        var entry = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.IdentityChanged, entry.Outcome);
+        Assert.Equal(TvTestData.Item().Title, entry.Title);
     }
 
     [Fact]
@@ -40,9 +47,73 @@ public sealed class SonarrSeriesManagementServiceTests
     {
         var harness = new Harness();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => harness
+        await Assert.ThrowsAsync<DeletionIdentityChangedException>(() => harness
             .CreateService()
-            .DeleteSeriesAsync(7, null, null));
+            .DeleteSeriesAsync(7, null, null, DeletionTrigger.SingleRow));
+
+        Assert.Null(harness.Sonarr.DeletedSeriesId);
+
+        var entry = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.IdentityChanged, entry.Outcome);
+        Assert.Null(entry.TvdbId);
+        Assert.Null(entry.TmdbId);
+    }
+
+    [Fact]
+    public async Task DeleteSeriesAsync_AuditsTheDeletionWithItsRankingContext()
+    {
+        var harness = new Harness();
+        var ranked = RankedItem();
+
+        await harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.Bulk);
+
+        var entry = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.Deleted, entry.Outcome);
+        Assert.Equal(DeletionMediaKind.Series, entry.MediaKind);
+        Assert.Equal(DeletionTrigger.Bulk, entry.Trigger);
+        Assert.Equal(7, entry.ManagerId);
+        Assert.Equal(101, entry.TvdbId);
+        Assert.Equal(201, entry.TmdbId);
+        Assert.Equal(ranked.Title, entry.Title);
+        Assert.True(entry.DeleteRequestSent);
+        Assert.Equal(Now, entry.AttemptedUtc);
+
+        Assert.Equal((await harness.Stores.GetCurrentAsync()).PolicyVersion, entry.RevalidationPolicyVersion);
+
+        var ranking = Assert.IsType<DeletionAuditRanking>(entry.Ranking);
+        Assert.Equal(harness.LatestRunId, ranking.RunId);
+        Assert.Equal(ranked.PolicyVersion, ranking.PolicyVersion);
+        Assert.Equal(ranked.TotalScore, ranking.TotalScore);
+        Assert.NotEmpty(ranking.Contributions);
+
+        Assert.Equal(ranked.Contributions.Select(c => (c.RuleId, c.WeightedValue)),
+            ranking.Contributions.Select(c => (c.RuleId, c.WeightedValue)));
+    }
+
+    [Fact]
+    public async Task DeleteSeriesAsync_WhenTheSeriesIsNotRanked_AuditsTheSonarrTitleWithoutRankingContext()
+    {
+        var harness = new Harness();
+        harness.SetRankedItem(null);
+
+        await AssertRefusedAsync(harness);
+
+        var entry = harness.Audit.Single();
+        Assert.Equal("Synthetic", entry.Title);
+        Assert.Null(entry.Ranking);
+    }
+
+    [Fact]
+    public async Task DeleteSeriesAsync_WhenTheAuditEntryCannotBeSaved_DoesNotDelete()
+    {
+        var harness = new Harness();
+        harness.Audit.AddFailure = _ => new IOException("Disk full.");
+
+        await Assert.ThrowsAsync<DeletionAuditUnavailableException>(() => harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow));
 
         Assert.Null(harness.Sonarr.DeletedSeriesId);
     }
@@ -55,7 +126,7 @@ public sealed class SonarrSeriesManagementServiceTests
 
         await harness
             .CreateService()
-            .DeleteSeriesAsync(7, 101, 201);
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow);
 
         Assert.Equal(7, harness.Sonarr.DeletedSeriesId);
     }
@@ -68,7 +139,7 @@ public sealed class SonarrSeriesManagementServiceTests
 
         await harness
             .CreateService()
-            .DeleteSeriesAsync(7, 101, 201);
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow);
 
         Assert.Equal(7, harness.Sonarr.DeletedSeriesId);
     }
@@ -79,9 +150,9 @@ public sealed class SonarrSeriesManagementServiceTests
         var harness = new Harness();
         harness.Sonarr.Series = [Series(tmdbId: null)];
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => harness
+        await Assert.ThrowsAsync<DeletionIdentityChangedException>(() => harness
             .CreateService()
-            .DeleteSeriesAsync(7, 101, 999));
+            .DeleteSeriesAsync(7, 101, 999, DeletionTrigger.SingleRow));
 
         Assert.Null(harness.Sonarr.DeletedSeriesId);
     }
@@ -177,7 +248,7 @@ public sealed class SonarrSeriesManagementServiceTests
 
         await harness
             .CreateService()
-            .DeleteSeriesAsync(7, 101, 201);
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow);
 
         Assert.Equal(7, harness.Sonarr.DeletedSeriesId);
     }
@@ -257,10 +328,15 @@ public sealed class SonarrSeriesManagementServiceTests
     {
         var exception = await Assert.ThrowsAsync<DeletionRefusedException>(() => harness
             .CreateService()
-            .DeleteSeriesAsync(7, 101, 201));
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow));
 
         Assert.Null(harness.Sonarr.DeletedSeriesId);
         Assert.NotEmpty(exception.Reasons);
+
+        var audit = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.Refused, audit.Outcome);
+        Assert.Equal(exception.Reasons, audit.RefusalReasons);
+        Assert.False(audit.DeleteRequestSent);
 
         return exception;
     }
@@ -306,9 +382,11 @@ public sealed class SonarrSeriesManagementServiceTests
         public Harness() =>
             SetRankedItem(RankedItem());
 
+        public Guid LatestRunId { get; private set; }
+
         public void SetRankedItem(TvRankingItem? item)
         {
-            var runId = Guid.NewGuid();
+            var runId = LatestRunId = Guid.NewGuid();
 
             Stores.Runs.Add(new()
             {
@@ -344,6 +422,8 @@ public sealed class SonarrSeriesManagementServiceTests
 
         public TvMemoryStores Stores { get; } = new();
 
+        public MemoryDeletionAuditStore Audit { get; } = new();
+
         public SonarrSeriesManagementService CreateService() =>
             new(Sonarr,
                 new SonarrInventoryProvider(Sonarr),
@@ -351,6 +431,7 @@ public sealed class SonarrSeriesManagementServiceTests
                 Stores,
                 Stores,
                 Stores,
-                new FrozenClock(Now));
+                new FrozenClock(Now),
+                new DeletionAuditor(Audit, new FrozenClock(Now), NullLogger<DeletionAuditor>.Instance));
     }
 }

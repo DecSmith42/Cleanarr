@@ -17,6 +17,125 @@ namespace Cleanarr.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.10");
 
+            modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditContributionEntity", b =>
+                {
+                    b.Property<Guid>("AuditId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("NormalizedValue")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("RuleId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("Weight")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("WeightedValue")
+                        .HasColumnType("REAL");
+
+                    b.HasKey("AuditId", "Position");
+
+                    b.ToTable("DeletionAuditContributions", (string)null);
+                });
+
+            modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditEntity", b =>
+                {
+                    b.Property<long>("Sequence")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("AttemptedUtc")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("CompletedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("DeleteRequestSent")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("FailureCategory")
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ManagerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("MediaKind")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("RankingPolicyVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("RankingRunId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<double?>("RankingTotalScore")
+                        .HasColumnType("REAL");
+
+                    b.Property<int?>("RevalidationPolicyVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Title")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("TmdbId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Trigger")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("TvdbId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Sequence");
+
+                    b.HasIndex("AttemptedUtc");
+
+                    b.ToTable("DeletionAudits", (string)null);
+                });
+
+            modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditReasonEntity", b =>
+                {
+                    b.Property<Guid>("AuditId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("AuditId", "Position");
+
+                    b.ToTable("DeletionAuditReasons", (string)null);
+                });
+
             modelBuilder.Entity("Cleanarr.Persistence.Entities.EligibilityFindingEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1012,6 +1131,26 @@ namespace Cleanarr.Persistence.Migrations
                     b.ToTable("TvSnapshotSourceTimestamps", (string)null);
                 });
 
+            modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditContributionEntity", b =>
+                {
+                    b.HasOne("Cleanarr.Persistence.Entities.DeletionAuditEntity", null)
+                        .WithMany("Contributions")
+                        .HasForeignKey("AuditId")
+                        .HasPrincipalKey("Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditReasonEntity", b =>
+                {
+                    b.HasOne("Cleanarr.Persistence.Entities.DeletionAuditEntity", null)
+                        .WithMany("RefusalReasons")
+                        .HasForeignKey("AuditId")
+                        .HasPrincipalKey("Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Cleanarr.Persistence.Entities.EligibilityFindingEntity", b =>
                 {
                     b.HasOne("Cleanarr.Persistence.Entities.RankingSnapshotEntity", "Snapshot")
@@ -1197,6 +1336,13 @@ namespace Cleanarr.Persistence.Migrations
                         .HasForeignKey("RunId", "SonarrId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditEntity", b =>
+                {
+                    b.Navigation("Contributions");
+
+                    b.Navigation("RefusalReasons");
                 });
 
             modelBuilder.Entity("Cleanarr.Persistence.Entities.RankingRunEntity", b =>
