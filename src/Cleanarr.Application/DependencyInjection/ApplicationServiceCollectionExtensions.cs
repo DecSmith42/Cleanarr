@@ -46,6 +46,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddScoped<IRadarrImportListProvider, RadarrImportListProvider>();
         services.AddScoped<IKnownMovieCatalog, RadarrKnownMovieCatalog>();
         services.AddScoped<IRadarrMovieManagementService, RadarrMovieManagementService>();
+        services.AddScoped<IRadarrLibraryQueryService, RadarrLibraryQueryService>();
 
         services.AddScoped<IMovieIdentityCorrelator>(sp => new TautulliMovieIdentityCorrelator(
             sp.GetRequiredService<ITautulliClient>(),
