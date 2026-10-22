@@ -14,6 +14,7 @@ global using Cleanarr.Domain.Protection;
 global using Cleanarr.Domain.Movies;
 global using Cleanarr.Domain.Ranking;
 global using Cleanarr.Domain.Recommendations;
+global using Cleanarr.Domain.Time;
 global using Cleanarr.Persistence.DependencyInjection;
 global using Cleanarr.Plex;
 global using Cleanarr.Radarr;

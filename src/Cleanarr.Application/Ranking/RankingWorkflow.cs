@@ -6,9 +6,9 @@ namespace Cleanarr.Application.Ranking;
 ///     evaluate eligibility and protection, score only complete unprotected candidates, atomically persist
 ///     the run and its snapshots/contributions, and build storage recommendations from a fresh
 ///     measurement. Every step is pinned to a single <see cref="IClock.UtcNow" /> reading so the run is
-///     reproducible. Independent integration failures are recorded on the run without ever being converted
-///     into permission to clean up an affected movie; a missing Radarr inventory fails the run outright and
-///     persists no partial snapshots.
+///     reproducible. Independent integration and storage-measurement failures are recorded on the run without
+///     ever being converted into permission to clean up an affected movie; a missing Radarr inventory fails the
+///     run outright and persists no partial snapshots.
 /// </summary>
 public sealed class RankingWorkflow(
     IClock clock,
@@ -104,6 +104,10 @@ public sealed class RankingWorkflow(
             var recommendation = await BuildRecommendationAsync(snapshots, policy, asOfUtc, cancellationToken)
                 .ConfigureAwait(false);
 
+            IReadOnlyList<RankingRunSourceFailure> failures = recommendation.MeasurementFailure is { } storageFailure
+                ? [.. gathered.Failures, storageFailure]
+                : gathered.Failures;
+
             await runStore
                 .CompleteRunAsync(runId,
                     clock.UtcNow,
@@ -112,7 +116,7 @@ public sealed class RankingWorkflow(
                     recommendation.StorageAsOfUtc,
                     recommendation.ItemCount,
                     recommendation.TotalReclaimedBytes,
-                    gathered.Failures,
+                    failures,
                     cancellationToken)
                 .ConfigureAwait(false);
 
@@ -198,9 +202,31 @@ public sealed class RankingWorkflow(
         DateTimeOffset asOfUtc,
         CancellationToken cancellationToken)
     {
-        var measurement = await measurementProvider
-            .GetCurrentAsync(cancellationToken)
-            .ConfigureAwait(false);
+        StorageMeasurement? measurement;
+
+        try
+        {
+            measurement = await measurementProvider
+                .GetCurrentAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (StorageMeasurementFailure.IsMeasurementFailure(ex))
+        {
+            // The snapshots are already saved and stay valid; only the recommendation is withheld, and the failure
+            // is recorded on the run instead of failing it.
+            return new()
+            {
+                MeasurementFailure = new()
+                {
+                    Source = RankingInputGatherer.SourceNames.Storage,
+                    ErrorMessage = ex.Message is { Length: > 0 } message
+                        ? message
+                        : ex.GetType()
+                            .Name,
+                    OccurredUtc = asOfUtc,
+                },
+            };
+        }
 
         if (measurement is null)
             return RecommendationTotals.None;
@@ -272,5 +298,7 @@ public sealed class RankingWorkflow(
         public int? ItemCount { get; init; }
 
         public long? TotalReclaimedBytes { get; init; }
+
+        public RankingRunSourceFailure? MeasurementFailure { get; init; }
     }
 }

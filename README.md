@@ -145,8 +145,8 @@ The application reads these configuration sections:
 | `Ranking:TmdbMetadataCacheFreshnessThreshold` | Persisted TMDb movie metadata refresh interval; defaults to 30 days |
 | `Ranking:DebugItemLimit` | Development-only limit on the first Radarr movies ranked; unset by default and ignored outside Development |
 | `Ranking:TvDebugItemLimit` | Independent Development-only limit on the first Sonarr series ranked; unset by default |
-| `Storage:Path` | Filesystem volume used to calculate free-space recommendations |
-| `Storage:TvPath` | Separate TV storage volume; unset by default, withholding TV storage previews until configured |
+| `Storage:Path` | Existing movie media directory; free space is measured on the volume that holds it |
+| `Storage:TvPath` | Separate TV media directory; unset by default, withholding TV storage previews until configured |
 | `ConnectionStrings:Cleanarr` | SQLite connection string; defaults to `Data Source=cleanarr.db` |
 | `Telemetry:Enabled` | Optional OpenTelemetry export switch; export is also enabled when an OTLP endpoint is configured |
 
@@ -154,7 +154,12 @@ Configure exactly one TMDb credential: `Tmdb:AccessToken` for a v4 read-access b
 key. Store credentials in user secrets, environment variables, or an appropriate deployment configuration provider;
 never commit real API keys or tokens.
 
-When a library's storage path is blank or unavailable, ranking still works but its storage recommendations are withheld.
+Cleanarr measures the volume that actually holds each storage path. On Linux and in containers, that is the longest
+mount point containing the path after symbolic links are resolved, so point it at the mounted media directory rather
+than relying on `/`. On Windows, drive-letter, mounted-folder, and UNC (`\\server\share\...`) paths are supported.
+
+When a library's storage path is blank, missing, unmounted, or cannot be measured, ranking still works but its storage
+recommendations are withheld. A movie ranking run records the failed measurement as a `Storage` source failure.
 Set `Storage:TvPath` explicitly; it does not fall back to the movie path. The two paths may point to the same volume, but
 their previews must not be added together. Each library currently uses one configured measurement volume; automatic
 multi-volume allocation is not supported. EF Core migrations are applied automatically at startup.

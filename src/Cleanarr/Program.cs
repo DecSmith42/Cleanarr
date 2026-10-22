@@ -37,16 +37,23 @@ builder.Services.AddTmdbClient(options => builder
 var connectionString = builder.Configuration.GetConnectionString("Cleanarr") ?? "Data Source=cleanarr.db";
 builder.Services.AddCleanarrPersistence(connectionString);
 
+builder.Services.AddSingleton<IStorageVolumeSource, HostStorageVolumeSource>();
+
 var storagePath = builder.Configuration["Storage:Path"];
 
 if (!string.IsNullOrWhiteSpace(storagePath))
-    builder.Services.AddSingleton<IStorageMeasurementProvider>(new FileSystemStorageMeasurementProvider(storagePath));
+    builder.Services.AddSingleton<IStorageMeasurementProvider>(services =>
+        new FileSystemStorageMeasurementProvider(storagePath,
+            services.GetRequiredService<IStorageVolumeSource>(),
+            services.GetRequiredService<IClock>()));
 
 var tvStoragePath = builder.Configuration["Storage:TvPath"];
 
 if (!string.IsNullOrWhiteSpace(tvStoragePath))
-    builder.Services.AddSingleton<ITvStorageMeasurementProvider>(
-        new FileSystemTvStorageMeasurementProvider(tvStoragePath));
+    builder.Services.AddSingleton<ITvStorageMeasurementProvider>(services =>
+        new FileSystemTvStorageMeasurementProvider(tvStoragePath,
+            services.GetRequiredService<IStorageVolumeSource>(),
+            services.GetRequiredService<IClock>()));
 
 builder.Services.AddCleanarrApplication(options =>
 {

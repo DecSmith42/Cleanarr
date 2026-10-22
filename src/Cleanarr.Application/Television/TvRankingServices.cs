@@ -1,4 +1,3 @@
-using System.Security;
 using Cleanarr.Domain.Television;
 
 namespace Cleanarr.Application.Television;
@@ -122,11 +121,7 @@ public sealed class TvStorageRecommendationWorkflow(
         {
             throw;
         }
-        catch (Exception ex) when (ex is IOException
-                                       or UnauthorizedAccessException
-                                       or InvalidOperationException
-                                       or ArgumentException
-                                       or SecurityException)
+        catch (Exception ex) when (StorageMeasurementFailure.IsMeasurementFailure(ex))
         {
             return Unavailable("TV storage measurement is unavailable.");
         }

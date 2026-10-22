@@ -272,15 +272,12 @@ internal static class ScenarioCatalog
                 EmptyDetails,
                 new HttpRequestException("Synthetic E2E failure: TMDb credits request failed."),
                 new HttpRequestException("Synthetic E2E failure: TMDb details request failed.")),
-            StorageMeasurementProvider = new FakeStorageMeasurementProvider(new()
-            {
-                FreeBytes = 500_000_000_000,
-                TotalBytes = 4_000_000_000_000,
-                AsOfUtc = utcNow,
-            }),
-            // Runs the real workflow: Radarr inventory still loads, but Tautulli/TMDb failures are
-            // recorded as independent per-source failures on the completed run rather than aborting it,
-            // and every movie ends up protected for missing watch data since Tautulli is unavailable.
+            StorageMeasurementProvider = new FakeStorageMeasurementProvider(null,
+                new IOException("Synthetic E2E failure: storage volume is not ready.")),
+            // Runs the real workflow: Radarr inventory still loads, but Tautulli/TMDb and storage
+            // measurement failures are recorded as independent per-source failures on the completed run
+            // rather than aborting it, every movie ends up protected for missing watch data since Tautulli
+            // is unavailable, and storage recommendations are withheld.
             SeedAsync = (services, cancellationToken) =>
                 ScenarioSeeder.RunRankingWorkflowAsync(services, cancellationToken),
         };
