@@ -10,8 +10,8 @@ scoring and protection rules, persisted ranking snapshots, and preview-only free
 
 Cleanarr supports explicitly confirmed deletion of selected Radarr movie or whole-series Sonarr records and their media
 files from the ranking pages, and records every deletion attempt in a persisted audit trail shown at `/deletions`.
-Per-season/per-episode deletion, Sonarr import-list protection, Seerr integration, automated cleanup execution, container
-packaging, and application authentication/authorization are not implemented. Keep user-facing claims and tests explicit
+Per-season/per-episode deletion, Sonarr import-list protection, Seerr integration, automated cleanup execution, Compose
+deployment, and application authentication/authorization are not implemented. Keep user-facing claims and tests explicit
 about that boundary.
 
 ## Repository layout
@@ -156,6 +156,7 @@ Repository-defined targets are:
 | Target | Purpose |
 |---|---|
 | `Build` | Publish and stage the web application |
+| `BuildDocker` | Package the web application as a Docker-loadable image archive through `PublishContainer` |
 | `Test` | Run and stage all six test projects |
 | `UiTestHeadless` | Build the E2E project, install Chromium, and run browser tests headlessly |
 | `UiTest` | Build the E2E project, install Chromium, and run browser tests headed |
@@ -215,8 +216,8 @@ TV uses `Storage:TvPath` independently, with no movie-path fallback. An unset pa
 - Never commit API keys, tokens, authorization headers, real media paths, titles, or user activity.
 - The web application currently has no authentication or authorization. Do not imply otherwise and do not expose it to an
   untrusted network.
-- The Atom `Docker` target uses the .NET SDK `PublishContainer` target to package the web application into a container
-  image. No Compose definition exists; do not document Compose deployment as supported.
+- The Atom `BuildDocker` target uses the .NET SDK `PublishContainer` target to package the web application into a
+  container image. No Compose definition exists; do not document Compose deployment as supported.
 
 ## Engineering guidelines
 
@@ -283,7 +284,7 @@ TV uses `Storage:TvPath` independently, with no movie-path fallback. An unset pa
 
 ## Destructive-operation safety
 
-Media deletion is the highest-risk planned behavior.
+Media deletion is the highest-risk behavior.
 
 - Default any new cleanup functionality to preview/dry-run.
 - Keep candidate calculation separate from deletion execution.
