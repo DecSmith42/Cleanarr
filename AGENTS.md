@@ -194,6 +194,10 @@ options come from `Ranking`; free-space measurement comes from `Storage:Path`; p
 TV uses `Storage:TvPath` independently, with no movie-path fallback. An unset path withholds TV recommendations.
 
 - Keep local credentials in user secrets, environment variables, or an appropriate deployment configuration provider.
+  `src/Cleanarr` has a `UserSecretsId`, so `dotnet user-secrets` works for the web project.
+- `appsettings.Development.json` can hold real local credentials. `Cleanarr.csproj` excludes it from publish and container
+  output, deletes stale copies from the publish directory, and fails any publish whose file list includes it. Do not
+  weaken those targets.
 - Never commit API keys, tokens, authorization headers, real media paths, titles, or user activity.
 - The web application currently has no authentication or authorization. Do not imply otherwise and do not expose it to an
   untrusted network.

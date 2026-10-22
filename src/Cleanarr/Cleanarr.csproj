@@ -3,6 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+    <UserSecretsId>86a99786-a77a-45c6-9703-cd58e8f5931a</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
@@ -31,9 +32,30 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Update="appsettings.Development.json">
+    <!-- Local development settings can hold real credentials, so they never ship in publish or container output. -->
+    <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never">
       <DependentUpon>appsettings.json</DependentUpon>
     </Content>
   </ItemGroup>
+
+  <!-- Fails any publish, including PublishContainer, whose file list would contain development settings. -->
+  <Target Name="ForbidDevelopmentSettingsInPublish" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <_CleanarrForbiddenPublishFile Include="@(ResolvedFileToPublish)"
+                                     Condition="'%(Filename)%(Extension)' == 'appsettings.Development.json'"/>
+    </ItemGroup>
+
+    <Error Condition="'@(_CleanarrForbiddenPublishFile)' != ''"
+           Text="appsettings.Development.json must not be published because it can contain local credentials: @(_CleanarrForbiddenPublishFile->'%(RelativePath)'). Keep local credentials in user secrets."/>
+  </Target>
+
+  <!-- Publish never removes stale files and PublishContainer packages the whole publish directory, so delete any copy an
+       older publish left behind before an image can be built from it. -->
+  <Target Name="RemoveStaleDevelopmentSettingsFromPublishDirectory"
+          AfterTargets="Publish"
+          BeforeTargets="PublishContainer"
+          Condition="'$(PublishDir)' != ''">
+    <Delete Files="$(PublishDir)appsettings.Development.json"/>
+  </Target>
 
 </Project>

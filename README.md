@@ -151,8 +151,27 @@ The application reads these configuration sections:
 | `Telemetry:Enabled` | Optional OpenTelemetry export switch; export is also enabled when an OTLP endpoint is configured |
 
 Configure exactly one TMDb credential: `Tmdb:AccessToken` for a v4 read-access bearer token or `Tmdb:ApiKey` for a v3 API
-key. Store credentials in user secrets, environment variables, or an appropriate deployment configuration provider;
-never commit real API keys or tokens.
+key. Never commit real API keys or tokens, and keep them out of files that ship:
+
+- **Local development:** store credentials in .NET user secrets, which the Development environment loads automatically
+  and which override `appsettings*.json`:
+
+  ```powershell
+  dotnet user-secrets set "Radarr:ApiKey" "<radarr-api-key>" --project src\Cleanarr
+  ```
+
+  To move settings you already keep in `src\Cleanarr\appsettings.Development.json`, import that file, then remove the
+  credentials from it:
+
+  ```powershell
+  Get-Content src\Cleanarr\appsettings.Development.json | dotnet user-secrets set --project src\Cleanarr
+  ```
+
+- **Deployments and containers:** use environment variables such as `Radarr__ApiKey`, or another deployment
+  configuration provider.
+
+`appsettings.Development.json` is gitignored and never shipped: the build excludes it from publish and container output,
+removes any copy an older publish left in the publish directory, and fails any publish whose file list would include it.
 
 When a library's storage path is blank or unavailable, ranking still works but its storage recommendations are withheld.
 Set `Storage:TvPath` explicitly; it does not fall back to the movie path. The two paths may point to the same volume, but
