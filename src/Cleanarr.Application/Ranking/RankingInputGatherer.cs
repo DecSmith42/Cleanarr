@@ -267,5 +267,6 @@ public sealed class RankingInputGatherer(
         public const string RadarrImportLists = "Radarr import lists";
         public const string Tautulli = "Tautulli";
         public const string Tmdb = "Tmdb";
+        public const string Storage = "Storage";
     }
 }

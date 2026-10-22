@@ -92,6 +92,46 @@ public sealed class StorageRecommendationWorkflowTests
         Assert.Null(outcome.Recommendations);
     }
 
+    [Theory]
+    [InlineData(typeof(IOException))]
+    [InlineData(typeof(UnauthorizedAccessException))]
+    [InlineData(typeof(InvalidOperationException))]
+    public async Task RecommendAsync_WhenMeasurementFails_ReturnsFailedWithoutSelecting(Type exceptionType)
+    {
+        var selector = new RecordingSelector();
+
+        var workflow = new StorageRecommendationWorkflow(
+            new ThrowingMeasurementProvider((Exception)Activator.CreateInstance(exceptionType, "Volume not ready.")!),
+            new FakeSnapshotStoreThatThrowsIfCalled(),
+            new FakePolicyProvider(CreatePolicy()),
+            new FakeProtectionRuleStore([]),
+            selector,
+            new FrozenClock(Now));
+
+        var outcome = await workflow.RecommendAsync();
+
+        Assert.Equal(StorageMeasurementStatus.Failed, outcome.MeasurementStatus);
+        Assert.Null(outcome.Recommendations);
+        Assert.Null(selector.ReceivedCandidates);
+    }
+
+    [Fact]
+    public async Task RecommendAsync_WhenMeasurementIsCancelled_PropagatesTheCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        var workflow = new StorageRecommendationWorkflow(
+            new ThrowingMeasurementProvider(new OperationCanceledException(cancellation.Token)),
+            new FakeSnapshotStoreThatThrowsIfCalled(),
+            new FakePolicyProvider(CreatePolicy()),
+            new FakeProtectionRuleStore([]),
+            new RecordingSelector(),
+            new FrozenClock(Now));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => workflow.RecommendAsync(cancellation.Token));
+    }
+
     [Fact]
     public async Task RecommendAsync_WhenMeasurementIsExactlyAtFreshnessBoundary_IsTreatedAsFresh()
     {
@@ -340,6 +380,12 @@ public sealed class StorageRecommendationWorkflowTests
     {
         public Task<StorageMeasurement?> GetCurrentAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(measurement);
+    }
+
+    private sealed class ThrowingMeasurementProvider(Exception exception) : IStorageMeasurementProvider
+    {
+        public Task<StorageMeasurement?> GetCurrentAsync(CancellationToken cancellationToken = default) =>
+            Task.FromException<StorageMeasurement?>(exception);
     }
 
     private sealed class FakeSnapshotStore(IReadOnlyList<RankingSnapshot> snapshots) : IRankingSnapshotStore

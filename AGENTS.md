@@ -72,8 +72,13 @@ separate `/radarr` display page uses title/year matching.
 - Manual runs target one library; scheduled cycles run movies and TV sequentially with independent failure boundaries.
 - TV uses dedicated domain/application models and additive persistence tables. Never coerce a series into a movie
   identity or reuse a movie policy/protection/cache key for TV.
-- `StorageRecommendationWorkflow` withholds recommendations when storage data is missing or stale. It never turns missing
-  data into permission to clean up.
+- `StorageRecommendationWorkflow` withholds recommendations when storage data is missing or stale, or when the volume
+  cannot be measured. It never turns missing data into permission to clean up. A measurement failure is recorded on the
+  movie ranking run as a `Storage` source failure; it does not fail the run or break the ranking page.
+- `FileSystemStorageMeasurementProvider` measures the volume that holds the configured path through
+  `IStorageVolumeSource`. Windows measures the directory itself with `GetDiskFreeSpaceEx`, which covers UNC shares and
+  mounted folders. Other hosts resolve symbolic links and pick the longest whole-segment mount-point prefix. Never
+  measure the path's root, because on Linux and in containers that is always `/`.
 - Recommendations remain preview-only. The Radarr and Sonarr management services revalidate stable identities and then,
   immediately before each explicitly confirmed deletion request, re-run the ranking eligibility and protection evaluators
   against current manager data, current rules and policy, and TMDb metadata. Watch activity is not re-aggregated: the

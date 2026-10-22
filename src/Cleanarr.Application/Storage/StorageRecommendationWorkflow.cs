@@ -2,7 +2,8 @@ namespace Cleanarr.Application.Storage;
 
 /// <summary>
 ///     Orchestrates producing a <see cref="StorageRecommendationOutcome" /> from the latest ranking
-///     snapshots and current storage measurement. Measurement availability/freshness is decided here;
+///     snapshots and current storage measurement. Measurement availability/freshness is decided here, and a
+///     volume that cannot be measured withholds recommendations rather than failing the caller;
 ///     which movies to pick and where to stop is delegated entirely to
 ///     <see cref="IStorageRecommendationSelector" />, which is never invoked unless the measurement is
 ///     both present and fresh. Snapshots now covered by an active movie, manual, or person protection rule are
@@ -34,9 +35,18 @@ public sealed class StorageRecommendationWorkflow(
         Func<CancellationToken, Task<IReadOnlyList<RankingSnapshot>>> getSnapshots,
         CancellationToken cancellationToken)
     {
-        var measurement = await measurementProvider
-            .GetCurrentAsync(cancellationToken)
-            .ConfigureAwait(false);
+        StorageMeasurement? measurement;
+
+        try
+        {
+            measurement = await measurementProvider
+                .GetCurrentAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (StorageMeasurementFailure.IsMeasurementFailure(ex))
+        {
+            return StorageRecommendationOutcome.Failed();
+        }
 
         if (measurement is null)
             return StorageRecommendationOutcome.Unavailable();

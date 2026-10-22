@@ -106,4 +106,13 @@ public sealed class StorageRecommendationOutcomeTests
         Assert.Equal(StorageMeasurementStatus.Stale, outcome.MeasurementStatus);
         Assert.Null(outcome.Recommendations);
     }
+
+    [Fact]
+    public void Failed_HasNoRecommendations()
+    {
+        var outcome = StorageRecommendationOutcome.Failed();
+
+        Assert.Equal(StorageMeasurementStatus.Failed, outcome.MeasurementStatus);
+        Assert.Null(outcome.Recommendations);
+    }
 }

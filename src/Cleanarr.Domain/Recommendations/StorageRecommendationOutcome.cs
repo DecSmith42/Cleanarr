@@ -6,12 +6,15 @@ public enum StorageMeasurementStatus
     Available,
     Unavailable,
     Stale,
+
+    /// <summary>The configured storage volume could not be measured, for example because its path is missing.</summary>
+    Failed,
 }
 
 /// <summary>
 ///     The outcome of attempting to produce cleanup recommendations. A recommendation set is only
-///     present when measurements were <see cref="StorageMeasurementStatus.Available" />; unavailable or
-///     stale storage measurements must never silently produce a recommendation set.
+///     present when measurements were <see cref="StorageMeasurementStatus.Available" />; unavailable, stale,
+///     or failed storage measurements must never silently produce a recommendation set.
 /// </summary>
 public sealed record StorageRecommendationOutcome
 {
@@ -39,6 +42,13 @@ public sealed record StorageRecommendationOutcome
         new()
         {
             MeasurementStatus = StorageMeasurementStatus.Stale,
+            Recommendations = null,
+        };
+
+    public static StorageRecommendationOutcome Failed() =>
+        new()
+        {
+            MeasurementStatus = StorageMeasurementStatus.Failed,
             Recommendations = null,
         };
 }

@@ -82,6 +82,14 @@ public sealed class IntegrationErrorsScenarioTests(IntegrationErrorsScenarioFixt
                 await Expect(latestRun)
                     .ToContainTextAsync("Independent source failures");
 
+                // A storage volume that cannot be measured is one more recorded failure: the run still
+                // completes and the recommendation is withheld with a reason instead of breaking the page.
+                await Expect(latestRun)
+                    .ToContainTextAsync("Storage: Synthetic E2E failure");
+
+                await Expect(page.GetByTestId("ranking-recommendation"))
+                    .ToContainTextAsync("The storage volume could not be measured");
+
                 var table = page.GetByTestId("ranking-snapshot-table");
 
                 await Expect(Ui.CellsFor(table, "Movie"))

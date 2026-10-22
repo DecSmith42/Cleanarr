@@ -120,6 +120,13 @@
                     </MudAlert>
 
                     break;
+                case StorageMeasurementStatus.Failed:
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                        The storage volume could not be measured, so cleanup recommendations are withheld. Check that
+                        Storage:Path exists, is mounted, and is readable by Cleanarr.
+                    </MudAlert>
+
+                    break;
                 case StorageMeasurementStatus.Available:
                     var set = _overview.Recommendations.Recommendations!;
 

@@ -94,6 +94,9 @@ public sealed class CleanarrE2EHostFactoryTests
         Assert.NotNull(overview.LatestRun);
         Assert.Equal(RankingRunStatus.Completed, overview.LatestRun!.Status);
         Assert.NotEmpty(overview.LatestRun.Failures);
+        Assert.Contains(overview.LatestRun.Failures, f => f.Source == RankingInputGatherer.SourceNames.Storage);
+        Assert.Equal(StorageMeasurementStatus.Failed, overview.Recommendations.MeasurementStatus);
+        Assert.Null(overview.Recommendations.Recommendations);
         Assert.Equal(3, overview.Snapshots.Count);
 
         Assert.All(overview.Snapshots,

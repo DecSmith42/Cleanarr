@@ -23,8 +23,8 @@ public enum E2EScenario
     ProtectedIncomplete,
 
     /// <summary>
-    ///     Independent Radarr/Tautulli/TMDb/Plex/Sonarr failures, rendered without crashing unrelated
-    ///     sections of the UI.
+    ///     Independent Radarr/Tautulli/TMDb/Plex/Sonarr and movie storage-measurement failures, rendered
+    ///     without crashing unrelated sections of the UI.
     /// </summary>
     IntegrationErrors,
 
