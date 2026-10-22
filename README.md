@@ -62,6 +62,12 @@ more conservative stable-ID correlation described above.
 - All built-in rules are enabled with weight `1` by default. Saving settings creates a new immutable policy version.
 - Distinct-viewer breadth and repeat plays are separate factors.
 - Missing or stale required watch, identity, credit, release, or storage data never grants cleanup permission.
+- Tautulli movie history that cannot be matched to a stable identity is not treated as zero plays. Every library movie
+  it could belong to, by TMDb/IMDb ID when the Plex GUID carries one, otherwise by title (including Radarr's original
+  and alternate titles) within a year, is protected for unavailable watch data, and the run records a Tautulli failure
+  listing those movies. "No plays in lookback" means no plays in the complete lookback window, not never watched.
+- The movie added date, used by the recently-added grace period and the time-since-added rule, is the later of when the
+  movie was added to Radarr and when its current file was imported. An unknown import date protects the movie.
 - Movie, person, company, Radarr-tag, and enabled Radarr import-list protections override ordinary scoring. Import-list
   protection is enabled by default and can be disabled in ranking settings.
 - If import-list protection is enabled but Radarr cannot report list membership, the run records that source failure and

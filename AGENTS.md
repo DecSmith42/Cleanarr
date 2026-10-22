@@ -256,6 +256,11 @@ TV uses `Storage:TvPath` independently, with no movie-path fallback. An unset pa
 - Saving settings creates a new immutable policy version; do not mutate historical runs or snapshots.
 - A Sonarr series is one candidate, including all locally stored episodes and specials. Deduplicate episode-file IDs
   before summing sizes; never rank individual episodes/seasons or count a multi-episode file more than once.
+- Movie added grace and added-age scoring use the later of Radarr's movie-added and current file-import time; an
+  unknown import date for a reported file is a blocker.
+- Uncorrelated Tautulli movie history (no rating key, or an unresolved/ambiguous rating key) is reported by
+  `TautulliWatchAggregator` as `UnresolvedHistory`. `RankingInputGatherer` leaves watch data unavailable (null, with a
+  null Tautulli source timestamp) for every movie it could belong to, never zero plays.
 - TV continuing protection defaults on. TV release grace uses latest aired episode; added grace and added-age scoring
   use the later of series-added and latest file-added time. Unknown required dates/status remain blockers.
 - Aggregate ungrouped Tautulli episode history by resolved show identity, deduplicating history row IDs and viewers.

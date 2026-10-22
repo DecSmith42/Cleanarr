@@ -39,11 +39,14 @@ public sealed class FakeTautulliClient : ITautulliClient
     public Task<TautulliInfo> GetTautulliInfoAsync(CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Not needed for correlation tests.");
 
+    /// <summary>Movie history returned by <see cref="GetMovieHistoryAsync" />, for watch-aggregation tests.</summary>
+    public IReadOnlyList<TautulliHistoryRecord> MovieHistory { get; set; } = [];
+
     public Task<IReadOnlyList<TautulliHistoryRecord>> GetMovieHistoryAsync(
         DateOnly after,
         DateOnly before,
         CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException("Not needed for correlation tests.");
+        Task.FromResult(MovieHistory);
 
     public Task<TautulliMovieMetadata> GetMovieMetadataAsync(
         int ratingKey,

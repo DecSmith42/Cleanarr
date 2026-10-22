@@ -3,8 +3,9 @@ namespace Cleanarr.Domain.Movies;
 /// <summary>
 ///     Application-owned watch-activity inputs for a movie over a configured lookback window.
 ///     A missing (null) aggregate means watch data is unavailable, distinct from an aggregate reporting
-///     zero plays. <see cref="LastWatchedUtc" /> being null means "never watched", a distinct state that
-///     must not be treated as equivalent to an arbitrarily old watch.
+///     zero plays. <see cref="LastWatchedUtc" /> being null means no plays in the lookback window (not
+///     necessarily never watched), a distinct state that must not be treated as equivalent to an
+///     arbitrarily old watch.
 /// </summary>
 public sealed class MovieWatchAggregate : IEquatable<MovieWatchAggregate>
 {

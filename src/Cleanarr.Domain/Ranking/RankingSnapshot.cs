@@ -40,7 +40,7 @@ public sealed record RankingSnapshot
 
     /// <summary>
     ///     The raw last-watched instant this snapshot's score was computed from, when watch data was
-    ///     available. Null means either "never watched" (a valid, known state) or that watch data was
+    ///     available. Null means either no plays in the lookback window (a valid, known state) or that watch data was
     ///     unavailable; <see cref="DistinctViewersInLookback" /> disambiguates the two, since it is always
     ///     populated (including zero) whenever watch data was actually available. Preserved separately
     ///     from <see cref="Score" /> because scoring rules only expose a normalized 0..1 value, but

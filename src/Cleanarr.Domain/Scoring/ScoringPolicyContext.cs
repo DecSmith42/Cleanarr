@@ -105,9 +105,9 @@ public sealed record ScoringPolicyContext
     } = 100;
 
     /// <summary>
-    ///     The normalized (0..1) cleanup-pressure value assigned to a movie that has never been watched.
-    ///     This is an explicit, configured state rather than a value derived from elapsed time, so "never
-    ///     watched" is never silently equivalent to an arbitrarily old watch. Defaults to 1 (maximum
+    ///     The normalized (0..1) cleanup-pressure value assigned to a movie with no plays in the watch lookback
+    ///     window. This is an explicit, configured state rather than a value derived from elapsed time, so no
+    ///     plays in the window is never silently equivalent to an arbitrarily old watch. Defaults to 1 (maximum
     ///     pressure).
     /// </summary>
     public double NeverWatchedNormalizedValue

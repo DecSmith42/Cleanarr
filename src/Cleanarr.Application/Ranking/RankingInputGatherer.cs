@@ -8,7 +8,8 @@ namespace Cleanarr.Application.Ranking;
 ///     aggregates; TMDb supplies credit/company metadata. Each integration is isolated: a Radarr inventory
 ///     failure fails the whole run (no inventory to rank), while an import-list, Tautulli, or TMDb failure is
 ///     recorded independently and leaves the affected data unavailable, which downstream evaluation treats
-///     conservatively (protecting the movie) rather than as a cleanup signal.
+///     conservatively (protecting the movie) rather than as a cleanup signal. Tautulli history that cannot be
+///     correlated leaves watch data unavailable for every movie it could belong to, never zero plays.
 /// </summary>
 public sealed class RankingInputGatherer(
     IRadarrInventoryProvider inventory,
@@ -64,11 +65,12 @@ public sealed class RankingInputGatherer(
 
         progressReporter.Report(RankingProgressPhase.GatheringWatchActivity);
 
-        var (watchByTmdbId, tautulliAvailable) = await GatherWatchAsync(policy, asOfUtc, failures, cancellationToken)
+        var watchAggregation = await GatherWatchAsync(policy, asOfUtc, failures, cancellationToken)
             .ConfigureAwait(false);
 
         var candidates = new List<RankingCandidate>();
         var seenTmdbIds = new HashSet<int>();
+        var unresolvedWatchCandidateCount = 0;
         var tmdbFailureRecorded = false;
         var tmdbAvailable = true;
         progressReporter.Report(RankingProgressPhase.EnrichingMetadata, totalItems: moviesToRank.Count);
@@ -102,8 +104,15 @@ public sealed class RankingInputGatherer(
                 tmdbAvailable = creditsResult.SourceAvailable;
             }
 
-            var watch = tautulliAvailable
-                ? watchByTmdbId.GetValueOrDefault(identity.TmdbId) ?? EmptyWatch(policy, asOfUtc)
+            var watchUnresolved = watchAggregation is not null &&
+                                  watchAggregation.UnresolvedHistory.Any(history =>
+                                      history.CouldBelongTo(identity, Titles(movie), movie.Year));
+
+            if (watchUnresolved)
+                unresolvedWatchCandidateCount++;
+
+            var watch = watchAggregation is not null && !watchUnresolved
+                ? watchAggregation.Aggregates.GetValueOrDefault(identity.TmdbId) ?? EmptyWatch(policy, asOfUtc)
                 : null;
 
             var input = new MovieScoringInput
@@ -130,7 +139,7 @@ public sealed class RankingInputGatherer(
             var sourceDataTimestamps = new Dictionary<string, DateTimeOffset?>
             {
                 [SourceNames.Radarr] = asOfUtc,
-                [SourceNames.Tautulli] = tautulliAvailable
+                [SourceNames.Tautulli] = watch is not null
                     ? asOfUtc
                     : null,
                 [SourceNames.Tmdb] = creditsAsOfUtc,
@@ -149,6 +158,16 @@ public sealed class RankingInputGatherer(
             });
         }
 
+        if (unresolvedWatchCandidateCount > 0)
+            failures.Add(new()
+            {
+                Source = SourceNames.Tautulli,
+                ErrorMessage =
+                    "Some movie watch history could not be correlated to a stable identity, so watch activity is " +
+                    $"unavailable for {unresolvedWatchCandidateCount} movie(s) it could belong to.",
+                OccurredUtc = asOfUtc,
+            });
+
         return new()
         {
             InventoryAvailable = true,
@@ -157,7 +176,16 @@ public sealed class RankingInputGatherer(
         };
     }
 
-    private async Task<(IReadOnlyDictionary<int, MovieWatchAggregate> Watch, bool Available)> GatherWatchAsync(
+    /// <summary>Every title Radarr knows the movie by, so uncorrelated history under another title matches.</summary>
+    private static IEnumerable<string?> Titles(RadarrMovie movie) =>
+        movie
+            .AlternateTitles
+            .Select(alternate => alternate.Title)
+            .Prepend(movie.OriginalTitle)
+            .Prepend(movie.Title);
+
+    /// <summary>Returns null when Tautulli is unavailable, which leaves every movie's watch data unavailable.</summary>
+    private async Task<MovieWatchAggregation?> GatherWatchAsync(
         ScoringPolicyContext policy,
         DateTimeOffset asOfUtc,
         List<RankingRunSourceFailure> failures,
@@ -165,11 +193,9 @@ public sealed class RankingInputGatherer(
     {
         try
         {
-            var watch = await watchAggregator
+            return await watchAggregator
                 .AggregateAsync(policy, asOfUtc, cancellationToken)
                 .ConfigureAwait(false);
-
-            return (watch, true);
         }
 
         catch (OperationCanceledException)
@@ -180,7 +206,7 @@ public sealed class RankingInputGatherer(
         {
             failures.Add(Failure(SourceNames.Tautulli, ex, asOfUtc));
 
-            return (new Dictionary<int, MovieWatchAggregate>(), false);
+            return null;
         }
     }
 
