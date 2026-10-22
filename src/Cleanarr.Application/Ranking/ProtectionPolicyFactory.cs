@@ -3,11 +3,14 @@ namespace Cleanarr.Application.Ranking;
 /// <summary>
 ///     Builds the domain <see cref="ProtectionPolicy" /> (evaluated as hard vetoes) from the persisted,
 ///     UI-edited <see cref="ProtectionRuleDefinition" /> set. Rules with an unparsable external ID or role
-///     are skipped defensively rather than allowed to corrupt the whole policy.
+///     are skipped defensively rather than allowed to corrupt the whole policy; callers that must fail closed
+///     collect them through the optional <c>unparsable</c> collection.
 /// </summary>
 internal static class ProtectionPolicyFactory
 {
-    public static ProtectionPolicy FromRules(IReadOnlyList<ProtectionRuleDefinition> rules)
+    public static ProtectionPolicy FromRules(
+        IReadOnlyList<ProtectionRuleDefinition> rules,
+        ICollection<ProtectionRuleDefinition>? unparsable = null)
     {
         ArgumentNullException.ThrowIfNull(rules);
 
@@ -47,6 +50,11 @@ internal static class ProtectionPolicyFactory
 
                 case ProtectionReason.Manual when TryParseId(rule.ExternalId, out var manualId):
                     manualMovies.Add(manualId);
+
+                    break;
+
+                default:
+                    unparsable?.Add(rule);
 
                     break;
             }

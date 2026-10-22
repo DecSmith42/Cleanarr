@@ -1,7 +1,9 @@
+using Cleanarr.Application.Protection;
 using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Scoring;
 using Cleanarr.Application.Storage;
 using Cleanarr.Domain.Eligibility;
+using Cleanarr.Domain.Movies;
 using Cleanarr.Domain.Protection;
 using Cleanarr.Domain.Ranking;
 using Cleanarr.Domain.Recommendations;
@@ -28,13 +30,13 @@ public sealed class StorageRecommendationWorkflowTests
             StorageMeasurementFreshnessThreshold = freshnessThreshold ?? TimeSpan.FromHours(1),
         };
 
-    private static RankingSnapshot CreateSnapshot() =>
+    private static RankingSnapshot CreateSnapshot(int tmdbId = 1) =>
         new()
         {
             RunId = Guid.NewGuid(),
             Movie = new()
             {
-                TmdbId = 1,
+                TmdbId = tmdbId,
             },
             Eligibility = EligibilityResult.Eligible(),
             Protection = ProtectionResult.NotProtected(),
@@ -57,6 +59,7 @@ public sealed class StorageRecommendationWorkflowTests
         var workflow = new StorageRecommendationWorkflow(new FakeMeasurementProvider(null),
             new FakeSnapshotStoreThatThrowsIfCalled(),
             new FakePolicyProvider(CreatePolicy()),
+            new FakeProtectionRuleStore([]),
             new RecordingSelector(),
             new FrozenClock(Now));
 
@@ -79,6 +82,7 @@ public sealed class StorageRecommendationWorkflowTests
         var workflow = new StorageRecommendationWorkflow(new FakeMeasurementProvider(staleMeasurement),
             new FakeSnapshotStoreThatThrowsIfCalled(),
             new FakePolicyProvider(CreatePolicy(freshnessThreshold: TimeSpan.FromHours(1))),
+            new FakeProtectionRuleStore([]),
             new RecordingSelector(),
             new FrozenClock(Now));
 
@@ -101,6 +105,7 @@ public sealed class StorageRecommendationWorkflowTests
         var workflow = new StorageRecommendationWorkflow(new FakeMeasurementProvider(measurement),
             new FakeSnapshotStore([]),
             new FakePolicyProvider(CreatePolicy(freshnessThreshold: TimeSpan.FromHours(1))),
+            new FakeProtectionRuleStore([]),
             new RecordingSelector(),
             new FrozenClock(Now));
 
@@ -126,6 +131,7 @@ public sealed class StorageRecommendationWorkflowTests
         var workflow = new StorageRecommendationWorkflow(new FakeMeasurementProvider(measurement),
             new FakeSnapshotStore(snapshots),
             new FakePolicyProvider(CreatePolicy()),
+            new FakeProtectionRuleStore([]),
             selector,
             new FrozenClock(Now));
 
@@ -133,7 +139,7 @@ public sealed class StorageRecommendationWorkflowTests
 
         Assert.Equal(StorageMeasurementStatus.Available, outcome.MeasurementStatus);
         Assert.NotNull(outcome.Recommendations);
-        Assert.Same(snapshots, selector.ReceivedCandidates);
+        Assert.Equal(snapshots, selector.ReceivedCandidates);
         Assert.Equal(250, selector.ReceivedCurrentFreeBytes);
         Assert.Equal(1_000, selector.ReceivedFreeSpaceBufferBytes);
     }
@@ -154,13 +160,14 @@ public sealed class StorageRecommendationWorkflowTests
         var workflow = new StorageRecommendationWorkflow(new FakeMeasurementProvider(measurement),
             new FakeSnapshotStoreThatThrowsIfCalled(),
             new FakePolicyProvider(CreatePolicy()),
+            new FakeProtectionRuleStore([]),
             selector,
             new FrozenClock(Now));
 
         var outcome = await workflow.RecommendAsync(snapshots);
 
         Assert.Equal(StorageMeasurementStatus.Available, outcome.MeasurementStatus);
-        Assert.Same(snapshots, selector.ReceivedCandidates);
+        Assert.Equal(snapshots, selector.ReceivedCandidates);
     }
 
     [Fact]
@@ -176,6 +183,7 @@ public sealed class StorageRecommendationWorkflowTests
         var workflow = new StorageRecommendationWorkflow(new FakeMeasurementProvider(measurement),
             new FakeSnapshotStore([]),
             new FakePolicyProvider(CreatePolicy()),
+            new FakeProtectionRuleStore([]),
             new StorageRecommendationSelector(),
             new FrozenClock(Now));
 
@@ -185,6 +193,147 @@ public sealed class StorageRecommendationWorkflowTests
         Assert.NotNull(outcome.Recommendations);
         Assert.Empty(outcome.Recommendations!.Items);
         Assert.False(outcome.Recommendations.MeetsBuffer);
+    }
+
+    [Theory]
+    [InlineData(ProtectionReason.AllowlistedMovie)]
+    [InlineData(ProtectionReason.Manual)]
+    public async Task RecommendAsync_ExcludesMoviesProtectedAfterTheRankingRun(ProtectionReason reason)
+    {
+        var protectedMovie = CreateSnapshot(603);
+        var otherMovie = CreateSnapshot(604);
+        var selector = new RecordingSelector();
+
+        var workflow = new StorageRecommendationWorkflow(new FakeMeasurementProvider(FreshMeasurement()),
+            new FakeSnapshotStore([protectedMovie, otherMovie]),
+            new FakePolicyProvider(CreatePolicy()),
+            new FakeProtectionRuleStore([Rule(reason, "603")]),
+            selector,
+            new FrozenClock(Now));
+
+        await workflow.RecommendAsync();
+
+        Assert.Equal([otherMovie], selector.ReceivedCandidates);
+    }
+
+    [Fact]
+    public async Task RecommendAsync_ExcludesMoviesCreditingAProtectedPersonInThatRole()
+    {
+        var directedByProtectedPerson = WithCredits(CreateSnapshot(603), Credit(31, CreditRole.Director));
+        var castOnly = WithCredits(CreateSnapshot(604), Credit(31, CreditRole.Cast));
+        var selector = new RecordingSelector();
+
+        var workflow = new StorageRecommendationWorkflow(new FakeMeasurementProvider(FreshMeasurement()),
+            new FakeSnapshotStore([directedByProtectedPerson, castOnly]),
+            new FakePolicyProvider(CreatePolicy()),
+            new FakeProtectionRuleStore([Rule(ProtectionReason.AllowlistedPerson, "31", nameof(CreditRole.Director))]),
+            selector,
+            new FrozenClock(Now));
+
+        await workflow.RecommendAsync();
+
+        Assert.Equal([castOnly], selector.ReceivedCandidates);
+    }
+
+    [Fact]
+    public async Task RecommendAsync_WhenAPersonRuleExistsAndSnapshotCreditsAreUnknown_ExcludesTheMovie()
+    {
+        var unknownCredits = CreateSnapshot(603) with
+        {
+            SourceDataTimestamps = new Dictionary<string, DateTimeOffset?>
+            {
+                ["Tmdb"] = null,
+            },
+        };
+
+        var knownCredits = WithCredits(CreateSnapshot(604));
+        var selector = new RecordingSelector();
+
+        var workflow = new StorageRecommendationWorkflow(new FakeMeasurementProvider(FreshMeasurement()),
+            new FakeSnapshotStore([unknownCredits, knownCredits]),
+            new FakePolicyProvider(CreatePolicy()),
+            new FakeProtectionRuleStore([Rule(ProtectionReason.AllowlistedPerson, "31", nameof(CreditRole.Cast))]),
+            selector,
+            new FrozenClock(Now));
+
+        await workflow.RecommendAsync();
+
+        Assert.Equal([knownCredits], selector.ReceivedCandidates);
+    }
+
+    [Fact]
+    public async Task RecommendAsync_LeavesCompanyAndTagRulesToExecutionTimeRevalidation()
+    {
+        var snapshots = new[] { WithCredits(CreateSnapshot(603)) };
+        var selector = new RecordingSelector();
+
+        var workflow = new StorageRecommendationWorkflow(new FakeMeasurementProvider(FreshMeasurement()),
+            new FakeSnapshotStore(snapshots),
+            new FakePolicyProvider(CreatePolicy()),
+            new FakeProtectionRuleStore([
+                Rule(ProtectionReason.AllowlistedCompany, "9"),
+                Rule(ProtectionReason.RadarrTag, "4"),
+            ]),
+            selector,
+            new FrozenClock(Now));
+
+        await workflow.RecommendAsync();
+
+        Assert.Equal(snapshots, selector.ReceivedCandidates);
+    }
+
+    private static StorageMeasurement FreshMeasurement() =>
+        new()
+        {
+            FreeBytes = 250,
+            TotalBytes = 1_000,
+            AsOfUtc = Now,
+        };
+
+    private static RankingSnapshot WithCredits(RankingSnapshot snapshot, params MoviePersonCredit[] people) =>
+        snapshot with
+        {
+            People = people,
+            SourceDataTimestamps = new Dictionary<string, DateTimeOffset?>
+            {
+                ["Tmdb"] = Now,
+            },
+        };
+
+    private static MoviePersonCredit Credit(int personId, CreditRole role) =>
+        new()
+        {
+            TmdbPersonId = personId,
+            DisplayName = $"Person {personId}",
+            Role = role,
+        };
+
+    private static ProtectionRuleDefinition Rule(ProtectionReason reason, string externalId, string? role = null) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            Reason = reason,
+            ExternalId = externalId,
+            DisplayLabel = $"{reason} {externalId}",
+            Role = role,
+            IsActive = true,
+            CreatedUtc = Now,
+            UpdatedUtc = Now,
+        };
+
+    private sealed class FakeProtectionRuleStore(IReadOnlyList<ProtectionRuleDefinition> rules) : IProtectionRuleStore
+    {
+        public Task<IReadOnlyList<ProtectionRuleDefinition>> GetActiveRulesAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(rules);
+
+        public Task<ProtectionRuleDefinition> AddOrUpdateAsync(
+            ProtectionRuleDefinition rule,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task DeactivateAsync(Guid id, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 
     private sealed class FakeMeasurementProvider(StorageMeasurement? measurement) : IStorageMeasurementProvider
@@ -203,6 +352,11 @@ public sealed class StorageRecommendationWorkflowTests
 
         public Task<IReadOnlyList<RankingSnapshot>> GetLatestAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(snapshots);
+
+        public Task<RankingSnapshot?> GetLatestForMovieAsync(
+            int tmdbId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 
     private sealed class FakeSnapshotStoreThatThrowsIfCalled : IRankingSnapshotStore
@@ -216,6 +370,11 @@ public sealed class StorageRecommendationWorkflowTests
         public Task<IReadOnlyList<RankingSnapshot>> GetLatestAsync(CancellationToken cancellationToken = default) =>
             throw new InvalidOperationException(
                 "Snapshots must not be queried when the measurement is unavailable or stale.");
+
+        public Task<RankingSnapshot?> GetLatestForMovieAsync(
+            int tmdbId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 
     private sealed class FakePolicyProvider(ScoringPolicyContext policy) : IScoringPolicyProvider

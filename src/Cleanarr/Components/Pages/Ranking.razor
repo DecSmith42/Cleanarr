@@ -429,6 +429,7 @@
     private IReadOnlyList<SnapshotRow> _rows = [];
     private readonly HashSet<int> _expandedTmdbIds = [];
     private readonly HashSet<int> _deletingTmdbIds = [];
+    private readonly HashSet<int> _deletedTmdbIds = [];
     private readonly HashSet<string> _activeProtectionKeys = new(StringComparer.Ordinal);
     private bool _loading = true;
     private bool _triggering;
@@ -453,11 +454,7 @@
 
         try
         {
-            _overview = await RankingQueryService.GetOverviewAsync();
-            _rows = BuildRows(_overview);
-            var protectionRules = await SettingsService.GetActiveProtectionRulesAsync();
-            _activeProtectionKeys.Clear();
-            _activeProtectionKeys.UnionWith(protectionRules.Select(GetProtectionKey));
+            await LoadOverviewAsync();
         }
         catch (Exception ex)
         {
@@ -466,6 +463,38 @@
         finally
         {
             _loading = false;
+        }
+    }
+
+    /// <summary>
+    ///     Loads the overview without movies deleted during this page session. A snapshot taken before the deletion
+    ///     still lists them, and recommendations must not count them; later runs no longer contain them, so the
+    ///     exclusions are kept for the whole session.
+    /// </summary>
+    private async Task LoadOverviewAsync()
+    {
+        _overview = await RankingQueryService.GetOverviewAsync(_deletedTmdbIds);
+        _rows = BuildRows(_overview);
+        var protectionRules = await SettingsService.GetActiveProtectionRulesAsync();
+        _activeProtectionKeys.Clear();
+        _activeProtectionKeys.UnionWith(protectionRules.Select(GetProtectionKey));
+    }
+
+    /// <summary>
+    ///     Reloads recommendations after a protection change so the new rule is reflected in recommendation ranks and
+    ///     therefore in bulk-deletion targets.
+    /// </summary>
+    private async Task RebuildRowsAfterProtectionChangeAsync()
+    {
+        _error = null;
+
+        try
+        {
+            await LoadOverviewAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = $"Unable to refresh recommendations after the protection change: {ex.Message}";
         }
     }
 
@@ -639,7 +668,11 @@
         catch (Exception ex)
         {
             Snackbar.Add($"Unable to protect {GetMovieLabel(snapshot)}: {ex.Message}", Severity.Error);
+
+            return;
         }
+
+        await RebuildRowsAfterProtectionChangeAsync();
     }
 
     private async Task ProtectPersonAsync(MoviePersonCredit credit)
@@ -660,7 +693,11 @@
         catch (Exception ex)
         {
             Snackbar.Add($"Unable to protect {credit.DisplayName}: {ex.Message}", Severity.Error);
+
+            return;
         }
+
+        await RebuildRowsAfterProtectionChangeAsync();
     }
 
     private async Task ConfirmDeleteAsync(SnapshotRow row)
@@ -681,6 +718,8 @@
         try
         {
             await RadarrMovieManagement.DeleteMovieAsync(radarrId.Value, row.Snapshot.Movie.TmdbId);
+
+            _deletedTmdbIds.Add(row.Snapshot.Movie.TmdbId);
 
             _rows = _rows
                 .Where(item => item.Snapshot.Movie.TmdbId != row.Snapshot.Movie.TmdbId)
@@ -725,7 +764,7 @@
 
         var highestRank = targets[^1].RecommendationRank;
         var reclaimedBytes = targets[^1].CumulativeReclaimedBytes ?? 0;
-        var confirmed = await JavaScript.InvokeAsync<bool>("confirm", $"Permanently delete {targets.Count} recommended movie(s), ranks 1 through {highestRank}, reclaiming up to " + $"{FormatBytes(reclaimedBytes)}? This removes every selected Radarr record and all media files. " + "The movies will not be added to Radarr's import exclusion list.");
+        var confirmed = await JavaScript.InvokeAsync<bool>("confirm", $"Permanently delete {targets.Count} recommended movie(s), ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to " + $"{FormatBytes(reclaimedBytes)}? This removes every selected Radarr record and all media files. " + "The movies will not be added to Radarr's import exclusion list.");
 
         if (!confirmed)
             return;
@@ -747,6 +786,7 @@
             {
                 await RadarrMovieManagement.DeleteMovieAsync(snapshot.Movie.RadarrId!.Value, snapshot.Movie.TmdbId);
                 deletedTmdbIds.Add(snapshot.Movie.TmdbId);
+                _deletedTmdbIds.Add(snapshot.Movie.TmdbId);
                 _expandedTmdbIds.Remove(snapshot.Movie.TmdbId);
             }
             catch (Exception ex)
@@ -773,6 +813,18 @@
         {
             Snackbar.Add($"Deleted {deletedTmdbIds.Count} of {targets.Count} recommended movie(s). " + $"{failures.Count} failed: {string.Join("; ", failures)}", Severity.Error);
         }
+    }
+
+    /// <summary>Names the bulk-deletion targets so a rank shift after a rebuild cannot go unnoticed.</summary>
+    private static string FormatTargetLabels(IReadOnlyList<SnapshotRow> targets)
+    {
+        const int maxNamed = 10;
+
+        var labels = string.Join(", ", targets.Take(maxNamed).Select(row => GetMovieLabel(row.Snapshot)));
+
+        return targets.Count > maxNamed
+            ? $"{labels}, and {targets.Count - maxNamed} more"
+            : labels;
     }
 
     private bool HasBulkDeletionTargets() =>

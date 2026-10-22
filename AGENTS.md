@@ -74,8 +74,13 @@ separate `/radarr` display page uses title/year matching.
   identity or reuse a movie policy/protection/cache key for TV.
 - `StorageRecommendationWorkflow` withholds recommendations when storage data is missing or stale. It never turns missing
   data into permission to clean up.
-- Recommendations remain preview-only. The Radarr and Sonarr management services revalidate stable identities before
-  explicitly confirmed deletion requests remove manager records and files; there is no automated cleanup execution.
+- Recommendations remain preview-only. The Radarr and Sonarr management services revalidate stable identities and then,
+  immediately before each explicitly confirmed deletion request, re-run the ranking eligibility and protection evaluators
+  against current manager data, current rules and policy, and TMDb metadata. Watch activity is not re-aggregated: the
+  item must be in the latest completed ranking, whose watch data must be available and within the data-freshness
+  threshold (TV also carries forward that ranking's watch findings). Any veto, unparsable active rule, or data
+  unavailable to verify a veto throws `DeletionRefusedException` and nothing is deleted. Movie recommendations also drop snapshots covered by movie, manual, or person rules added after the run;
+  company and Radarr-tag rules are enforced only at execution time. There is no automated cleanup execution.
 
 Do not bypass these project boundaries by passing integration DTOs into domain logic, querying EF Core directly from
 components, or moving policy decisions into Razor pages.
@@ -251,7 +256,7 @@ TV uses `Storage:TvPath` independently, with no movie-path fallback. An unset pa
 - TV metadata uses aggregate credits and details' creator data. Apply protection against all fetched credits, not only
   top-billed people displayed in the UI. TV critic scoring and automatic import-list protection are not implemented.
 - TV and movie storage previews are independent alternatives, not additive savings. Multi-volume allocation is not
-  implemented. TV exposes no deletion actions or Sonarr write APIs.
+  implemented. TV deletion is whole-series only, through `SonarrSeriesManagementService`.
 
 ## Destructive-operation safety
 

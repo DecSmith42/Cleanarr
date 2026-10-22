@@ -121,9 +121,22 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
     public Task<RankingRunRecord?> GetLatestCompletedRunAsync(CancellationToken cancellationToken = default) =>
         GetLatestAsync(true, cancellationToken);
 
-    public async Task<IReadOnlyList<TvRankingItem>> GetSnapshotsAsync(
+    public Task<IReadOnlyList<TvRankingItem>> GetSnapshotsAsync(
         Guid runId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        GetCompletedSnapshotsAsync(runId, null, cancellationToken);
+
+    public async Task<TvRankingItem?> GetSnapshotAsync(
+        Guid runId,
+        int sonarrId,
+        CancellationToken cancellationToken = default) =>
+        (await GetCompletedSnapshotsAsync(runId, sonarrId, cancellationToken)
+            .ConfigureAwait(false)).SingleOrDefault();
+
+    private async Task<IReadOnlyList<TvRankingItem>> GetCompletedSnapshotsAsync(
+        Guid runId,
+        int? sonarrId,
+        CancellationToken cancellationToken)
     {
         await using var db = await factory
             .CreateDbContextAsync(cancellationToken)
@@ -135,11 +148,16 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
                 .ConfigureAwait(false))
             return [];
 
-        var entities = await db
+        var query = db
             .Set<TvSnapshotEntity>()
             .AsNoTracking()
             .AsSplitQuery()
-            .Where(s => s.RunId == runId)
+            .Where(s => s.RunId == runId);
+
+        if (sonarrId is { } id)
+            query = query.Where(s => s.SonarrId == id);
+
+        var entities = await query
             .Include(s => s.Findings)
             .Include(s => s.Contributions)
             .Include(s => s.Credits)

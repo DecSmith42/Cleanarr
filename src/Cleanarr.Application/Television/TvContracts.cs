@@ -281,6 +281,9 @@ public interface ITvRankingStore
     Task<RankingRunRecord?> GetLatestRunAsync(CancellationToken cancellationToken = default);
     Task<RankingRunRecord?> GetLatestCompletedRunAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<TvRankingItem>> GetSnapshotsAsync(Guid runId, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns one series' snapshot from a completed run, or null when the run has no such series.</summary>
+    Task<TvRankingItem?> GetSnapshotAsync(Guid runId, int sonarrId, CancellationToken cancellationToken = default);
 }
 
 public sealed record CachedTvMetadata

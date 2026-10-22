@@ -228,7 +228,7 @@ public sealed class TvScenarioTests
     }
 
     [Fact]
-    public async Task FakeIntegrations_AreReadOnlyAndRetainAllOwnedSeasonsAndSpecials()
+    public async Task FakeIntegrations_ExposeOnlyWholeSeriesDeletionAndRetainAllOwnedSeasonsAndSpecials()
     {
         await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
         var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
@@ -241,7 +241,10 @@ public sealed class TvScenarioTests
         Assert.Equal(2, episodes.Count(episode => episode.EpisodeFileId == files[0].Id));
         Assert.Equal(2, tautulli.ShowMetadata.Count);
 
-        Assert.DoesNotContain(typeof(ISonarrClient).GetMethods(),
-            method => method.Name.Contains("Delete", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal([nameof(ISonarrClient.DeleteSeriesAsync)],
+            typeof(ISonarrClient)
+                .GetMethods()
+                .Where(method => method.Name.Contains("Delete", StringComparison.OrdinalIgnoreCase))
+                .Select(method => method.Name));
     }
 }

@@ -181,6 +181,14 @@ internal sealed class TvMemoryStores : ITvPolicyStore,
         Guid runId,
         CancellationToken cancellationToken = default) =>
         Task.FromResult(Snapshots[runId]);
+
+    public Task<TvRankingItem?> GetSnapshotAsync(
+        Guid runId,
+        int sonarrId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Snapshots.TryGetValue(runId, out var items)
+            ? items.SingleOrDefault(item => item.SonarrId == sonarrId)
+            : null);
 }
 
 internal sealed class TvTautulliClient : ITautulliClient

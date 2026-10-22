@@ -94,6 +94,60 @@ public sealed class RankingSnapshotRepository(CleanarrDbContext db) : IRankingSn
 
     public async Task<IReadOnlyList<RankingSnapshot>> GetLatestAsync(CancellationToken cancellationToken = default)
     {
+        var latestRunId = await GetLatestCompletedRunIdAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (latestRunId is null)
+            return [];
+
+        var entities = await db
+            .RankingSnapshots
+            .Where(s => s.RunId == latestRunId.Value)
+            .Include(s => s.EligibilityFindings)
+            .Include(s => s.ProtectionFindings)
+            .Include(s => s.PersonCredits)
+            .Include(s => s.SourceDataTimestamps)
+            .Include(s => s.ScoreContributions)
+            .AsSplitQuery()
+            .AsNoTracking()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return entities
+            .Select(ToDomain)
+            .ToList();
+    }
+
+    public async Task<RankingSnapshot?> GetLatestForMovieAsync(
+        int tmdbId,
+        CancellationToken cancellationToken = default)
+    {
+        var latestRunId = await GetLatestCompletedRunIdAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (latestRunId is null)
+            return null;
+
+        var entity = await db
+            .RankingSnapshots
+            .Where(s => s.RunId == latestRunId.Value && s.TmdbId == tmdbId)
+            .Include(s => s.EligibilityFindings)
+            .Include(s => s.ProtectionFindings)
+            .Include(s => s.PersonCredits)
+            .Include(s => s.SourceDataTimestamps)
+            .Include(s => s.ScoreContributions)
+            .AsSplitQuery()
+            .AsNoTracking()
+            .SingleOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return entity is null
+            ? null
+            : ToDomain(entity);
+    }
+
+    private async Task<Guid?> GetLatestCompletedRunIdAsync(CancellationToken cancellationToken)
+    {
         // SQLite's EF Core provider cannot translate ORDER BY over DateTimeOffset columns, so the
         // small set of completed runs is ordered client-side instead of loading every historical snapshot.
         var completedRuns = await db
@@ -108,30 +162,12 @@ public sealed class RankingSnapshotRepository(CleanarrDbContext db) : IRankingSn
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        if (completedRuns.Count == 0)
-            return [];
-
-        var latestRunId = completedRuns
-            .OrderByDescending(x => x.StartedUtc)
-            .First()
-            .RunId;
-
-        var entities = await db
-            .RankingSnapshots
-            .Where(s => s.RunId == latestRunId)
-            .Include(s => s.EligibilityFindings)
-            .Include(s => s.ProtectionFindings)
-            .Include(s => s.PersonCredits)
-            .Include(s => s.SourceDataTimestamps)
-            .Include(s => s.ScoreContributions)
-            .AsSplitQuery()
-            .AsNoTracking()
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-
-        return entities
-            .Select(ToDomain)
-            .ToList();
+        return completedRuns.Count == 0
+            ? null
+            : completedRuns
+                .OrderByDescending(x => x.StartedUtc)
+                .First()
+                .RunId;
     }
 
     private static RankingSnapshotEntity ToEntity(Guid runId, RankingSnapshot snapshot)

@@ -70,7 +70,11 @@ more conservative stable-ID correlation described above.
   free-space buffer would be reached.
 - Scheduled and manual runs are serialized. A scheduled run is skipped rather than queued when another run is active.
 - Recommendations are previews only and never trigger deletion. Separate movie and whole-series delete actions
-  revalidate stable identities and require confirmation before removing the manager record and files.
+  require confirmation, revalidate stable identities, and immediately before each request re-check current eligibility
+  and protection rules against live Radarr/Sonarr data. A protected or ineligible item, or one whose protection cannot be
+  verified (for example stale ranking data or an unavailable import list), is refused and nothing is deleted.
+- Protecting a movie, or a person in a role, removes affected movies from the current recommendations immediately;
+  company and Radarr-tag rules take effect in recommendations after the next ranking run but block deletion at once.
 
 ### TV ranking
 

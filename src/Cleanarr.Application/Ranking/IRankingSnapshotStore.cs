@@ -10,4 +10,10 @@ public interface IRankingSnapshotStore
     Task SaveAsync(Guid runId, IReadOnlyList<RankingSnapshot> snapshots, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<RankingSnapshot>> GetLatestAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Returns the snapshot for <paramref name="tmdbId" /> from the latest completed run, or null when that run
+    ///     has no snapshot for the movie (or no run has completed).
+    /// </summary>
+    Task<RankingSnapshot?> GetLatestForMovieAsync(int tmdbId, CancellationToken cancellationToken = default);
 }

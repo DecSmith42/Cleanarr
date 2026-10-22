@@ -1,0 +1,172 @@
+using Cleanarr.Application.Protection;
+using Cleanarr.Application.Ranking;
+using Cleanarr.Application.Scoring;
+using Cleanarr.Application.Storage;
+using Cleanarr.Domain.Eligibility;
+using Cleanarr.Domain.Protection;
+using Cleanarr.Domain.Ranking;
+using Cleanarr.Domain.Recommendations;
+using Cleanarr.Domain.Scoring;
+using Cleanarr.Domain.Time;
+
+namespace Cleanarr.Application.Tests.Ranking;
+
+public sealed class RankingQueryServiceTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task GetOverviewAsync_WithExcludedMovies_RecalculatesRecommendationsWithoutThem()
+    {
+        var service = CreateService([Snapshot(1, 0.9, 600), Snapshot(2, 0.5, 500)]);
+
+        var all = await service.GetOverviewAsync();
+        var withoutFirst = await service.GetOverviewAsync(new HashSet<int> { 1 });
+
+        Assert.Equal([1], all.Recommendations.Recommendations!.Items.Select(item => item.Movie.TmdbId));
+        Assert.Equal([2], withoutFirst.Snapshots.Select(snapshot => snapshot.Movie.TmdbId));
+
+        var replacement = Assert.Single(withoutFirst.Recommendations.Recommendations!.Items);
+        Assert.Equal(2, replacement.Movie.TmdbId);
+        Assert.Equal(500, replacement.CumulativeReclaimedBytes);
+    }
+
+    private static RankingQueryService CreateService(IReadOnlyList<RankingSnapshot> snapshots) =>
+        new(new FakeRunStore(),
+            new FakeSnapshotStore(snapshots),
+            new StorageRecommendationWorkflow(new FakeMeasurementProvider(),
+                new FakeSnapshotStore(snapshots),
+                new FakePolicyProvider(),
+                new FakeProtectionRuleStore(),
+                new StorageRecommendationSelector(),
+                new FrozenClock(Now)),
+            new FakeScheduler());
+
+    private static RankingSnapshot Snapshot(int tmdbId, double score, long bytes) =>
+        new()
+        {
+            RunId = Guid.Empty,
+            Movie = new()
+            {
+                TmdbId = tmdbId,
+                RadarrId = tmdbId,
+            },
+            Eligibility = EligibilityResult.Eligible(),
+            Protection = ProtectionResult.NotProtected(),
+            Score = new()
+            {
+                Contributions =
+                [
+                    new()
+                    {
+                        RuleId = "synthetic",
+                        DisplayName = "Synthetic",
+                        NormalizedValue = score,
+                        Weight = 1,
+                        Explanation = "Synthetic score.",
+                    },
+                ],
+                PolicyVersion = 1,
+                CalculatedAtUtc = Now,
+            },
+            ReclaimableBytes = bytes,
+            DistinctViewersInLookback = 0,
+            SourceDataTimestamps = new Dictionary<string, DateTimeOffset?>(),
+            PolicyVersion = 1,
+            CalculatedAtUtc = Now,
+        };
+
+    private sealed class FakeRunStore : IRankingRunStore
+    {
+        public Task<Guid> StartRunAsync(
+            int policyVersion,
+            DateTimeOffset startedUtc,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task CompleteRunAsync(
+            Guid runId,
+            DateTimeOffset completedUtc,
+            long? storageFreeBytes,
+            long? storageTotalBytes,
+            DateTimeOffset? storageAsOfUtc,
+            int? recommendationItemCount,
+            long? recommendationTotalReclaimedBytes,
+            IReadOnlyList<RankingRunSourceFailure>? failures = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task FailRunAsync(
+            Guid runId,
+            DateTimeOffset completedUtc,
+            IReadOnlyList<RankingRunSourceFailure> failures,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RankingRunRecord?> GetLatestAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<RankingRunRecord?>(null);
+    }
+
+    private sealed class FakeSnapshotStore(IReadOnlyList<RankingSnapshot> snapshots) : IRankingSnapshotStore
+    {
+        public Task SaveAsync(
+            Guid runId,
+            IReadOnlyList<RankingSnapshot> snapshotsToSave,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<RankingSnapshot>> GetLatestAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(snapshots);
+
+        public Task<RankingSnapshot?> GetLatestForMovieAsync(
+            int tmdbId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class FakeMeasurementProvider : IStorageMeasurementProvider
+    {
+        public Task<StorageMeasurement?> GetCurrentAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<StorageMeasurement?>(new()
+            {
+                FreeBytes = 0,
+                TotalBytes = 10_000,
+                AsOfUtc = Now,
+            });
+    }
+
+    private sealed class FakePolicyProvider : IScoringPolicyProvider
+    {
+        public Task<ScoringPolicyContext> GetCurrentAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ScoringPolicyContext
+            {
+                PolicyVersion = 1,
+                PostReleaseGracePeriod = TimeSpan.FromDays(30),
+                WatchLookbackWindow = TimeSpan.FromDays(365),
+                DataFreshnessThreshold = TimeSpan.FromDays(7),
+                RecentlyAddedGracePeriod = TimeSpan.FromDays(30),
+                FreeSpaceBufferBytes = 400,
+            });
+    }
+
+    private sealed class FakeProtectionRuleStore : IProtectionRuleStore
+    {
+        public Task<IReadOnlyList<ProtectionRuleDefinition>> GetActiveRulesAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ProtectionRuleDefinition>>([]);
+
+        public Task<ProtectionRuleDefinition> AddOrUpdateAsync(
+            ProtectionRuleDefinition rule,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task DeactivateAsync(Guid id, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class FakeScheduler : IRankingScheduler
+    {
+        public Task TriggerManualRunAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+}

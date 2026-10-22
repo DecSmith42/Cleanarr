@@ -245,6 +245,51 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
             });
 
     [Fact]
+    public Task Ranking_ProtectingARecommendedMovie_RebuildsRecommendationsWithoutIt() =>
+        RunIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var page = session.Page;
+
+                var recommended = Ui.CellsFor(page
+                        .GetByTestId("ranking-snapshot-table")
+                        .Locator("tr")
+                        .Filter(new()
+                        {
+                            Has = Ui.RankingRowToggle(page, 100_002),
+                        }),
+                    "Recommended");
+
+                await Expect(recommended)
+                    .ToContainTextAsync("#1");
+
+                var details = await Ui.ExpandRankingRowAsync(page, 100_002);
+
+                await details
+                    .GetByRole(AriaRole.Button,
+                        new()
+                        {
+                            Name = "Protect movie",
+                            Exact = true,
+                        })
+                    .ClickAsync();
+
+                await Expect(recommended)
+                    .ToHaveTextAsync("No");
+
+                await Expect(details
+                        .GetByRole(AriaRole.Button,
+                            new()
+                            {
+                                Name = "Movie protected",
+                                Exact = true,
+                            }))
+                    .ToBeDisabledAsync();
+            });
+
+    [Fact]
     public Task Ranking_CanExplicitlyDeleteMovieAndFilesFromRadarr() =>
         RunIsolatedAsync(E2EScenario.Populated,
             Viewport.Desktop,
@@ -296,7 +341,7 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
                 page.Dialog += async (_, dialog) =>
                 {
                     Assert.Equal(DialogType.Confirm, dialog.Type);
-                    Assert.Contains("ranks 1 through 1", dialog.Message);
+                    Assert.Contains("ranks 1 through 1 (Silent Foundry (2020))", dialog.Message);
                     Assert.Contains("all media files", dialog.Message);
                     confirmationSeen.SetResult();
                     await dialog.AcceptAsync();

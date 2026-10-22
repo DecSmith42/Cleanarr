@@ -298,6 +298,8 @@ public sealed class TvPersistenceTests : IDisposable
         AssertJsonEqual(completed, await fresh.GetLatestRunAsync());
         AssertJsonEqual(completed, await fresh.GetLatestCompletedRunAsync());
         AssertJsonEqual(new[] { item, unresolved }, await fresh.GetSnapshotsAsync(run.RunId));
+        AssertJsonEqual(unresolved, await fresh.GetSnapshotAsync(run.RunId, unresolved.SonarrId));
+        Assert.Null(await fresh.GetSnapshotAsync(run.RunId, 999_999));
     }
 
     [Fact]
@@ -311,6 +313,7 @@ public sealed class TvPersistenceTests : IDisposable
         await store.StartRunAsync(failed);
         Assert.Equal(first.RunId, (await store.GetLatestCompletedRunAsync())!.RunId);
         Assert.Empty(await store.GetSnapshotsAsync(failed.RunId));
+        Assert.Null(await store.GetSnapshotAsync(failed.RunId, Item().SonarrId));
 
         await store.FailRunAsync(failed with
         {

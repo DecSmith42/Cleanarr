@@ -65,24 +65,7 @@ public sealed class TvRankingInputGatherer(
                     .GetAsync(input.Identity, policy.DataFreshnessThreshold, now, cancellationToken)
                     .ConfigureAwait(false);
 
-                input = input with
-                {
-                    Identity = input.Identity with
-                    {
-                        TmdbId = data.TmdbId,
-                        TvdbId = input.Identity.TvdbId ?? data.TvdbId,
-                        ImdbId = string.IsNullOrWhiteSpace(input.Identity.ImdbId)
-                            ? data.ImdbId
-                            : input.Identity.ImdbId,
-                    },
-                    IdentityResolved = true,
-                    MetadataComplete = true,
-                    MetadataAsOfUtc = data.FetchedUtc,
-                    AudienceRating = data.AudienceRating,
-                    AudienceVotes = data.AudienceVotes,
-                    Credits = data.Credits,
-                    Companies = data.Companies,
-                };
+                input = TvInputEnrichment.WithMetadata(input, data);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -90,14 +73,7 @@ public sealed class TvRankingInputGatherer(
             }
             catch (Exception ex) when (TvSourceFailure.IsExpected(ex))
             {
-                input = input with
-                {
-                    SourceFindings = input
-                        .SourceFindings
-                        .Append(new("tmdb-tv-unavailable",
-                            "TMDb TV metadata or stable identity could not be verified."))
-                        .ToArray(),
-                };
+                input = TvInputEnrichment.WithMetadataUnavailable(input);
 
                 failures.Add(Failure("TMDb", "TV metadata or stable identity verification failed for a series.", now));
             }
@@ -120,15 +96,7 @@ public sealed class TvRankingInputGatherer(
 
         inputs = inputs
             .Select(s => ambiguousIds.Contains(s.Identity.SonarrId)
-                ? s with
-                {
-                    IdentityResolved = false,
-                    SourceFindings = s
-                        .SourceFindings
-                        .Append(new("identity-ambiguous",
-                            "Multiple Sonarr series share the same external TV identity."))
-                        .ToArray(),
-                }
+                ? TvInputEnrichment.AsAmbiguous(s)
                 : s)
             .ToList();
 

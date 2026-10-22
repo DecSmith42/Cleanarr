@@ -293,6 +293,73 @@ public sealed class RankingSnapshotRepositoryTests : IDisposable
         Assert.Equal(completedRun, snapshot.RunId);
     }
 
+    [Fact]
+    public async Task GetLatestForMovieAsync_ReturnsTheMovieFromTheLatestCompletedRunOnly()
+    {
+        var repository = CreateRepository();
+        var olderRun = Guid.NewGuid();
+        var newerRun = Guid.NewGuid();
+        var runningRun = Guid.NewGuid();
+        var newerAt = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        await AddCompletedRunAsync(olderRun, newerAt.AddDays(-1));
+        await AddCompletedRunAsync(newerRun, newerAt);
+        await AddRunAsync(runningRun, newerAt.AddDays(1), RankingRunStatus.Running);
+
+        await repository.SaveAsync(olderRun,
+            [CreateMinimalSnapshot(olderRun, 1, newerAt.AddDays(-1)), CreateMinimalSnapshot(olderRun, 2, newerAt.AddDays(-1))]);
+
+        var lastWatched = newerAt.AddDays(-40);
+
+        await repository.SaveAsync(newerRun,
+        [
+            CreateMinimalSnapshot(newerRun, 1, newerAt) with
+            {
+                Movie = new()
+                {
+                    TmdbId = 1,
+                    RadarrId = 42,
+                },
+                LastWatchedUtc = lastWatched,
+                DistinctViewersInLookback = 2,
+                SourceDataTimestamps = new Dictionary<string, DateTimeOffset?>
+                {
+                    ["Tautulli"] = newerAt,
+                    ["Tmdb"] = null,
+                },
+            },
+        ]);
+
+        await repository.SaveAsync(runningRun, [CreateMinimalSnapshot(runningRun, 1, newerAt.AddDays(1))]);
+
+        var latest = await repository.GetLatestForMovieAsync(1);
+        var droppedFromLatestRun = await repository.GetLatestForMovieAsync(2);
+
+        // Deletion revalidation reads these fields from the snapshot.
+        Assert.NotNull(latest);
+        Assert.Equal(newerRun, latest.RunId);
+        Assert.Equal(newerAt, latest.CalculatedAtUtc);
+        Assert.Equal(42, latest.Movie.RadarrId);
+        Assert.Equal(lastWatched, latest.LastWatchedUtc);
+        Assert.Equal(2, latest.DistinctViewersInLookback);
+        Assert.Equal(newerAt, latest.SourceDataTimestamps["Tautulli"]);
+        Assert.Null(latest.SourceDataTimestamps["Tmdb"]);
+        Assert.Null(droppedFromLatestRun);
+    }
+
+    [Fact]
+    public async Task GetLatestForMovieAsync_WhenNoRunHasCompleted_ReturnsNull()
+    {
+        var repository = CreateRepository();
+        var runningRun = Guid.NewGuid();
+        var startedAt = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        await AddRunAsync(runningRun, startedAt, RankingRunStatus.Running);
+        await repository.SaveAsync(runningRun, [CreateMinimalSnapshot(runningRun, 1, startedAt)]);
+
+        Assert.Null(await repository.GetLatestForMovieAsync(1));
+    }
+
     private Task AddCompletedRunAsync(Guid runId, DateTimeOffset startedUtc) =>
         AddRunAsync(runId, startedUtc, RankingRunStatus.Completed);
 

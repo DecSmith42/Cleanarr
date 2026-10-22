@@ -10,6 +10,14 @@ public interface IRankingQueryService
 {
     Task<RankingOverview> GetOverviewAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>
+    ///     Like <see cref="GetOverviewAsync(CancellationToken)" />, but leaves out movies the caller has deleted since
+    ///     the latest run, so recommendations are recalculated without them.
+    /// </summary>
+    Task<RankingOverview> GetOverviewAsync(
+        IReadOnlySet<int> excludedTmdbIds,
+        CancellationToken cancellationToken = default);
+
     Task TriggerManualRunAsync(CancellationToken cancellationToken = default);
 }
 
@@ -24,8 +32,15 @@ public sealed class RankingQueryService(
     IRankingScheduler scheduler
 ) : IRankingQueryService
 {
-    public async Task<RankingOverview> GetOverviewAsync(CancellationToken cancellationToken = default)
+    public Task<RankingOverview> GetOverviewAsync(CancellationToken cancellationToken = default) =>
+        GetOverviewAsync(new HashSet<int>(), cancellationToken);
+
+    public async Task<RankingOverview> GetOverviewAsync(
+        IReadOnlySet<int> excludedTmdbIds,
+        CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(excludedTmdbIds);
+
         var latestRun = await runStore
             .GetLatestAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -33,6 +48,11 @@ public sealed class RankingQueryService(
         var snapshots = await snapshotStore
             .GetLatestAsync(cancellationToken)
             .ConfigureAwait(false);
+
+        if (excludedTmdbIds.Count > 0)
+            snapshots = snapshots
+                .Where(snapshot => !excludedTmdbIds.Contains(snapshot.Movie.TmdbId))
+                .ToList();
 
         var recommendations = await recommendationWorkflow
             .RecommendAsync(snapshots, cancellationToken)
