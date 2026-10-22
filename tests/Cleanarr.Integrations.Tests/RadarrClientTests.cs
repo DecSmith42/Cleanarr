@@ -58,10 +58,29 @@ public sealed class RadarrClientTests
         Assert.Equal(60, movie.Ratings?.Metacritic?.Value);
         Assert.Equal("English", movie.OriginalLanguage?.Name);
         Assert.Equal("WEBDL-1080p", movie.MovieFile?.Quality?.Quality?.Name);
+        Assert.Equal(DateTimeOffset.Parse("2019-10-22T23:10:22Z"), movie.MovieFile?.DateAdded);
         Assert.Equal(5220452580, movie.Statistics?.SizeOnDisk);
         var request = Assert.Single(handler.Requests);
         IntegrationTestServices.AssertJsonGet(request, "https://radarr.example/proxy/radarr/api/v3/movie");
         Assert.Equal(ApiKey, request.Header("X-Api-Key"));
+    }
+
+    [Fact]
+    public async Task GetMoviesAsync_WhenTheMovieFileOmitsDateAdded_LeavesItUnknown()
+    {
+        var handler = SnapshotHttpMessageHandler.Returning("""
+                                                            [{ "title": "No Import Date", "id": 3, "hasFile": true,
+                                                               "movieFile": { "size": 1000 } }]
+                                                            """);
+
+        await using var provider = CreateProvider(handler);
+
+        var movie = Assert.Single(await provider
+            .GetRequiredService<IRadarrClient>()
+            .GetMoviesAsync());
+
+        Assert.NotNull(movie.MovieFile);
+        Assert.Null(movie.MovieFile.DateAdded);
     }
 
     [Fact]

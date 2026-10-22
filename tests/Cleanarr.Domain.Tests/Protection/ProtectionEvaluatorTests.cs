@@ -374,6 +374,20 @@ public sealed class ProtectionEvaluatorTests
     }
 
     [Fact]
+    public void Evaluate_WithFreshZeroPlayWatchData_IsNotProtected()
+    {
+        // Zero plays is a known result for a complete lookback window, unlike unavailable (null) watch data.
+        var input = CreateBaselineInput() with
+        {
+            Watch = new(0, 0, null, AsOfUtc.AddDays(-365), AsOfUtc, AsOfUtc),
+        };
+
+        var result = _evaluator.Evaluate(input, CreatePolicy(), EmptyProtectionPolicy(), AsOfUtc);
+
+        Assert.False(result.IsProtected);
+    }
+
+    [Fact]
     public void Evaluate_WithUnknownWatchFreshness_IsProtectedWithMissingRequiredData()
     {
         var watch = new MovieWatchAggregate(1, 1, AsOfUtc.AddDays(-2), AsOfUtc.AddDays(-365), AsOfUtc, null);

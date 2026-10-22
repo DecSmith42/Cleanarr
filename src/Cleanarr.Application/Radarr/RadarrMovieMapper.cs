@@ -55,8 +55,31 @@ public static partial class RadarrMovieMapper
             FileSizeBytes = sizeBytes is >= 0
                 ? sizeBytes
                 : null,
-            AddedUtc = movie.Added,
+            AddedUtc = EffectiveAddedUtc(movie),
         };
+    }
+
+    /// <summary>
+    ///     The later of when the Radarr record was created and when its current file was imported, so a movie
+    ///     monitored for years but downloaded yesterday still gets the recently-added grace period. Either date
+    ///     being unknown, including a reported file without file details, makes the result unknown rather than
+    ///     falling back to the other date.
+    /// </summary>
+    private static DateTimeOffset? EffectiveAddedUtc(RadarrMovie movie)
+    {
+        if (movie.Added is not { } added)
+            return null;
+
+        if (movie.MovieFile is not { } file)
+            return movie.HasFile
+                ? null
+                : added;
+
+        return file.DateAdded is { } imported
+            ? imported > added
+                ? imported
+                : added
+            : null;
     }
 
     /// <summary>

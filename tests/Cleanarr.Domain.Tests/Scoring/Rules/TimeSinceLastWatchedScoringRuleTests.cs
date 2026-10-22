@@ -81,6 +81,17 @@ public sealed class TimeSinceLastWatchedScoringRuleTests
     }
 
     [Fact]
+    public void Evaluate_NoPlaysInLookback_ExplainsTheWindowRatherThanClaimingNeverWatched()
+    {
+        var contribution = _rule.Evaluate(CreateInput(CreateWatch(null)), CreatePolicy(), AsOfUtc);
+
+        Assert.StartsWith("No plays in the lookback window since 2023-06-16",
+            contribution.Explanation,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("never", contribution.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Evaluate_WatchedJustNow_ContributesZero()
     {
         var contribution = _rule.Evaluate(CreateInput(CreateWatch(AsOfUtc)), CreatePolicy(), AsOfUtc);

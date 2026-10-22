@@ -6,22 +6,37 @@ namespace Cleanarr.Application.Watch;
 ///     only a Plex rating key, so each distinct rating key is correlated to a stable identity through
 ///     <see cref="IMovieIdentityCorrelator" /> (which is called at most once per distinct key). Aggregation
 ///     records total plays, distinct anonymous viewers (by numeric Plex user ID, never a username), and
-///     the most recent watch instant. Records whose rating key cannot be correlated are conservatively
-///     dropped rather than guessed at.
+///     the most recent watch instant. Records without a rating key, or whose rating key cannot be
+///     correlated, are never guessed at or dropped: they are reported as
+///     <see cref="MovieWatchAggregation.UnresolvedHistory" /> so the movies they could belong to are treated
+///     as having unavailable watch data rather than zero plays.
 /// </summary>
 public interface ITautulliWatchAggregator
 {
-    Task<IReadOnlyDictionary<int, MovieWatchAggregate>> AggregateAsync(
+    Task<MovieWatchAggregation> AggregateAsync(
         ScoringPolicyContext policy,
         DateTimeOffset asOfUtc,
         CancellationToken cancellationToken = default);
 }
 
+/// <summary>
+///     Tautulli movie watch history for one lookback window: aggregates for every correlated movie, plus the
+///     history that could not be correlated. A movie absent from <see cref="Aggregates" /> had no plays in the
+///     window only when no <see cref="UnresolvedHistory" /> entry could belong to it.
+/// </summary>
+public sealed record MovieWatchAggregation
+{
+    public required IReadOnlyDictionary<int, MovieWatchAggregate> Aggregates { get; init; }
+
+    /// <summary>Distinct descriptions of the uncorrelated history; empty when every record was correlated.</summary>
+    public required IReadOnlyList<UnresolvedMovieWatchHistory> UnresolvedHistory { get; init; }
+}
+
 /// <summary>Default <see cref="ITautulliWatchAggregator" /> backed by Tautulli history and the identity correlator.</summary>
-public sealed class TautulliWatchAggregator(ITautulliClient client, IMovieIdentityCorrelator correlator)
+public sealed partial class TautulliWatchAggregator(ITautulliClient client, IMovieIdentityCorrelator correlator)
     : ITautulliWatchAggregator
 {
-    public async Task<IReadOnlyDictionary<int, MovieWatchAggregate>> AggregateAsync(
+    public async Task<MovieWatchAggregation> AggregateAsync(
         ScoringPolicyContext policy,
         DateTimeOffset asOfUtc,
         CancellationToken cancellationToken = default)
@@ -40,15 +55,12 @@ public sealed class TautulliWatchAggregator(ITautulliClient client, IMovieIdenti
             .ConfigureAwait(false);
 
         var movieRecords = history
-            .Where(r => IsMovie(r) && r.RatingKey is > 0)
+            .Where(IsMovie)
             .ToList();
 
         var references = movieRecords
-            .Select(r => new SourceMovieReference
-            {
-                Source = MovieSource.Tautulli,
-                SourceId = r.RatingKey!.Value.ToString(CultureInfo.InvariantCulture),
-            })
+            .Where(r => r.RatingKey is > 0)
+            .Select(r => Reference(r.RatingKey!.Value))
             .Distinct()
             .ToList();
 
@@ -59,19 +71,19 @@ public sealed class TautulliWatchAggregator(ITautulliClient client, IMovieIdenti
                 .ConfigureAwait(false);
 
         var accumulators = new Dictionary<int, WatchAccumulator>();
+        var unresolved = new List<UnresolvedMovieWatchHistory>();
 
         foreach (var record in movieRecords)
         {
-            var reference = new SourceMovieReference
-            {
-                Source = MovieSource.Tautulli,
-                SourceId = record.RatingKey!.Value.ToString(CultureInfo.InvariantCulture),
-            };
-
-            if (!correlations.TryGetValue(reference, out var correlation) ||
+            if (record.RatingKey is not > 0 ||
+                !correlations.TryGetValue(Reference(record.RatingKey.Value), out var correlation) ||
                 correlation.Confidence == CorrelationConfidence.Unresolved ||
                 correlation.Identity is null)
+            {
+                unresolved.Add(DescribeUnresolved(record));
+
                 continue;
+            }
 
             var tmdbId = correlation.Identity.TmdbId;
 
@@ -84,11 +96,71 @@ public sealed class TautulliWatchAggregator(ITautulliClient client, IMovieIdenti
             accumulator.Add(record);
         }
 
-        return accumulators.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.Build(windowStartUtc, asOfUtc));
+        return new()
+        {
+            Aggregates = accumulators.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.Build(windowStartUtc, asOfUtc)),
+            UnresolvedHistory = [.. unresolved.Distinct()],
+        };
     }
 
     private static bool IsMovie(TautulliHistoryRecord record) =>
         string.Equals(record.MediaType, "movie", StringComparison.OrdinalIgnoreCase);
+
+    private static SourceMovieReference Reference(int ratingKey) =>
+        new()
+        {
+            Source = MovieSource.Tautulli,
+            SourceId = ratingKey.ToString(CultureInfo.InvariantCulture),
+        };
+
+    /// <summary>
+    ///     Keeps whatever the row can say about its movie. Legacy Plex agents embed the TMDb or IMDb ID in the
+    ///     row's GUID (for example <c>com.plexapp.agents.themoviedb://603?lang=en</c>); the current agent's
+    ///     <c>plex://movie/…</c> GUID carries no stable identifier, leaving only the title and year.
+    /// </summary>
+    private static UnresolvedMovieWatchHistory DescribeUnresolved(TautulliHistoryRecord record)
+    {
+        int? tmdbId = null;
+        string? imdbId = null;
+
+        var match = record.Guid is null
+            ? null
+            : AgentGuidPattern()
+                .Match(record.Guid);
+
+        if (match is { Success: true })
+        {
+            var value = match.Groups["id"].Value;
+
+            if (match.Groups["agent"].Value.Equals("imdb", StringComparison.OrdinalIgnoreCase))
+            {
+                if (ImdbIdPattern()
+                    .IsMatch(value))
+                    imdbId = value;
+            }
+            else if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) &&
+                     parsed > 0)
+            {
+                tmdbId = parsed;
+            }
+        }
+
+        return new()
+        {
+            Title = record.Title,
+            Year = record.Year is > 0
+                ? record.Year
+                : null,
+            TmdbId = tmdbId,
+            ImdbId = imdbId,
+        };
+    }
+
+    [GeneratedRegex(@"(?:^|\.)(?<agent>imdb|tmdb|themoviedb)://(?<id>[^/?#]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex AgentGuidPattern();
+
+    [GeneratedRegex("^tt[0-9]+$", RegexOptions.IgnoreCase)]
+    private static partial Regex ImdbIdPattern();
 
     private sealed class WatchAccumulator
     {

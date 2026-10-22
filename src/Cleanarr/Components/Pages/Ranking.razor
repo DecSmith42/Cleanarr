@@ -276,7 +276,7 @@
                             .ToString("d") ??
                         (context.Snapshot.DistinctViewersInLookback is null
                             ? "Unknown"
-                            : "Never"))</MudTd>
+                            : "No plays in lookback"))</MudTd>
                     <MudTd
                         DataLabel="Distinct viewers">@(context.Snapshot.DistinctViewersInLookback?.ToString() ?? "Unknown")</MudTd>
                     <MudTd DataLabel="Recommended">

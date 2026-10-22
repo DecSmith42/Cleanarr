@@ -2,9 +2,11 @@ namespace Cleanarr.Domain.Scoring.Rules;
 
 /// <summary>
 ///     Scores time since a movie was last watched: longer elapsed time increases cleanup pressure, capped
-///     at <see cref="ScoringPolicyContext.MaxTimeSinceLastWatchedForNormalization" />. "Never watched" is a
-///     distinct, explicitly configured state (<see cref="ScoringPolicyContext.NeverWatchedNormalizedValue" />)
-///     rather than a value silently derived from treating an unset last-watched instant as infinitely old.
+///     at <see cref="ScoringPolicyContext.MaxTimeSinceLastWatchedForNormalization" />. No plays in the
+///     lookback window is a distinct, explicitly configured state
+///     (<see cref="ScoringPolicyContext.NeverWatchedNormalizedValue" />) rather than a value silently derived
+///     from treating an unset last-watched instant as infinitely old. It does not mean the movie was never
+///     watched, only that it had no plays inside the window.
 ///     Requires <see cref="MovieScoringInput.Watch" /> to be present; refuses to evaluate (throws
 ///     <see cref="ScoringDataUnavailableException" />) otherwise rather than guessing. This rule always
 ///     returns <see cref="ScoreContribution.Weight" /> of 1; the aggregator applies the policy-configured
@@ -33,8 +35,10 @@ public sealed class TimeSinceLastWatchedScoringRule : IScoringRule
                 NormalizedValue = policy.NeverWatchedNormalizedValue,
                 Weight = 1d,
                 Explanation =
-                    $"Never watched: an explicit, configured cleanup pressure of {policy.NeverWatchedNormalizedValue:P0} " +
-                    "is used rather than treating this as an arbitrarily old watch.",
+                    $"No plays in the lookback window since {input.Watch.LookbackWindowStartUtc:yyyy-MM-dd}: an " +
+                    "explicit, configured cleanup pressure of " +
+                    $"{policy.NeverWatchedNormalizedValue:P0} is used rather than treating this as an arbitrarily " +
+                    "old watch.",
             };
 
         var lastWatchedUtc = input.Watch.LastWatchedUtc!.Value;

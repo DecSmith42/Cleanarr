@@ -251,6 +251,28 @@ public sealed class RadarrMovieManagementServiceTests
     }
 
     [Fact]
+    public async Task DeleteMovieAsync_WhenAnOldRadarrRecordHasARecentlyImportedFile_Refuses()
+    {
+        var harness = new Harness();
+        harness.Client.Movies = [Movie(added: Now.AddYears(-3), fileImported: Now.AddDays(-2))];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(nameof(ProtectionReason.RecentlyAddedGracePeriod), exception.Message);
+    }
+
+    [Fact]
+    public async Task DeleteMovieAsync_WhenRadarrDoesNotReportTheFileImportDate_Refuses()
+    {
+        var harness = new Harness();
+        harness.Client.Movies = [Movie(fileImportDateKnown: false)];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains($"{ProtectionReason.MissingRequiredData}: The date the movie was added", exception.Message);
+    }
+
+    [Fact]
     public async Task DeleteMovieAsync_WhenRankingWatchDataIsStale_Refuses()
     {
         var harness = new Harness();
@@ -324,7 +346,9 @@ public sealed class RadarrMovieManagementServiceTests
         int tmdbId = 603,
         bool hasFile = true,
         DateTimeOffset? added = null,
-        IReadOnlyList<int>? tags = null) =>
+        IReadOnlyList<int>? tags = null,
+        DateTimeOffset? fileImported = null,
+        bool fileImportDateKnown = true) =>
         new()
         {
             Id = 42,
@@ -335,6 +359,15 @@ public sealed class RadarrMovieManagementServiceTests
             SizeOnDisk = hasFile
                 ? 1_000
                 : 0,
+            MovieFile = hasFile
+                ? new()
+                {
+                    Size = 1_000,
+                    DateAdded = fileImportDateKnown
+                        ? fileImported ?? Now.AddYears(-2)
+                        : null,
+                }
+                : null,
             ReleaseDate = Now.AddYears(-5),
             Added = added ?? Now.AddYears(-2),
             Tags = tags ?? [],

@@ -190,7 +190,8 @@ public sealed class RadarrMovieFile
 
     public long Size { get; init; }
 
-    public DateTimeOffset DateAdded { get; init; }
+    /// <summary>When Radarr imported this file; null when Radarr did not report it.</summary>
+    public DateTimeOffset? DateAdded { get; init; }
 
     public string? SceneName { get; init; }
 
