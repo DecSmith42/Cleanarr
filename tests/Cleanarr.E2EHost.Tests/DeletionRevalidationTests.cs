@@ -1,4 +1,5 @@
 using System.Globalization;
+using Cleanarr.Application.Deletion;
 using Cleanarr.Application.Protection;
 using Cleanarr.Application.Radarr;
 using Cleanarr.Application.Settings;
@@ -41,10 +42,17 @@ public sealed class DeletionRevalidationTests
         var refused = await Assert.ThrowsAsync<DeletionRefusedException>(() => scope
             .ServiceProvider
             .GetRequiredService<IRadarrMovieManagementService>()
-            .DeleteMovieAsync(target.RadarrId!.Value, target.TmdbId));
+            .DeleteMovieAsync(target.RadarrId!.Value, target.TmdbId, DeletionTrigger.SingleRow));
 
         Assert.Contains(nameof(ProtectionReason.AllowlistedMovie), refused.Message);
         Assert.Empty(radarr.DeletedMovieIds);
+
+        var audit = Assert.Single(await GetAuditTrailAsync(scope));
+        Assert.Equal(DeletionAuditOutcome.Refused, audit.Outcome);
+        Assert.Equal(refused.Reasons, audit.RefusalReasons);
+        Assert.Equal(target.TmdbId, audit.TmdbId);
+        Assert.False(audit.DeleteRequestSent);
+        Assert.NotNull(audit.Ranking);
     }
 
     [Fact]
@@ -53,14 +61,64 @@ public sealed class DeletionRevalidationTests
         await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
         var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
         await using var scope = host.Services.CreateAsyncScope();
-        var target = (await GetRecommendedMoviesAsync(scope.ServiceProvider.GetRequiredService<IRankingQueryService>()))[0];
+        var query = scope.ServiceProvider.GetRequiredService<IRankingQueryService>();
+        var target = (await GetRecommendedMoviesAsync(query))[0];
+        var ranked = Assert.Single((await query.GetOverviewAsync()).Snapshots, s => s.Movie.TmdbId == target.TmdbId);
 
         await scope
             .ServiceProvider
             .GetRequiredService<IRadarrMovieManagementService>()
-            .DeleteMovieAsync(target.RadarrId!.Value, target.TmdbId);
+            .DeleteMovieAsync(target.RadarrId!.Value, target.TmdbId, DeletionTrigger.SingleRow);
 
         Assert.Equal([target.RadarrId.Value], radarr.DeletedMovieIds);
+
+        // The audit entry is read back from the migrated SQLite database, not an in-memory double.
+        var audit = Assert.Single(await GetAuditTrailAsync(scope));
+        Assert.Equal(DeletionAuditOutcome.Deleted, audit.Outcome);
+        Assert.Equal(DeletionMediaKind.Movie, audit.MediaKind);
+        Assert.Equal(DeletionTrigger.SingleRow, audit.Trigger);
+        Assert.Equal(target.RadarrId.Value, audit.ManagerId);
+        Assert.Equal(target.TmdbId, audit.TmdbId);
+        Assert.Equal(ranked.MovieTitle, audit.Title);
+        Assert.True(audit.DeleteRequestSent);
+        Assert.NotNull(audit.CompletedUtc);
+        Assert.Null(audit.FailureCategory);
+
+        var ranking = Assert.IsType<DeletionAuditRanking>(audit.Ranking);
+        Assert.Equal(ranked.RunId, ranking.RunId);
+        Assert.Equal(ranked.PolicyVersion, ranking.PolicyVersion);
+        Assert.Equal(ranked.Score!.TotalScore, ranking.TotalScore);
+
+        Assert.Equal(ranked.Score.Contributions.Select(c => (c.RuleId, c.WeightedContribution)),
+            ranking.Contributions.Select(c => (c.RuleId, c.WeightedValue)));
+    }
+
+    [Fact]
+    public async Task DeletingWhenTheRadarrRecordNowBelongsToAnotherMovie_AuditsAnIdentityChange()
+    {
+        await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
+        var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
+        await using var scope = host.Services.CreateAsyncScope();
+        var query = scope.ServiceProvider.GetRequiredService<IRankingQueryService>();
+        var target = (await GetRecommendedMoviesAsync(query))[0];
+
+        var other = (await query.GetOverviewAsync())
+            .Snapshots
+            .First(s => s.Movie.TmdbId != target.TmdbId);
+
+        await Assert.ThrowsAsync<DeletionIdentityChangedException>(() => scope
+            .ServiceProvider
+            .GetRequiredService<IRadarrMovieManagementService>()
+            .DeleteMovieAsync(target.RadarrId!.Value, other.Movie.TmdbId, DeletionTrigger.SingleRow));
+
+        Assert.Empty(radarr.DeletedMovieIds);
+
+        var audit = Assert.Single(await GetAuditTrailAsync(scope));
+        Assert.Equal(DeletionAuditOutcome.IdentityChanged, audit.Outcome);
+        Assert.Equal(target.RadarrId!.Value, audit.ManagerId);
+        Assert.Equal(other.Movie.TmdbId, audit.TmdbId);
+        Assert.Equal(other.MovieTitle, audit.Title);
+        Assert.False(audit.DeleteRequestSent);
     }
 
     [Fact]
@@ -96,10 +154,15 @@ public sealed class DeletionRevalidationTests
         var refused = await Assert.ThrowsAsync<DeletionRefusedException>(() => scope
             .ServiceProvider
             .GetRequiredService<IRadarrMovieManagementService>()
-            .DeleteMovieAsync(listed.RadarrId!.Value, listed.TmdbId));
+            .DeleteMovieAsync(listed.RadarrId!.Value, listed.TmdbId, DeletionTrigger.Bulk));
 
         Assert.Contains(nameof(ProtectionReason.RadarrList), refused.Message);
         Assert.Empty(radarr.DeletedMovieIds);
+
+        var audit = Assert.Single(await GetAuditTrailAsync(scope));
+        Assert.Equal(DeletionAuditOutcome.Refused, audit.Outcome);
+        Assert.Equal(DeletionTrigger.Bulk, audit.Trigger);
+        Assert.Contains(audit.RefusalReasons, reason => reason.Contains(nameof(ProtectionReason.RadarrList)));
     }
 
     [Fact]
@@ -120,15 +183,46 @@ public sealed class DeletionRevalidationTests
         var unwatched = Assert.Single(snapshots, s => s.SonarrId == SeriesFixture.UnwatchedId);
 
         var refused = await Assert.ThrowsAsync<DeletionRefusedException>(() =>
-            management.DeleteSeriesAsync(continuing.SonarrId, continuing.TvdbId, continuing.TmdbId));
+            management.DeleteSeriesAsync(continuing.SonarrId,
+                continuing.TvdbId,
+                continuing.TmdbId,
+                DeletionTrigger.Bulk));
 
         Assert.Contains("continuing-series", refused.Message);
         Assert.Empty(sonarr.DeletedSeriesIds);
 
-        await management.DeleteSeriesAsync(unwatched.SonarrId, unwatched.TvdbId, unwatched.TmdbId);
+        await management.DeleteSeriesAsync(unwatched.SonarrId,
+            unwatched.TvdbId,
+            unwatched.TmdbId,
+            DeletionTrigger.SingleRow);
 
         Assert.Equal(SeriesFixture.UnwatchedId, Assert.Single(sonarr.DeletedSeriesIds));
+
+        var trail = await GetAuditTrailAsync(scope);
+        Assert.Equal([DeletionAuditOutcome.Deleted, DeletionAuditOutcome.Refused],
+            trail.Select(entry => entry.Outcome));
+
+        var deleted = trail[0];
+        Assert.Equal(DeletionMediaKind.Series, deleted.MediaKind);
+        Assert.Equal(DeletionTrigger.SingleRow, deleted.Trigger);
+        Assert.Equal(unwatched.SonarrId, deleted.ManagerId);
+        Assert.Equal(unwatched.TvdbId, deleted.TvdbId);
+        Assert.Equal(unwatched.TmdbId, deleted.TmdbId);
+        Assert.Equal(unwatched.Title, deleted.Title);
+        Assert.Equal(unwatched.PolicyVersion, deleted.Ranking?.PolicyVersion);
+        Assert.Equal(unwatched.TotalScore, deleted.Ranking?.TotalScore);
+
+        var refusal = trail[1];
+        Assert.Equal(DeletionTrigger.Bulk, refusal.Trigger);
+        Assert.Equal(continuing.SonarrId, refusal.ManagerId);
+        Assert.Equal(refused.Reasons, refusal.RefusalReasons);
     }
+
+    private static Task<IReadOnlyList<DeletionAuditEntry>> GetAuditTrailAsync(AsyncServiceScope scope) =>
+        scope
+            .ServiceProvider
+            .GetRequiredService<IDeletionAuditHistory>()
+            .GetRecentAsync(50);
 
     private static async Task<IReadOnlyList<MovieIdentity>> GetRecommendedMoviesAsync(
         IRankingQueryService query)

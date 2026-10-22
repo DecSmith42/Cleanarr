@@ -1,0 +1,73 @@
+namespace Cleanarr.Persistence.Entities;
+
+/// <summary>
+///     EF Core entity for one deletion attempt's audit record. Enums are stored as member names for readability and
+///     migration stability. The ranking run is referenced by value, not a foreign key, so audit rows never depend on
+///     ranking history being retained. Rows are append-only: only a pending row's outcome is ever updated, once.
+/// </summary>
+public sealed class DeletionAuditEntity
+{
+    public long Sequence { get; set; }
+
+    public Guid Id { get; set; }
+
+    public string MediaKind { get; set; } = string.Empty;
+
+    public int ManagerId { get; set; }
+
+    public int? TmdbId { get; set; }
+
+    public int? TvdbId { get; set; }
+
+    public string? Title { get; set; }
+
+    public string Trigger { get; set; } = string.Empty;
+
+    public DateTimeOffset AttemptedUtc { get; set; }
+
+    public DateTimeOffset? CompletedUtc { get; set; }
+
+    public Guid? RankingRunId { get; set; }
+
+    public int? RankingPolicyVersion { get; set; }
+
+    public double? RankingTotalScore { get; set; }
+
+    public int? RevalidationPolicyVersion { get; set; }
+
+    public string Outcome { get; set; } = string.Empty;
+
+    public bool DeleteRequestSent { get; set; }
+
+    public string? FailureCategory { get; set; }
+
+    public List<DeletionAuditReasonEntity> RefusalReasons { get; set; } = [];
+
+    public List<DeletionAuditContributionEntity> Contributions { get; set; } = [];
+}
+
+public sealed class DeletionAuditReasonEntity
+{
+    public Guid AuditId { get; set; }
+
+    public int Position { get; set; }
+
+    public string Reason { get; set; } = string.Empty;
+}
+
+public sealed class DeletionAuditContributionEntity
+{
+    public Guid AuditId { get; set; }
+
+    public int Position { get; set; }
+
+    public string RuleId { get; set; } = string.Empty;
+
+    public string DisplayName { get; set; } = string.Empty;
+
+    public double NormalizedValue { get; set; }
+
+    public double Weight { get; set; }
+
+    public double WeightedValue { get; set; }
+}

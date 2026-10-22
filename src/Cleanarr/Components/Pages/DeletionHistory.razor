@@ -1,0 +1,198 @@
+@page "/deletions"
+@rendermode InteractiveServer
+@implements IDisposable
+@inject IDeletionAuditHistory AuditHistory
+
+<PageTitle>Deletion history</PageTitle>
+
+<MudStack Spacing="4">
+    <div class="d-flex justify-space-between align-center gap-4 flex-wrap">
+        <div>
+            <MudText Typo="Typo.h3" GutterBottom="true">Deletion history</MudText>
+            <MudText Color="Color.Secondary">
+                Every confirmed movie and series deletion attempt, newest first, including attempts that
+                execution-time revalidation refused. This audit trail is read-only.
+            </MudText>
+        </div>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Refresh"
+                   Disabled="_loading"
+                   OnClick="@RefreshAsync">
+            Refresh
+        </MudButton>
+    </div>
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary"/>
+    }
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_error</MudAlert>
+    }
+
+    @if (_entries is not null)
+    {
+        <MudPaper Class="pa-4">
+            <MudTable Items="_entries" Hover="true" Dense="true" Breakpoint="Breakpoint.Sm"
+                      aria-label="Deletion attempts" data-testid="deletion-audit-table">
+                <HeaderContent>
+                    <MudTh>Attempted</MudTh>
+                    <MudTh>Media</MudTh>
+                    <MudTh>Target</MudTh>
+                    <MudTh>Action</MudTh>
+                    <MudTh>Ranking</MudTh>
+                    <MudTh>Outcome</MudTh>
+                    <MudTh>Details</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd DataLabel="Attempted">@context.AttemptedUtc.ToLocalTime().ToString("g")</MudTd>
+                    <MudTd DataLabel="Media">@(context.Title ?? "Unknown title")</MudTd>
+                    <MudTd DataLabel="Target">@FormatTarget(context)</MudTd>
+                    <MudTd DataLabel="Action">@(context.Trigger == DeletionTrigger.Bulk
+                            ? "Bulk"
+                            : "Single row")</MudTd>
+                    <MudTd DataLabel="Ranking">@FormatRanking(context.Ranking)</MudTd>
+                    <MudTd DataLabel="Outcome">
+                        <MudChip T="string" Size="Size.Small" Color="@GetOutcomeColor(context.Outcome)">
+                            @FormatOutcome(context.Outcome)
+                        </MudChip>
+                    </MudTd>
+                    <MudTd DataLabel="Details">
+                        @if (context.RefusalReasons.Count > 0)
+                        {
+                            <ul class="ma-0 pl-4">
+                                @foreach (var reason in context.RefusalReasons)
+                                {
+                                    <li>@reason</li>
+                                }
+                            </ul>
+                        }
+                        else
+                        {
+                            @DescribeOutcome(context)
+                        }
+                    </MudTd>
+                </RowTemplate>
+                <NoRecordsContent>
+                    <MudText>No deletion attempts have been recorded.</MudText>
+                </NoRecordsContent>
+            </MudTable>
+
+            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2">
+                Shows the @Limit most recent attempts. Ranking is the latest completed ranking's score and policy
+                version when the attempt was made.
+            </MudText>
+        </MudPaper>
+    }
+</MudStack>
+
+@code
+{
+    private const int Limit = 200;
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<DeletionAuditEntry>? _entries;
+    private bool _loading = true;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (RendererInfo.IsInteractive)
+            await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        _loading = true;
+        _error = null;
+
+        try
+        {
+            _entries = await AuditHistory.GetRecentAsync(Limit, _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            _error = $"Unable to load the deletion history: {ex.Message}";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private static string FormatTarget(DeletionAuditEntry entry)
+    {
+        var parts = new List<string>
+        {
+            entry.MediaKind == DeletionMediaKind.Movie
+                ? $"Radarr #{entry.ManagerId}"
+                : $"Sonarr #{entry.ManagerId}",
+        };
+
+        if (entry.TvdbId is { } tvdbId)
+            parts.Add($"TVDb {tvdbId}");
+
+        if (entry.TmdbId is { } tmdbId)
+            parts.Add($"TMDb {tmdbId}");
+
+        return string.Join(" · ", parts);
+    }
+
+    private static string FormatRanking(DeletionAuditRanking? ranking) =>
+        ranking is null
+            ? "Not in latest ranking"
+            : ranking.TotalScore is { } score
+                ? $"Score {score:0.000} · policy v{ranking.PolicyVersion}"
+                : $"Unscored · policy v{ranking.PolicyVersion}";
+
+    private static string FormatOutcome(DeletionAuditOutcome outcome) =>
+        outcome switch
+        {
+            DeletionAuditOutcome.Deleted => "Deleted",
+            DeletionAuditOutcome.Refused => "Refused",
+            DeletionAuditOutcome.IdentityChanged => "Identity changed",
+            DeletionAuditOutcome.Failed => "Failed",
+            _ => "Outcome unknown",
+        };
+
+    private static Color GetOutcomeColor(DeletionAuditOutcome outcome) =>
+        outcome switch
+        {
+            DeletionAuditOutcome.Deleted => Color.Success,
+            DeletionAuditOutcome.Refused or DeletionAuditOutcome.IdentityChanged => Color.Warning,
+            _ => Color.Error,
+        };
+
+    private static string DescribeOutcome(DeletionAuditEntry entry) =>
+        entry.Outcome switch
+        {
+            DeletionAuditOutcome.Deleted => "The record and its files were deleted.",
+            DeletionAuditOutcome.IdentityChanged =>
+                "The record no longer matched the ranked media, so nothing was sent.",
+            DeletionAuditOutcome.Pending =>
+                "The deletion was sent but its outcome was not recorded; check Radarr or Sonarr.",
+            DeletionAuditOutcome.Failed when entry.DeleteRequestSent =>
+                $"{DescribeFailure(entry.FailureCategory)} after the deletion was sent; it may have been applied.",
+            DeletionAuditOutcome.Failed => $"{DescribeFailure(entry.FailureCategory)}; nothing was sent.",
+            _ => string.Empty,
+        };
+
+    private static string DescribeFailure(DeletionFailureCategory? category) =>
+        category switch
+        {
+            DeletionFailureCategory.Cancelled => "Cancelled",
+            DeletionFailureCategory.Timeout => "A request timed out",
+            DeletionFailureCategory.ServiceUnavailable => "A service was unavailable",
+            DeletionFailureCategory.InvalidResponse => "A service returned an unreadable response",
+            DeletionFailureCategory.AuditUnavailable => "The audit record could not be saved",
+            _ => "An unexpected error occurred",
+        };
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

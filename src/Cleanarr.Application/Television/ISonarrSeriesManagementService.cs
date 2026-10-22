@@ -6,11 +6,19 @@ namespace Cleanarr.Application.Television;
 public interface ISonarrSeriesManagementService
 {
     /// <summary>
-    ///     Deletes a whole Sonarr series and its files. Throws <see cref="InvalidOperationException" /> when the series
-    ///     no longer exists or its stable identity changed, and <see cref="DeletionRefusedException" /> when
-    ///     execution-time revalidation finds it ineligible, protected, or unverifiable. Nothing is deleted in either case.
+    ///     Deletes a whole Sonarr series and its files. Throws <see cref="DeletionIdentityChangedException" /> when the
+    ///     series no longer exists, its stable identity changed, or no stable identity was supplied,
+    ///     <see cref="DeletionRefusedException" /> when execution-time revalidation finds it ineligible, protected, or
+    ///     unverifiable, and <see cref="DeletionAuditUnavailableException" /> when the attempt cannot be audited before
+    ///     the DELETE. Nothing is deleted in any of those cases. Every attempt is recorded through
+    ///     <see cref="DeletionAuditor" />.
     /// </summary>
-    Task DeleteSeriesAsync(int sonarrId, int? tvdbId, int? tmdbId, CancellationToken cancellationToken = default);
+    Task DeleteSeriesAsync(
+        int sonarrId,
+        int? tvdbId,
+        int? tmdbId,
+        DeletionTrigger trigger,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -19,7 +27,8 @@ public interface ISonarrSeriesManagementService
 ///     run's <see cref="SeriesEvaluator" /> against the current TV policy and active TV protection rules. Episode watch
 ///     activity comes from the latest completed TV ranking: its watch findings are carried forward, and missing or
 ///     stale watch data refuses deletion. Ambiguity is checked against the identifiers Sonarr reports for the rest of
-///     the catalog. Current Sonarr state is read last to keep the gap before the DELETE short.
+///     the catalog. Current Sonarr state is read last to keep the gap before the DELETE short; only the write-ahead
+///     audit entry is saved in between.
 /// </summary>
 public sealed class SonarrSeriesManagementService(
     ISonarrClient client,
@@ -28,24 +37,49 @@ public sealed class SonarrSeriesManagementService(
     ITvPolicyStore policies,
     ITvProtectionStore protections,
     ITvRankingStore rankings,
-    IClock clock
+    IClock clock,
+    DeletionAuditor auditor
 ) : ISonarrSeriesManagementService
 {
-    public async Task DeleteSeriesAsync(
+    public Task DeleteSeriesAsync(
         int sonarrId,
         int? tvdbId,
         int? tmdbId,
+        DeletionTrigger trigger,
         CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sonarrId);
 
+        var audit = new DeletionAuditContext(DeletionMediaKind.Series, sonarrId, trigger)
+        {
+            TvdbId = tvdbId,
+            TmdbId = tmdbId,
+        };
+
+        return auditor.ExecuteAsync(audit,
+            () => RevalidateAsync(sonarrId, tvdbId, tmdbId, audit, cancellationToken),
+            () => client.DeleteSeriesAsync(sonarrId, cancellationToken),
+            cancellationToken);
+    }
+
+    /// <summary>Completes only when the series may still be deleted, recording what it learns in the audit.</summary>
+    private async Task RevalidateAsync(
+        int sonarrId,
+        int? tvdbId,
+        int? tmdbId,
+        DeletionAuditContext audit,
+        CancellationToken cancellationToken)
+    {
         if (tvdbId is not > 0 && tmdbId is not > 0)
-            throw new InvalidOperationException(
+            throw new DeletionIdentityChangedException(
                 "A stable TVDb or TMDb identity is required; refresh ranking before deleting.");
 
-        var policy = TvMapping.ToDomain(await policies
+        var settings = await policies
             .GetCurrentAsync(cancellationToken)
-            .ConfigureAwait(false));
+            .ConfigureAwait(false);
+
+        audit.RevalidationPolicyVersion = settings.PolicyVersion;
+        var policy = TvMapping.ToDomain(settings);
 
         var rules = (await protections
                 .GetActiveAsync(cancellationToken)
@@ -56,22 +90,30 @@ public sealed class SonarrSeriesManagementService(
         var ranked = await GetLatestRankedItemAsync(sonarrId, cancellationToken)
             .ConfigureAwait(false);
 
+        if (ranked is { } snapshot)
+        {
+            audit.Title = snapshot.Item.Title;
+            audit.Ranking = ToAuditRanking(snapshot.RunId, snapshot.Item);
+        }
+
         var catalog = await inventory
             .GetSeriesAsync(cancellationToken)
             .ConfigureAwait(false);
 
         var series = catalog.SingleOrDefault(item => item.Id == sonarrId) ??
-                     throw new InvalidOperationException("The series no longer exists in Sonarr.");
+                     throw new DeletionIdentityChangedException("The series no longer exists in Sonarr.");
 
         if ((tvdbId is > 0 && series.TvdbId is > 0 && series.TvdbId != tvdbId) ||
             (tmdbId is > 0 && series.TmdbId is > 0 && series.TmdbId != tmdbId))
             throw IdentityChanged();
 
+        audit.Title ??= series.Title;
+
         var vetoes = await GetCurrentVetoesAsync(series,
                 catalog,
                 tvdbId,
                 tmdbId,
-                ranked,
+                ranked?.Item,
                 policy,
                 rules,
                 cancellationToken)
@@ -79,24 +121,43 @@ public sealed class SonarrSeriesManagementService(
 
         if (vetoes.Count > 0)
             throw new DeletionRefusedException(vetoes);
-
-        await client
-            .DeleteSeriesAsync(sonarrId, cancellationToken)
-            .ConfigureAwait(false);
     }
 
-    private async Task<TvRankingItem?> GetLatestRankedItemAsync(int sonarrId, CancellationToken cancellationToken)
+    private async Task<(Guid RunId, TvRankingItem Item)?> GetLatestRankedItemAsync(
+        int sonarrId,
+        CancellationToken cancellationToken)
     {
         var run = await rankings
             .GetLatestCompletedRunAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        return run is null
+        if (run is null)
+            return null;
+
+        var item = await rankings
+            .GetSnapshotAsync(run.RunId, sonarrId, cancellationToken)
+            .ConfigureAwait(false);
+
+        return item is null
             ? null
-            : await rankings
-                .GetSnapshotAsync(run.RunId, sonarrId, cancellationToken)
-                .ConfigureAwait(false);
+            : (run.RunId, item);
     }
+
+    private static DeletionAuditRanking ToAuditRanking(Guid runId, TvRankingItem item) =>
+        new()
+        {
+            RunId = runId,
+            PolicyVersion = item.PolicyVersion,
+            TotalScore = item.TotalScore,
+            Contributions = item
+                .Contributions
+                .Select(contribution => new DeletionAuditScoreContribution(contribution.RuleId,
+                    contribution.DisplayName,
+                    contribution.NormalizedValue,
+                    contribution.Weight,
+                    contribution.WeightedValue))
+                .ToList(),
+        };
 
     private async Task<IReadOnlyList<string>> GetCurrentVetoesAsync(
         SonarrSeries series,
@@ -168,6 +229,6 @@ public sealed class SonarrSeriesManagementService(
         return vetoes;
     }
 
-    private static InvalidOperationException IdentityChanged() =>
+    private static DeletionIdentityChangedException IdentityChanged() =>
         new("The Sonarr series identity changed; refresh ranking before deleting.");
 }

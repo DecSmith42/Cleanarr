@@ -326,6 +326,8 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
                 await Expect(table)
                     .Not
                     .ToContainTextAsync("Silent Foundry");
+
+                await AssertOnlyDeletionAuditedAsync(session, "Silent Foundry", "Single row");
             });
 
     [Fact]
@@ -363,6 +365,8 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
                 await Expect(table)
                     .Not
                     .ToContainTextAsync("Silent Foundry");
+
+                await AssertOnlyDeletionAuditedAsync(session, "Silent Foundry", "Bulk");
             });
 
     /// <summary>
@@ -440,6 +444,29 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
             throw new InvalidOperationException($"Could not read the current policy version from '{text}'.");
 
         return int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Opens the deletion history, which must hold one deleted entry for the confirmed action.</summary>
+    private static async Task AssertOnlyDeletionAuditedAsync(PageSession session, string title, string action)
+    {
+        await session.GotoAsync(AppRoutes.DeletionHistory);
+
+        var table = session.Page.GetByTestId("deletion-audit-table");
+
+        await Expect(Ui.CellsFor(table, "Media"))
+            .ToHaveCountAsync(1);
+
+        await Expect(Ui.CellsFor(table, "Media"))
+            .ToContainTextAsync(title);
+
+        await Expect(Ui.CellsFor(table, "Action"))
+            .ToContainTextAsync(action);
+
+        await Expect(Ui.CellsFor(table, "Ranking"))
+            .ToContainTextAsync("Score");
+
+        await Expect(Ui.CellsFor(table, "Outcome"))
+            .ToContainTextAsync("Deleted");
     }
 
     private async Task RunIsolatedAsync(

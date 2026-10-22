@@ -724,7 +724,7 @@
 
         try
         {
-            await RadarrMovieManagement.DeleteMovieAsync(radarrId.Value, row.Snapshot.Movie.TmdbId);
+            await RadarrMovieManagement.DeleteMovieAsync(radarrId.Value, row.Snapshot.Movie.TmdbId, DeletionTrigger.SingleRow);
 
             _deletedTmdbIds.Add(row.Snapshot.Movie.TmdbId);
 
@@ -791,7 +791,7 @@
 
             try
             {
-                await RadarrMovieManagement.DeleteMovieAsync(snapshot.Movie.RadarrId!.Value, snapshot.Movie.TmdbId);
+                await RadarrMovieManagement.DeleteMovieAsync(snapshot.Movie.RadarrId!.Value, snapshot.Movie.TmdbId, DeletionTrigger.Bulk);
                 deletedTmdbIds.Add(snapshot.Movie.TmdbId);
                 _deletedTmdbIds.Add(snapshot.Movie.TmdbId);
                 _expandedTmdbIds.Remove(snapshot.Movie.TmdbId);

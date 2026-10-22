@@ -4,6 +4,7 @@ global using System.Diagnostics.Metrics;
 global using System.Globalization;
 global using System.Text.RegularExpressions;
 global using Cleanarr.Application.Correlation;
+global using Cleanarr.Application.Deletion;
 global using Cleanarr.Application.Diagnostics;
 global using Cleanarr.Application.Protection;
 global using Cleanarr.Application.Radarr;

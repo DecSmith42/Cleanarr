@@ -1,7 +1,9 @@
+using Cleanarr.Application.Deletion;
 using Cleanarr.Application.Protection;
 using Cleanarr.Application.Radarr;
 using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Scoring;
+using Cleanarr.Application.Tests.Deletion;
 using Cleanarr.Application.Tmdb;
 using Cleanarr.Domain.Eligibility;
 using Cleanarr.Domain.Movies;
@@ -10,6 +12,7 @@ using Cleanarr.Domain.Ranking;
 using Cleanarr.Domain.Scoring;
 using Cleanarr.Domain.Time;
 using Cleanarr.Radarr;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Cleanarr.Application.Tests.Radarr;
 
@@ -24,7 +27,7 @@ public sealed class RadarrMovieManagementServiceTests
 
         await harness
             .CreateService()
-            .DeleteMovieAsync(42, 603);
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
 
         Assert.Equal([42], harness.Client.DeletedMovieIds);
     }
@@ -35,9 +38,9 @@ public sealed class RadarrMovieManagementServiceTests
         var harness = new Harness();
         harness.Client.Movies = [Movie(tmdbId: 604)];
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => harness
+        var exception = await Assert.ThrowsAsync<DeletionIdentityChangedException>(() => harness
             .CreateService()
-            .DeleteMovieAsync(42, 603));
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow));
 
         Assert.Contains("no longer matches", exception.Message);
         Assert.Empty(harness.Client.DeletedMovieIds);
@@ -49,9 +52,9 @@ public sealed class RadarrMovieManagementServiceTests
         var harness = new Harness();
         harness.Client.Movies = [];
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => harness
+        var exception = await Assert.ThrowsAsync<DeletionIdentityChangedException>(() => harness
             .CreateService()
-            .DeleteMovieAsync(42, 603));
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow));
 
         Assert.Contains("no longer exists", exception.Message);
         Assert.Empty(harness.Client.DeletedMovieIds);
@@ -96,7 +99,7 @@ public sealed class RadarrMovieManagementServiceTests
 
         await harness
             .CreateService()
-            .DeleteMovieAsync(42, 603);
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
 
         Assert.Equal([42], harness.Client.DeletedMovieIds);
     }
@@ -121,7 +124,7 @@ public sealed class RadarrMovieManagementServiceTests
 
         await harness
             .CreateService()
-            .DeleteMovieAsync(42, 603);
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
 
         Assert.Equal([42], harness.Client.DeletedMovieIds);
         Assert.Equal(0, harness.Metadata.Calls);
@@ -171,7 +174,7 @@ public sealed class RadarrMovieManagementServiceTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => harness
             .CreateService()
-            .DeleteMovieAsync(42, 603, cancellation.Token));
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow, cancellation.Token));
 
         Assert.Empty(harness.Client.DeletedMovieIds);
     }
@@ -223,7 +226,7 @@ public sealed class RadarrMovieManagementServiceTests
 
         await harness
             .CreateService()
-            .DeleteMovieAsync(42, 603);
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
 
         Assert.Equal([42], harness.Client.DeletedMovieIds);
     }
@@ -330,16 +333,154 @@ public sealed class RadarrMovieManagementServiceTests
         Assert.Contains("different Radarr record", exception.Message);
     }
 
+    [Fact]
+    public async Task DeleteMovieAsync_AuditsTheDeletionWithItsRankingContext()
+    {
+        var harness = new Harness();
+        var snapshot = RankedSnapshot();
+        harness.Snapshots[603] = snapshot;
+        harness.Policy = Policy() with
+        {
+            PolicyVersion = 2,
+        };
+
+        await harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.Bulk);
+
+        var entry = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.Deleted, entry.Outcome);
+        Assert.Equal(DeletionMediaKind.Movie, entry.MediaKind);
+        Assert.Equal(DeletionTrigger.Bulk, entry.Trigger);
+        Assert.Equal(42, entry.ManagerId);
+        Assert.Equal(603, entry.TmdbId);
+        Assert.Null(entry.TvdbId);
+        Assert.Equal("The Matrix (ranked)", entry.Title);
+        Assert.Equal(2, entry.RevalidationPolicyVersion);
+        Assert.True(entry.DeleteRequestSent);
+        Assert.Equal(Now, entry.AttemptedUtc);
+        Assert.Equal(Now, entry.CompletedUtc);
+
+        var ranking = Assert.IsType<DeletionAuditRanking>(entry.Ranking);
+        Assert.Equal(snapshot.RunId, ranking.RunId);
+        Assert.Equal(1, ranking.PolicyVersion);
+        Assert.Equal(snapshot.Score!.TotalScore, ranking.TotalScore);
+
+        DeletionAuditScoreContribution[] expected =
+        [
+            new("audience-rating", "Audience rating", 0.5, 2, 1),
+            new("time-since-added", "Time since added", 0.25, 1, 0.25),
+        ];
+
+        Assert.Equal(expected, ranking.Contributions);
+    }
+
+    [Fact]
+    public async Task DeleteMovieAsync_WhenTheRadarrIdNowBelongsToAnotherMovie_AuditsTheRankedTitle()
+    {
+        var harness = new Harness();
+        harness.Snapshots[603] = RankedSnapshot();
+        harness.Client.Movies = [Movie(tmdbId: 604, title: "Another Movie")];
+
+        await Assert.ThrowsAsync<DeletionIdentityChangedException>(() => harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow));
+
+        var entry = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.IdentityChanged, entry.Outcome);
+        Assert.Equal("The Matrix (ranked)", entry.Title);
+        Assert.False(entry.DeleteRequestSent);
+    }
+
+    [Fact]
+    public async Task DeleteMovieAsync_WhenTheMovieIsNotRanked_AuditsTheRadarrTitleWithoutRankingContext()
+    {
+        var harness = new Harness();
+        harness.Snapshots.Clear();
+
+        await AssertRefusedAsync(harness);
+
+        var entry = harness.Audit.Single();
+        Assert.Equal("The Matrix", entry.Title);
+        Assert.Null(entry.Ranking);
+    }
+
+    [Fact]
+    public async Task DeleteMovieAsync_WhenTheAuditEntryCannotBeSaved_DoesNotDelete()
+    {
+        var harness = new Harness();
+        harness.Audit.AddFailure = _ => new IOException("Disk full.");
+
+        await Assert.ThrowsAsync<DeletionAuditUnavailableException>(() => harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow));
+
+        Assert.Empty(harness.Client.DeletedMovieIds);
+    }
+
+    [Fact]
+    public async Task DeleteMovieAsync_WhenRadarrRejectsTheDelete_AuditsAFailureAfterTheRequestWasSent()
+    {
+        var harness = new Harness();
+        harness.Client.DeleteFailure = new HttpRequestException("Radarr movie deletion failed with HTTP status 500.");
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow));
+
+        var entry = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.Failed, entry.Outcome);
+        Assert.Equal(DeletionFailureCategory.ServiceUnavailable, entry.FailureCategory);
+        Assert.True(entry.DeleteRequestSent);
+    }
+
     private static async Task<DeletionRefusedException> AssertRefusedAsync(Harness harness)
     {
         var exception = await Assert.ThrowsAsync<DeletionRefusedException>(() => harness
             .CreateService()
-            .DeleteMovieAsync(42, 603));
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow));
 
         Assert.Empty(harness.Client.DeletedMovieIds);
         Assert.NotEmpty(exception.Reasons);
 
+        var audit = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.Refused, audit.Outcome);
+        Assert.Equal(exception.Reasons, audit.RefusalReasons);
+        Assert.False(audit.DeleteRequestSent);
+
         return exception;
+    }
+
+    private static RankingSnapshot RankedSnapshot()
+    {
+        var snapshot = Snapshot();
+
+        return snapshot with
+        {
+            MovieTitle = "The Matrix (ranked)",
+            Score = snapshot.Score! with
+            {
+                Contributions =
+                [
+                    new()
+                    {
+                        RuleId = "audience-rating",
+                        DisplayName = "Audience rating",
+                        NormalizedValue = 0.5,
+                        Weight = 2,
+                        Explanation = "Rated 5/10.",
+                    },
+                    new()
+                    {
+                        RuleId = "time-since-added",
+                        DisplayName = "Time since added",
+                        NormalizedValue = 0.25,
+                        Weight = 1,
+                        Explanation = "Added two years ago.",
+                    },
+                ],
+            },
+        };
     }
 
     private static RadarrMovie Movie(
@@ -348,12 +489,13 @@ public sealed class RadarrMovieManagementServiceTests
         DateTimeOffset? added = null,
         IReadOnlyList<int>? tags = null,
         DateTimeOffset? fileImported = null,
-        bool fileImportDateKnown = true) =>
+        bool fileImportDateKnown = true,
+        string title = "The Matrix") =>
         new()
         {
             Id = 42,
             TmdbId = tmdbId,
-            Title = "The Matrix",
+            Title = title,
             Year = 1999,
             HasFile = hasFile,
             SizeOnDisk = hasFile
@@ -445,6 +587,8 @@ public sealed class RadarrMovieManagementServiceTests
 
         public FakeMetadataProvider Metadata { get; } = new();
 
+        public MemoryDeletionAuditStore Audit { get; } = new();
+
         public RadarrMovieManagementService CreateService() =>
             new(Client,
                 new FakeSnapshotStore(Snapshots),
@@ -454,7 +598,8 @@ public sealed class RadarrMovieManagementServiceTests
                 Metadata,
                 new EligibilityEvaluator(),
                 new MovieProtectionEvaluator(new ProtectionEvaluator()),
-                new FrozenClock(Now));
+                new FrozenClock(Now),
+                new DeletionAuditor(Audit, new FrozenClock(Now), NullLogger<DeletionAuditor>.Instance));
     }
 
     private sealed class FakeClient : IRadarrClient
@@ -466,6 +611,8 @@ public sealed class RadarrMovieManagementServiceTests
         public Exception? ImportListFailure { get; set; }
 
         public List<int> DeletedMovieIds { get; } = [];
+
+        public Exception? DeleteFailure { get; set; }
 
         public Task<RadarrSystemStatus> GetSystemStatusAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
@@ -485,6 +632,9 @@ public sealed class RadarrMovieManagementServiceTests
 
         public Task DeleteMovieAsync(int movieId, CancellationToken cancellationToken = default)
         {
+            if (DeleteFailure is not null)
+                return Task.FromException(DeleteFailure);
+
             DeletedMovieIds.Add(movieId);
 
             return Task.CompletedTask;

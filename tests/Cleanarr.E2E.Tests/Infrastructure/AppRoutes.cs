@@ -23,6 +23,9 @@ public static class AppRoutes
     public const string TvRanking = "/ranking/tv";
     public const string TvRankingSettings = "/ranking/tv/settings";
 
+    /// <summary>The read-only deletion audit trail.</summary>
+    public const string DeletionHistory = "/deletions";
+
     /// <summary>An intentionally unknown route, used to exercise the not-found experience.</summary>
     public const string Unknown = "/this-route-does-not-exist";
 
@@ -38,6 +41,7 @@ public static class AppRoutes
         LegacyRankingSettings,
         TvRanking,
         TvRankingSettings,
+        DeletionHistory,
         Unknown,
     ];
 
@@ -52,6 +56,7 @@ public static class AppRoutes
             RankingSettings or LegacyRankingSettings => "Movie ranking settings",
             TvRanking => "TV ranking",
             TvRankingSettings => "TV ranking settings",
+            DeletionHistory => "Deletion history",
             Unknown => "Not found",
             _ => throw new ArgumentOutOfRangeException(nameof(route), route, "Unknown route."),
         };
@@ -67,6 +72,7 @@ public static class AppRoutes
             RankingSettings or LegacyRankingSettings => "Movie ranking settings",
             TvRanking => "TV ranking",
             TvRankingSettings => "TV ranking settings",
+            DeletionHistory => "Deletion history",
             Unknown => "Page not found",
             _ => throw new ArgumentOutOfRangeException(nameof(route), route, "Unknown route."),
         };

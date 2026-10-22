@@ -77,6 +77,7 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
 
                 await Ui.NavigateAsync(page, "TV ranking", AppRoutes.TvRanking, "TV ranking");
                 await Ui.NavigateAsync(page, "TV ranking settings", AppRoutes.TvRankingSettings, "TV ranking settings");
+                await Ui.NavigateAsync(page, "Deletion history", AppRoutes.DeletionHistory, "Deletion history");
                 await Ui.NavigateAsync(page, "Overview", AppRoutes.Home, "Your media library, under control.");
             });
 
@@ -104,6 +105,7 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                              "Movie ranking settings",
                              "TV ranking",
                              "TV ranking settings",
+                             "Deletion history",
                          })
                     await Expect(Ui.NavigationLink(page, name))
                         .ToBeVisibleAsync();

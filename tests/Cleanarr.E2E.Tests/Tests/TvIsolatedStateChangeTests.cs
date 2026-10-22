@@ -221,6 +221,21 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
 
                 var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
                 Assert.Contains(100_002, sonarr.DeletedSeriesIds);
+
+                await session.GotoAsync(AppRoutes.DeletionHistory);
+                var history = page.GetByTestId("deletion-audit-table");
+
+                await Expect(Ui.CellsFor(history, "Target"))
+                    .ToHaveCountAsync(1);
+
+                await Expect(Ui.CellsFor(history, "Target"))
+                    .ToContainTextAsync("Sonarr #100002");
+
+                await Expect(Ui.CellsFor(history, "Action"))
+                    .ToContainTextAsync("Single row");
+
+                await Expect(Ui.CellsFor(history, "Outcome"))
+                    .ToContainTextAsync("Deleted");
             });
 
     [Fact]

@@ -32,6 +32,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddScoped<ITvRankingQueryService, TvRankingQueryService>();
         services.AddScoped<ITvRankingSettingsService, TvRankingSettingsService>();
         services.AddScoped<ITvStorageRecommendationWorkflow, TvStorageRecommendationWorkflow>();
+        services.AddScoped<DeletionAuditor>();
         services.AddScoped<ISonarrSeriesManagementService, SonarrSeriesManagementService>();
 
         AddScoringRules(services);

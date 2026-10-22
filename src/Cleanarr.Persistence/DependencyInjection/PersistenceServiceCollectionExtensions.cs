@@ -1,3 +1,4 @@
+using Cleanarr.Application.Deletion;
 using Cleanarr.Application.Television;
 
 namespace Cleanarr.Persistence.DependencyInjection;
@@ -48,6 +49,8 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<ITvRankingStore, TvRankingRepository>();
         services.AddScoped<ITvMetadataCache, TvMetadataRepository>();
         services.AddScoped<ITvIdentityMappingCache, TvIdentityMappingRepository>();
+        services.AddScoped<IDeletionAuditStore, DeletionAuditRepository>();
+        services.AddScoped<IDeletionAuditHistory>(sp => sp.GetRequiredService<IDeletionAuditStore>());
 
         return services;
     }

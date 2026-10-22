@@ -9,9 +9,10 @@ implemented workflows combine Radarr/Sonarr inventory, Tautulli watch activity, 
 scoring and protection rules, persisted ranking snapshots, and preview-only free-space recommendations.
 
 Cleanarr supports explicitly confirmed deletion of selected Radarr movie or whole-series Sonarr records and their media
-files from the ranking pages. Per-season/per-episode deletion, Sonarr import-list protection, Seerr integration,
-automated cleanup execution, deletion audit records, container packaging, and application authentication/authorization
-are not implemented. Keep user-facing claims and tests explicit about that boundary.
+files from the ranking pages, and records every deletion attempt in a persisted audit trail shown at `/deletions`.
+Per-season/per-episode deletion, Sonarr import-list protection, Seerr integration, automated cleanup execution, container
+packaging, and application authentication/authorization are not implemented. Keep user-facing claims and tests explicit
+about that boundary.
 
 ## Repository layout
 
@@ -53,6 +54,7 @@ There is no `Cleanarr.Seerr` project. Treat Seerr as planned until a client and 
 | `/ranking/movies/settings` | Versioned movie scoring policy and protection-rule editing |
 | `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations, and confirmed Sonarr deletion |
 | `/ranking/tv/settings` | Independent TV policy, normalization caps, and protection-rule editing |
+| `/deletions` | Read-only deletion audit trail (most recent attempts first) |
 | `/Error`, `/not-found` | Production error and status-code pages |
 
 TMDb participates in ranking but has no `/status` card. The ranking workflow correlates stable TMDb/IMDb identities; the
@@ -65,7 +67,8 @@ separate `/radarr` display page uses title/year matching.
 - `Cleanarr.Application` gathers external data, correlates identities, evaluates policies, schedules work, and returns
   application-owned models.
 - `Cleanarr.Persistence` stores immutable policy versions, ranking runs, source failures, snapshots, score contributions,
-  eligibility/protection findings, source timestamps, and identity mappings in SQLite.
+  eligibility/protection findings, source timestamps, identity mappings, and the append-only deletion audit trail in
+  SQLite.
 - `Cleanarr` registers typed integration clients and application/persistence services. EF Core migrations run at startup.
 - Manual and scheduled rankings share `RankingScheduler`; its semaphore prevents concurrent runs, and overlapping
   scheduled runs are skipped rather than queued.
@@ -86,6 +89,12 @@ separate `/radarr` display page uses title/year matching.
   threshold (TV also carries forward that ranking's watch findings). Any veto, unparsable active rule, or data
   unavailable to verify a veto throws `DeletionRefusedException` and nothing is deleted. Movie recommendations also drop snapshots covered by movie, manual, or person rules added after the run;
   company and Radarr-tag rules are enforced only at execution time. There is no automated cleanup execution.
+- Both management services run each attempt through `DeletionAuditor`, which writes one `IDeletionAuditStore` entry per
+  attempt. Refused, identity-changed (`DeletionIdentityChangedException`), and failed attempts are recorded best-effort
+  and their original exception always propagates. An attempt that passes revalidation first saves a pending entry; if
+  that write fails, `DeletionAuditUnavailableException` blocks the DELETE. After the request, the entry records deleted
+  or failed; if that last write fails it stays pending, meaning the media may have been deleted. Callers state whether
+  the request came from a single row or a bulk action.
 
 Do not bypass these project boundaries by passing integration DTOs into domain logic, querying EF Core directly from
 components, or moving policy decisions into Razor pages.
@@ -283,8 +292,11 @@ Media deletion is the highest-risk planned behavior.
 - Use Radarr or Sonarr managed APIs rather than deleting files directly.
 - Make file removal and future-monitoring/exclusion choices explicit.
 - Make retries idempotent so they cannot issue duplicate destructive requests.
-- Audit target, reason, score breakdown, policy version, timestamp, and outcome without exposing secrets.
-- Never convert an integration, correlation, scoring, persistence, or validation failure into permission to delete.
+- Audit target, reason, score breakdown, policy version, timestamp, and outcome without exposing secrets. Route every
+  new destructive action through `DeletionAuditor`; store only `DeletionFailureCategory` values, never exception text,
+  URIs, or keys.
+- Never convert an integration, correlation, scoring, persistence, audit, or validation failure into permission to
+  delete.
 
 ## Documentation
 

@@ -32,6 +32,8 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 - Preview the smallest ranked candidate set needed to restore a configured free-space buffer.
 - Explicitly delete one selected movie record and its files through Radarr after confirming the destructive action.
 - Explicitly delete one selected whole-series record and all its episode files through Sonarr after confirmation.
+- Record every confirmed deletion attempt, including refused ones, in a persisted audit trail and review it on the
+  read-only deletion history page.
 - Check Radarr, Sonarr, Plex, and Tautulli independently on the service-status page.
 - Rank each Sonarr series as one candidate, including all its locally stored seasons, episodes, and specials.
 - Aggregate episode plays and distinct viewers across a show, with series-level TMDb ratings, creators, cast, and companies.
@@ -50,6 +52,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 | `/ranking/movies/settings` | Movie scoring weights, grace periods, storage policy, and protection rules |
 | `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, preview recommendations, and confirmed Sonarr deletion |
 | `/ranking/tv/settings` | Independent TV scoring policy, normalization caps, and protection rules |
+| `/deletions` | Read-only audit trail of the most recent movie and series deletion attempts |
 
 Existing `/ranking` and `/ranking/settings` links remain aliases for the movie pages.
 
@@ -79,6 +82,12 @@ more conservative stable-ID correlation described above.
   require confirmation, revalidate stable identities, and immediately before each request re-check current eligibility
   and protection rules against live Radarr/Sonarr data. A protected or ineligible item, or one whose protection cannot be
   verified (for example stale ranking data or an unavailable import list), is refused and nothing is deleted.
+- Every deletion attempt is audited in SQLite: the Radarr/Sonarr ID and stable TMDb/TVDb IDs, title, single-row or bulk
+  action, UTC time, the latest ranking's run, policy version, score, and weighted contributions, the policy version used
+  for revalidation, and the outcome (deleted, refused with its reasons, identity changed, or failed with a coarse error
+  category). Raw error text, URLs, and keys are never stored. The audit entry is saved before the delete request is
+  sent; if it cannot be saved, the deletion is blocked. If the result of a sent request cannot be recorded, the entry
+  stays pending, meaning the item may have been deleted.
 - Protecting a movie, or a person in a role, removes affected movies from the current recommendations immediately;
   company and Radarr-tag rules take effect in recommendations after the next ranking run but block deletion at once.
 
@@ -291,9 +300,9 @@ pixel-perfect baselines; never commit them.
 ## Project status
 
 Cleanarr is not ready to manage a production library automatically. Movie and whole-series TV ranking, preview
-recommendations, and explicitly confirmed deletion through Radarr or Sonarr are implemented. Per-season or per-episode
-ranking/deletion, Sonarr import-list protection, automated cleanup execution, deletion auditing, Seerr request context,
-and application access control remain unimplemented.
+recommendations, explicitly confirmed deletion through Radarr or Sonarr, and an audit trail of deletion attempts are
+implemented. Per-season or per-episode ranking/deletion, Sonarr import-list protection, automated cleanup execution,
+Seerr request context, and application access control remain unimplemented.
 
 ## Contributing
 

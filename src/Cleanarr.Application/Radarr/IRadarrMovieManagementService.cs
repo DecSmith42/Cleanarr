@@ -4,12 +4,17 @@ namespace Cleanarr.Application.Radarr;
 public interface IRadarrMovieManagementService
 {
     /// <summary>
-    ///     Deletes a Radarr movie record and its files. Throws <see cref="InvalidOperationException" /> when the
-    ///     record no longer exists or now belongs to another movie, and <see cref="DeletionRefusedException" /> when
-    ///     execution-time revalidation finds the movie ineligible, protected, or unverifiable. Nothing is deleted in
-    ///     either case.
+    ///     Deletes a Radarr movie record and its files. Throws <see cref="DeletionIdentityChangedException" /> when
+    ///     the record no longer exists or now belongs to another movie, <see cref="DeletionRefusedException" /> when
+    ///     execution-time revalidation finds the movie ineligible, protected, or unverifiable, and
+    ///     <see cref="DeletionAuditUnavailableException" /> when the attempt cannot be audited before the DELETE.
+    ///     Nothing is deleted in any of those cases. Every attempt is recorded through <see cref="DeletionAuditor" />.
     /// </summary>
-    Task DeleteMovieAsync(int radarrId, int tmdbId, CancellationToken cancellationToken = default);
+    Task DeleteMovieAsync(
+        int radarrId,
+        int tmdbId,
+        DeletionTrigger trigger,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -19,7 +24,7 @@ public interface IRadarrMovieManagementService
 ///     the current policy and active protection rules. Watch activity comes from the latest completed ranking
 ///     snapshot, so the policy's data-freshness threshold refuses deletions driven by a stale ranking. Unavailable
 ///     data and uninterpretable rules are always vetoes, never permission to delete. The Radarr record is read last
-///     to keep the gap before the DELETE short.
+///     to keep the gap before the DELETE short; only the write-ahead audit entry is saved in between.
 /// </summary>
 public sealed class RadarrMovieManagementService(
     IRadarrClient client,
@@ -30,10 +35,15 @@ public sealed class RadarrMovieManagementService(
     ITmdbMovieMetadataProvider metadataProvider,
     IEligibilityEvaluator eligibilityEvaluator,
     IMovieProtectionEvaluator protectionEvaluator,
-    IClock clock
+    IClock clock,
+    DeletionAuditor auditor
 ) : IRadarrMovieManagementService
 {
-    public async Task DeleteMovieAsync(int radarrId, int tmdbId, CancellationToken cancellationToken = default)
+    public Task DeleteMovieAsync(
+        int radarrId,
+        int tmdbId,
+        DeletionTrigger trigger,
+        CancellationToken cancellationToken = default)
     {
         if (radarrId <= 0)
             throw new ArgumentOutOfRangeException(nameof(radarrId), radarrId, "Radarr movie ID must be positive.");
@@ -41,14 +51,40 @@ public sealed class RadarrMovieManagementService(
         if (tmdbId <= 0)
             throw new ArgumentOutOfRangeException(nameof(tmdbId), tmdbId, "TMDb movie ID must be positive.");
 
+        var audit = new DeletionAuditContext(DeletionMediaKind.Movie, radarrId, trigger)
+        {
+            TmdbId = tmdbId,
+        };
+
+        return auditor.ExecuteAsync(audit,
+            () => RevalidateAsync(radarrId, tmdbId, audit, cancellationToken),
+            () => client.DeleteMovieAsync(radarrId, cancellationToken),
+            cancellationToken);
+    }
+
+    /// <summary>Completes only when the movie may still be deleted, recording what it learns in the audit.</summary>
+    private async Task RevalidateAsync(
+        int radarrId,
+        int tmdbId,
+        DeletionAuditContext audit,
+        CancellationToken cancellationToken)
+    {
         var snapshot = await snapshotStore
             .GetLatestForMovieAsync(tmdbId, cancellationToken)
             .ConfigureAwait(false);
+
+        if (snapshot is not null)
+        {
+            audit.Title = snapshot.MovieTitle;
+            audit.Ranking = ToAuditRanking(snapshot);
+        }
 
         var policy = (await policyStore
                 .GetCurrentDefinitionAsync(cancellationToken)
                 .ConfigureAwait(false))
             .Policy;
+
+        audit.RevalidationPolicyVersion = policy.PolicyVersion;
 
         var unparsableRules = new List<ProtectionRuleDefinition>();
 
@@ -70,11 +106,13 @@ public sealed class RadarrMovieManagementService(
         var current = movies.SingleOrDefault(movie => movie.Id == radarrId);
 
         if (current is null)
-            throw new InvalidOperationException($"Radarr movie #{radarrId} no longer exists.");
+            throw new DeletionIdentityChangedException($"Radarr movie #{radarrId} no longer exists.");
 
         if (current.TmdbId != tmdbId)
-            throw new InvalidOperationException(
+            throw new DeletionIdentityChangedException(
                 $"Radarr movie #{radarrId} no longer matches TMDb #{tmdbId}; deletion was not sent.");
+
+        audit.Title ??= current.Title;
 
         var vetoes = GetCurrentVetoes(current,
             snapshot,
@@ -86,11 +124,24 @@ public sealed class RadarrMovieManagementService(
 
         if (vetoes.Count > 0)
             throw new DeletionRefusedException(vetoes);
-
-        await client
-            .DeleteMovieAsync(radarrId, cancellationToken)
-            .ConfigureAwait(false);
     }
+
+    private static DeletionAuditRanking ToAuditRanking(RankingSnapshot snapshot) =>
+        new()
+        {
+            RunId = snapshot.RunId,
+            PolicyVersion = snapshot.PolicyVersion,
+            TotalScore = snapshot.Score?.TotalScore,
+            Contributions = snapshot
+                .Score
+                ?.Contributions
+                .Select(contribution => new DeletionAuditScoreContribution(contribution.RuleId,
+                    contribution.DisplayName,
+                    contribution.NormalizedValue,
+                    contribution.Weight,
+                    contribution.WeightedContribution))
+                .ToList() ?? [],
+        };
 
     private List<string> GetCurrentVetoes(
         RadarrMovie current,
