@@ -99,6 +99,22 @@ public sealed class StorageRecommendationOutcomeTests
     }
 
     [Fact]
+    public void RankingOutdated_HasNoRecommendationsAndKeepsItsReason()
+    {
+        var outcome = StorageRecommendationOutcome.RankingOutdated("Policy changed.");
+
+        Assert.Equal(StorageMeasurementStatus.RankingOutdated, outcome.MeasurementStatus);
+        Assert.Null(outcome.Recommendations);
+        Assert.Equal("Policy changed.", outcome.WithheldReason);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void RankingOutdated_RequiresAReason(string reason) =>
+        Assert.Throws<ArgumentException>(() => StorageRecommendationOutcome.RankingOutdated(reason));
+
+    [Fact]
     public void Stale_HasNoRecommendations()
     {
         var outcome = StorageRecommendationOutcome.Stale();

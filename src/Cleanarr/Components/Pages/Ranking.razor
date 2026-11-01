@@ -127,6 +127,13 @@
                     </MudAlert>
 
                     break;
+                case StorageMeasurementStatus.RankingOutdated:
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined"
+                              data-testid="ranking-recommendations-withheld">
+                        @_overview.Recommendations.WithheldReason Recommendations are withheld until ranking runs again.
+                    </MudAlert>
+
+                    break;
                 case StorageMeasurementStatus.Available:
                     var set = _overview.Recommendations.Recommendations!;
 
@@ -175,7 +182,7 @@
                             <MudButton Variant="Variant.Filled"
                                        Color="Color.Error"
                                        StartIcon="@Icons.Material.Filled.DeleteSweep"
-                                       Disabled="@(_bulkDeleting || _deletingTmdbIds.Count > 0 || !HasBulkDeletionTargets())"
+                                       Disabled="@(_deleteInProgress || !HasBulkDeletionTargets())"
                                        OnClick="ConfirmDeleteThroughRankAsync">
                                 Delete recommendations
                             </MudButton>
@@ -305,7 +312,7 @@
                         <MudIconButton Size="Size.Small"
                                        Icon="@Icons.Material.Filled.DeleteForever"
                                        Color="Color.Error"
-                                       Disabled="@(context.Snapshot.Movie.RadarrId is null || _deletingTmdbIds.Contains(context.Snapshot.Movie.TmdbId))"
+                                       Disabled="@(context.Snapshot.Movie.RadarrId is null || _deleteInProgress)"
                                        OnClick="@(() => ConfirmDeleteAsync(context))"
                                        aria-label="@($"Delete {GetMovieLabel(context.Snapshot)} from Radarr and delete its files")"
                                        data-testid="delete-ranking-movie"/>
@@ -435,12 +442,11 @@
     private RankingOverview? _overview;
     private IReadOnlyList<SnapshotRow> _rows = [];
     private readonly HashSet<int> _expandedTmdbIds = [];
-    private readonly HashSet<int> _deletingTmdbIds = [];
     private readonly HashSet<int> _deletedTmdbIds = [];
     private readonly HashSet<string> _activeProtectionKeys = new(StringComparer.Ordinal);
     private bool _loading = true;
     private bool _triggering;
-    private bool _bulkDeleting;
+    private bool _deleteInProgress;
     private int _deleteThroughRank = 1;
     private string? _error;
     private RankingProgressSnapshot? _progress;
@@ -707,7 +713,39 @@
         await RebuildRowsAfterProtectionChangeAsync();
     }
 
-    private async Task ConfirmDeleteAsync(SnapshotRow row)
+    /// <summary>
+    ///     Allows one delete at a time. The gate closes before the first await, so a double-click cannot raise a second
+    ///     confirmation or send a duplicate request, and it stays closed until the action ends.
+    /// </summary>
+    private async Task RunExclusiveDeleteAsync(Func<Task> delete)
+    {
+        if (_deleteInProgress)
+            return;
+
+        _deleteInProgress = true;
+
+        try
+        {
+            await delete();
+        }
+        catch (OperationCanceledException) when (!_lifetime.IsCancellationRequested)
+        {
+            // The confirmation prompt outlived the JS interop timeout, so its answer can no longer be trusted.
+            Snackbar.Add("The confirmation timed out; nothing was deleted.", Severity.Warning);
+        }
+        finally
+        {
+            _deleteInProgress = false;
+        }
+    }
+
+    private Task ConfirmDeleteAsync(SnapshotRow row) =>
+        RunExclusiveDeleteAsync(() => DeleteRowAsync(row));
+
+    private Task ConfirmDeleteThroughRankAsync() =>
+        RunExclusiveDeleteAsync(DeleteThroughRankAsync);
+
+    private async Task DeleteRowAsync(SnapshotRow row)
     {
         var radarrId = row.Snapshot.Movie.RadarrId;
 
@@ -719,8 +757,6 @@
 
         if (!confirmed)
             return;
-
-        _deletingTmdbIds.Add(row.Snapshot.Movie.TmdbId);
 
         try
         {
@@ -739,16 +775,28 @@
         {
             Snackbar.Add($"Unable to delete {movieLabel}: {ex.Message}", Severity.Error);
         }
-        finally
-        {
-            _deletingTmdbIds.Remove(row.Snapshot.Movie.TmdbId);
-        }
     }
 
-    private async Task ConfirmDeleteThroughRankAsync()
+    private async Task DeleteThroughRankAsync()
     {
-        if (_bulkDeleting)
+        // An open page can outlive the ranking it shows, so check the current outcome before offering to delete.
+        try
+        {
+            await LoadOverviewAsync();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Unable to confirm the current recommendations: {ex.Message}", Severity.Error);
+
             return;
+        }
+
+        if (_overview!.Recommendations.MeasurementStatus != StorageMeasurementStatus.Available)
+        {
+            Snackbar.Add("Recommendations are no longer available, so nothing was deleted.", Severity.Warning);
+
+            return;
+        }
 
         var targets = _rows
             .Where(row => row.IsRecommended && row.RecommendationRank <= _deleteThroughRank)
@@ -776,12 +824,6 @@
         if (!confirmed)
             return;
 
-        _bulkDeleting = true;
-        await InvokeAsync(StateHasChanged);
-
-        foreach (var target in targets)
-            _deletingTmdbIds.Add(target.Snapshot.Movie.TmdbId);
-
         var deletedTmdbIds = new HashSet<int>();
         var failures = new List<string>();
 
@@ -800,17 +842,11 @@
             {
                 failures.Add($"{GetMovieLabel(snapshot)}: {ex.Message}");
             }
-            finally
-            {
-                _deletingTmdbIds.Remove(snapshot.Movie.TmdbId);
-            }
         }
 
         _rows = _rows
             .Where(row => !deletedTmdbIds.Contains(row.Snapshot.Movie.TmdbId))
             .ToList();
-
-        _bulkDeleting = false;
 
         if (failures.Count == 0)
         {

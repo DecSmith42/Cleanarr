@@ -6,9 +6,10 @@ namespace Cleanarr.Application.Storage;
 ///     volume that cannot be measured withholds recommendations rather than failing the caller;
 ///     which movies to pick and where to stop is delegated entirely to
 ///     <see cref="IStorageRecommendationSelector" />, which is never invoked unless the measurement is
-///     both present and fresh. Snapshots now covered by an active movie, manual, or person protection rule are
-///     withheld from selection even when the rule was added after the ranking run; company and Radarr-tag rules
-///     need data snapshots do not store, so they are enforced by execution-time deletion revalidation.
+///     both present and fresh. Recommendations are also withheld when the ranking used another policy version, is
+///     stale or future-dated, or predates a company or Radarr-tag rule, which snapshots hold no data to re-check.
+///     Snapshots now covered by an active movie, manual, or person protection rule are left out of selection even
+///     when the rule was added after the ranking run.
 /// </summary>
 public sealed class StorageRecommendationWorkflow(
     IStorageMeasurementProvider measurementProvider,
@@ -64,9 +65,14 @@ public sealed class StorageRecommendationWorkflow(
         var snapshots = await getSnapshots(cancellationToken)
             .ConfigureAwait(false);
 
-        var protectionPolicy = ProtectionPolicyFactory.FromRules(await protectionRuleStore
+        var rules = await protectionRuleStore
             .GetActiveRulesAsync(cancellationToken)
-            .ConfigureAwait(false));
+            .ConfigureAwait(false);
+
+        if (GetOutdatedRankingReason(snapshots, policy, rules, now) is { } reason)
+            return StorageRecommendationOutcome.RankingOutdated(reason);
+
+        var protectionPolicy = ProtectionPolicyFactory.FromRules(rules);
 
         var candidates = snapshots
             .Where(snapshot => !IsProtectedByCurrentRules(snapshot, protectionPolicy))
@@ -75,6 +81,26 @@ public sealed class StorageRecommendationWorkflow(
         var recommendations = selector.Select(candidates, measurement.FreeBytes, policy.FreeSpaceBufferBytes, now);
 
         return StorageRecommendationOutcome.Available(recommendations);
+    }
+
+    private static string? GetOutdatedRankingReason(
+        IReadOnlyList<RankingSnapshot> snapshots,
+        ScoringPolicyContext policy,
+        IReadOnlyList<ProtectionRuleDefinition> rules,
+        DateTimeOffset now)
+    {
+        if (snapshots.Any(snapshot => snapshot.PolicyVersion != policy.PolicyVersion))
+            return "The movie scoring policy changed after the latest ranking.";
+
+        if (snapshots.Any(snapshot => snapshot.IsRankable &&
+                                      (snapshot.CalculatedAtUtc > now ||
+                                       now - snapshot.CalculatedAtUtc > policy.DataFreshnessThreshold)))
+            return "The latest ranking is stale or future-dated.";
+
+        return rules.Any(rule => rule.Reason is ProtectionReason.AllowlistedCompany or ProtectionReason.RadarrTag &&
+                                 snapshots.Any(snapshot => rule.UpdatedUtc >= snapshot.CalculatedAtUtc))
+            ? "A company or Radarr-tag protection rule was added or updated after the latest ranking."
+            : null;
     }
 
     private static bool IsProtectedByCurrentRules(RankingSnapshot snapshot, ProtectionPolicy protectionPolicy)

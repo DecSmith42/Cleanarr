@@ -88,7 +88,9 @@ separate `/radarr` display page uses title/year matching.
   item must be in the latest completed ranking, whose watch data must be available and within the data-freshness
   threshold (TV also carries forward that ranking's watch findings). Any veto, unparsable active rule, or data
   unavailable to verify a veto throws `DeletionRefusedException` and nothing is deleted. Movie recommendations also drop snapshots covered by movie, manual, or person rules added after the run;
-  company and Radarr-tag rules are enforced only at execution time. There is no automated cleanup execution.
+  movie recommendations are withheld when the ranking used another policy version, is stale or future-dated, or predates
+  an added or updated company or Radarr-tag rule. Delete actions on each ranking page run one at a time. There is no automated
+  cleanup execution.
 - Both management services run each attempt through `DeletionAuditor`, which writes one `IDeletionAuditStore` entry per
   attempt. Refused, identity-changed (`DeletionIdentityChangedException`), and failed attempts are recorded best-effort
   and their original exception always propagates. An attempt that passes revalidation first saves a pending entry; if

@@ -178,7 +178,7 @@
                         <MudButton Variant="Variant.Filled"
                                    Color="Color.Error"
                                    StartIcon="@Icons.Material.Filled.DeleteSweep"
-                                   Disabled="@(_bulkDeleting || _deletingSonarrIds.Count > 0 || !HasBulkDeletionTargets())"
+                                   Disabled="@(_deleteInProgress || !HasBulkDeletionTargets())"
                                    OnClick="ConfirmDeleteThroughRankAsync">
                             Delete recommendations
                         </MudButton>
@@ -282,7 +282,7 @@
                         <MudIconButton Size="Size.Small"
                                        Icon="@Icons.Material.Filled.DeleteForever"
                                        Color="Color.Error"
-                                       Disabled="@_deletingSonarrIds.Contains(context.SonarrId)"
+                                       Disabled="@_deleteInProgress"
                                        OnClick="@(() => ConfirmDeleteAsync(context))"
                                        aria-label="@($"Delete {SeriesLabel(context)} from Sonarr and delete its files")"
                                        data-testid="delete-ranking-series"/>
@@ -420,9 +420,8 @@
     private bool _loading = true;
     private bool _running;
     private bool _protecting;
-    private bool _bulkDeleting;
+    private bool _deleteInProgress;
     private int _deleteThroughRank = 1;
-    private readonly HashSet<int> _deletingSonarrIds = [];
     private string? _error;
     private string? _runError;
 
@@ -645,15 +644,45 @@
             ? $"{item.Title} ({item.Year})"
             : item.Title;
 
-    private async Task ConfirmDeleteAsync(TvRankingItem item)
+    /// <summary>
+    ///     Allows one delete at a time. The gate closes before the first await, so a double-click cannot raise a second
+    ///     confirmation or send a duplicate request, and it stays closed until the action ends.
+    /// </summary>
+    private async Task RunExclusiveDeleteAsync(Func<Task> delete)
+    {
+        if (_deleteInProgress)
+            return;
+
+        _deleteInProgress = true;
+
+        try
+        {
+            await delete();
+        }
+        catch (OperationCanceledException) when (!_lifetime.IsCancellationRequested)
+        {
+            // The confirmation prompt outlived the JS interop timeout, so its answer can no longer be trusted.
+            Snackbar.Add("The confirmation timed out; nothing was deleted.", Severity.Warning);
+        }
+        finally
+        {
+            _deleteInProgress = false;
+        }
+    }
+
+    private Task ConfirmDeleteAsync(TvRankingItem item) =>
+        RunExclusiveDeleteAsync(() => DeleteSeriesAsync(item));
+
+    private Task ConfirmDeleteThroughRankAsync() =>
+        RunExclusiveDeleteAsync(DeleteThroughRankAsync);
+
+    private async Task DeleteSeriesAsync(TvRankingItem item)
     {
         var label = SeriesLabel(item);
         var confirmed = await JavaScript.InvokeAsync<bool>("confirm", $"Permanently delete {label}? This removes the Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list.");
 
         if (!confirmed)
             return;
-
-        _deletingSonarrIds.Add(item.SonarrId);
 
         try
         {
@@ -666,17 +695,10 @@
         {
             Snackbar.Add($"Unable to delete {label}: {ex.Message}", Severity.Error);
         }
-        finally
-        {
-            _deletingSonarrIds.Remove(item.SonarrId);
-        }
     }
 
-    private async Task ConfirmDeleteThroughRankAsync()
+    private async Task DeleteThroughRankAsync()
     {
-        if (_bulkDeleting)
-            return;
-
         var targets = _rows
             .Where(item => _ranks.TryGetValue(item.SonarrId, out var rank) && rank <= _deleteThroughRank)
             .OrderBy(item => _ranks[item.SonarrId])
@@ -695,15 +717,11 @@
         if (!confirmed)
             return;
 
-        _bulkDeleting = true;
-        await InvokeAsync(StateHasChanged);
         var deleted = new List<int>();
         var failures = new List<string>();
 
         foreach (var target in targets)
         {
-            _deletingSonarrIds.Add(target.SonarrId);
-
             try
             {
                 await SonarrSeriesManagement.DeleteSeriesAsync(target.SonarrId, target.TvdbId, target.TmdbId, DeletionTrigger.Bulk, CancellationToken.None);
@@ -717,16 +735,10 @@
             {
                 failures.Add($"{SeriesLabel(target)}: {ex.Message}");
             }
-            finally
-            {
-                _deletingSonarrIds.Remove(target.SonarrId);
-            }
         }
 
         foreach (var sonarrId in deleted)
             RemoveSeries(sonarrId);
-
-        _bulkDeleting = false;
 
         Snackbar.Add(failures.Count == 0
                 ? $"{deleted.Count} recommended series and their files were deleted from Sonarr."

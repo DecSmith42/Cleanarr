@@ -302,24 +302,151 @@ public sealed class StorageRecommendationWorkflowTests
     }
 
     [Fact]
-    public async Task RecommendAsync_LeavesCompanyAndTagRulesToExecutionTimeRevalidation()
+    public async Task RecommendAsync_KeepsRecommendationsWhenCompanyAndTagRulesPredateTheRun()
     {
         var snapshots = new[] { WithCredits(CreateSnapshot(603)) };
         var selector = new RecordingSelector();
 
-        var workflow = new StorageRecommendationWorkflow(new FakeMeasurementProvider(FreshMeasurement()),
+        var workflow = CreateWorkflow(snapshots,
+            selector,
+            rules:
+            [
+                Rule(ProtectionReason.AllowlistedCompany, "9") with
+                {
+                    UpdatedUtc = Now.AddDays(-1),
+                },
+                Rule(ProtectionReason.RadarrTag, "4") with
+                {
+                    UpdatedUtc = Now.AddDays(-1),
+                },
+            ]);
+
+        var outcome = await workflow.RecommendAsync();
+
+        Assert.Equal(StorageMeasurementStatus.Available, outcome.MeasurementStatus);
+        Assert.Equal(snapshots, selector.ReceivedCandidates);
+    }
+
+    [Theory]
+    [InlineData(ProtectionReason.AllowlistedCompany, 0)]
+    [InlineData(ProtectionReason.AllowlistedCompany, 1)]
+    [InlineData(ProtectionReason.RadarrTag, 1)]
+    public async Task RecommendAsync_WhenACompanyOrTagRuleChangedAfterTheRun_WithholdsRecommendations(
+        ProtectionReason reason,
+        int minutesAfterRun)
+    {
+        var selector = new RecordingSelector();
+
+        var workflow = CreateWorkflow([CreateSnapshot()],
+            selector,
+            rules:
+            [
+                Rule(reason, "9") with
+                {
+                    UpdatedUtc = Now.AddMinutes(minutesAfterRun),
+                },
+            ]);
+
+        var outcome = await workflow.RecommendAsync();
+
+        AssertOutdated(outcome, selector, "protection rule was added or updated");
+    }
+
+    [Fact]
+    public async Task RecommendAsync_WhenThePolicyChangedAfterTheRun_WithholdsRecommendations()
+    {
+        var selector = new RecordingSelector();
+
+        var workflow = CreateWorkflow([
+                CreateSnapshot() with
+                {
+                    PolicyVersion = 2,
+                },
+            ],
+            selector);
+
+        var outcome = await workflow.RecommendAsync();
+
+        AssertOutdated(outcome, selector, "policy changed");
+    }
+
+    [Theory]
+    [InlineData(-2)]
+    [InlineData(1)]
+    public async Task RecommendAsync_WhenTheRankingIsStaleOrFutureDated_WithholdsRecommendations(int offsetDays)
+    {
+        var selector = new RecordingSelector();
+
+        var workflow = CreateWorkflow([
+                CreateSnapshot() with
+                {
+                    CalculatedAtUtc = Now.AddDays(offsetDays),
+                },
+            ],
+            selector);
+
+        var outcome = await workflow.RecommendAsync();
+
+        AssertOutdated(outcome, selector, "stale or future-dated");
+    }
+
+    [Fact]
+    public async Task RecommendAsync_WhenTheRankingIsExactlyAtTheFreshnessLimit_KeepsRecommendations()
+    {
+        var selector = new RecordingSelector();
+
+        var workflow = CreateWorkflow([
+                CreateSnapshot() with
+                {
+                    CalculatedAtUtc = Now.AddDays(-1),
+                },
+            ],
+            selector);
+
+        var outcome = await workflow.RecommendAsync();
+
+        Assert.Equal(StorageMeasurementStatus.Available, outcome.MeasurementStatus);
+    }
+
+    [Fact]
+    public async Task RecommendAsync_IgnoresStaleSnapshotsThatCouldNotBeRecommended()
+    {
+        var selector = new RecordingSelector();
+
+        var workflow = CreateWorkflow([
+                CreateSnapshot() with
+                {
+                    Score = null,
+                    CalculatedAtUtc = Now.AddDays(-30),
+                },
+            ],
+            selector);
+
+        var outcome = await workflow.RecommendAsync();
+
+        Assert.Equal(StorageMeasurementStatus.Available, outcome.MeasurementStatus);
+    }
+
+    private static StorageRecommendationWorkflow CreateWorkflow(
+        IReadOnlyList<RankingSnapshot> snapshots,
+        RecordingSelector selector,
+        IReadOnlyList<ProtectionRuleDefinition>? rules = null) =>
+        new(new FakeMeasurementProvider(FreshMeasurement()),
             new FakeSnapshotStore(snapshots),
             new FakePolicyProvider(CreatePolicy()),
-            new FakeProtectionRuleStore([
-                Rule(ProtectionReason.AllowlistedCompany, "9"),
-                Rule(ProtectionReason.RadarrTag, "4"),
-            ]),
+            new FakeProtectionRuleStore(rules ?? []),
             selector,
             new FrozenClock(Now));
 
-        await workflow.RecommendAsync();
-
-        Assert.Equal(snapshots, selector.ReceivedCandidates);
+    private static void AssertOutdated(
+        StorageRecommendationOutcome outcome,
+        RecordingSelector selector,
+        string expectedReason)
+    {
+        Assert.Equal(StorageMeasurementStatus.RankingOutdated, outcome.MeasurementStatus);
+        Assert.Null(outcome.Recommendations);
+        Assert.Contains(expectedReason, outcome.WithheldReason);
+        Assert.Null(selector.ReceivedCandidates);
     }
 
     private static StorageMeasurement FreshMeasurement() =>

@@ -290,6 +290,71 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
             });
 
     [Fact]
+    public Task Ranking_SavingANewPolicy_WithholdsRecommendationsUntilRankingRunsAgain() =>
+        RunIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.RankingSettings,
+            async session =>
+            {
+                var page = session.Page;
+                var originalVersion = await ReadPolicyVersionAsync(page);
+
+                await Ui
+                    .Button(page, "Save policy")
+                    .ClickAsync();
+
+                await Expect(PolicyVersionChip(page))
+                    .ToContainTextAsync($"Current version: v{originalVersion + 1}");
+
+                await session.GotoAsync(AppRoutes.Ranking);
+
+                await Expect(page.GetByTestId("ranking-recommendations-withheld"))
+                    .ToContainTextAsync("The movie scoring policy changed after the latest ranking.");
+
+                await Expect(Ui.Button(page, "Delete recommendations"))
+                    .ToHaveCountAsync(0);
+            });
+
+    [Fact]
+    public Task Ranking_DoubleClickingDelete_AsksOnceAndDeletesOnce() =>
+        RunIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var page = session.Page;
+                var confirmations = 0;
+
+                page.Dialog += async (_, dialog) =>
+                {
+                    Interlocked.Increment(ref confirmations);
+                    await dialog.AcceptAsync();
+                };
+
+                await page
+                    .GetByRole(AriaRole.Button,
+                        new()
+                        {
+                            Name = "Delete Silent Foundry (2020) from Radarr and delete its files",
+                            Exact = true,
+                        })
+                    .DblClickAsync();
+
+                var table = page.GetByTestId("ranking-snapshot-table");
+
+                await Expect(table)
+                    .Not
+                    .ToContainTextAsync("Silent Foundry");
+
+                await session.GotoAsync(AppRoutes.DeletionHistory);
+
+                await Expect(Ui.CellsFor(page.GetByTestId("deletion-audit-table"), "Target"))
+                    .ToHaveCountAsync(1);
+
+                Assert.Equal(1, confirmations);
+            });
+
+    [Fact]
     public Task Ranking_CanExplicitlyDeleteMovieAndFilesFromRadarr() =>
         RunIsolatedAsync(E2EScenario.Populated,
             Viewport.Desktop,

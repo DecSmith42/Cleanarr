@@ -195,6 +195,45 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
             });
 
     [Fact]
+    public Task TvSeriesDeletion_DoubleClickAsksOnceAndDeletesOnce() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, _) =>
+            {
+                var page = session.Page;
+                var confirmations = 0;
+
+                page.Dialog += async (_, dialog) =>
+                {
+                    Interlocked.Increment(ref confirmations);
+                    await dialog.AcceptAsync();
+                };
+
+                var row = page
+                    .GetByTestId("tv-ranking-snapshot-table")
+                    .Locator("tr")
+                    .Filter(new()
+                    {
+                        Has = page.Locator("[aria-controls=\"tv-series-details-100002\"]"),
+                    });
+
+                await row
+                    .GetByTestId("delete-ranking-series")
+                    .DblClickAsync();
+
+                await Expect(row)
+                    .ToHaveCountAsync(0);
+
+                await session.GotoAsync(AppRoutes.DeletionHistory);
+
+                await Expect(Ui.CellsFor(page.GetByTestId("deletion-audit-table"), "Target"))
+                    .ToHaveCountAsync(1);
+
+                Assert.Equal(1, confirmations);
+            });
+
+    [Fact]
     public Task TvSeriesDeletion_RevalidatesAndDeletesThroughSonarr() =>
         RunTvIsolatedAsync(E2EScenario.Populated,
             Viewport.Desktop,

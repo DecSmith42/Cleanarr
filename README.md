@@ -88,8 +88,10 @@ more conservative stable-ID correlation described above.
   category). Raw error text, URLs, and keys are never stored. The audit entry is saved before the delete request is
   sent; if it cannot be saved, the deletion is blocked. If the result of a sent request cannot be recorded, the entry
   stays pending, meaning the item may have been deleted.
-- Protecting a movie, or a person in a role, removes affected movies from the current recommendations immediately;
-  company and Radarr-tag rules take effect in recommendations after the next ranking run but block deletion at once.
+- Protecting a movie, or a person in a role, removes affected movies from the current recommendations immediately.
+  Movie recommendations are withheld until ranking runs again when the scoring policy changed, the ranking is older
+  than the data-freshness threshold or future-dated, or a company or Radarr-tag rule was added or updated after the
+  run. Deactivating a rule takes effect in recommendations after the next run.
 
 ### TV ranking
 
