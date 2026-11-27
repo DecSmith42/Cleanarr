@@ -29,6 +29,9 @@ public static class AppRoutes
     /// <summary>An intentionally unknown route, used to exercise the not-found experience.</summary>
     public const string Unknown = "/this-route-does-not-exist";
 
+    /// <summary>The static sign-in page. It opens no circuit, so it stays out of the route-rendering matrix.</summary>
+    public const string Login = "/login";
+
     /// <summary>Every route covered by the route-rendering matrix.</summary>
     public static IReadOnlyList<string> All { get; } =
     [

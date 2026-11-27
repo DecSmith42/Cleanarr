@@ -13,8 +13,11 @@ function handleReconnectStateChanged(event) {
         reconnectModal.showModal();
     } else if (event.detail.state === "hide") {
         reconnectModal.close();
+    } else if (event.detail.state === "retrying") {
+        reloadIfSessionEnded();
     } else if (event.detail.state === "failed") {
         document.addEventListener("visibilitychange", retryWhenDocumentBecomesVisible);
+        reloadIfSessionEnded();
     } else if (event.detail.state === "rejected") {
         location.reload();
     }
@@ -42,6 +45,7 @@ async function retry() {
     } catch (err) {
         // We got an exception, server is currently unavailable
         document.addEventListener("visibilitychange", retryWhenDocumentBecomesVisible);
+        await reloadIfSessionEnded();
     }
 }
 
@@ -53,11 +57,28 @@ async function resume() {
         }
     } catch {
         reconnectModal.classList.replace("components-reconnect-paused", "components-reconnect-resume-failed");
+        await reloadIfSessionEnded();
     }
 }
 
 async function retryWhenDocumentBecomesVisible() {
     if (document.visibilityState === "visible") {
         await retry();
+    }
+}
+
+// A signed-out page answers with a redirect to the login page, while an unreachable server rejects the fetch.
+async function sessionEnded() {
+    try {
+        const response = await fetch(location.href, { redirect: "manual", cache: "no-store" });
+        return response.type === "opaqueredirect";
+    } catch {
+        return false;
+    }
+}
+
+async function reloadIfSessionEnded() {
+    if (await sessionEnded()) {
+        location.reload();
     }
 }

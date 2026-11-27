@@ -432,6 +432,9 @@ public sealed class SonarrSeriesManagementServiceTests
                 Stores,
                 Stores,
                 new FrozenClock(Now),
-                new DeletionAuditor(Audit, new FrozenClock(Now), NullLogger<DeletionAuditor>.Instance));
+                new DeletionAuditor(Audit,
+                    new AllowingDeletionSessionGate(),
+                    new FrozenClock(Now),
+                    NullLogger<DeletionAuditor>.Instance));
     }
 }

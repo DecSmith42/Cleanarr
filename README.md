@@ -10,11 +10,12 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 > their media files. Per-season and per-episode deletion is not supported.
 
 > [!WARNING]
-> The web application does not currently provide user authentication or authorization. Do not expose it to an untrusted
-> network.
+> Cleanarr requires a single-admin login, and it still must not be exposed to the internet. It can delete media, and on
+> plain HTTP, including on a LAN, the password and session cookie travel in clear.
 
 ## Current capabilities
 
+- Require a single-admin login for every page and for the live Blazor connection, with sign-out on every device at once.
 - Read Radarr movie inventory and one year of Tautulli movie history.
 - Correlate ranking data through stable TMDb and IMDb identities, with cached mappings and conservative fallback handling.
 - Enrich movies with TMDb details, credits, people, and production-company metadata.
@@ -53,6 +54,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 | `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, preview recommendations, and confirmed Sonarr deletion |
 | `/ranking/tv/settings` | Independent TV scoring policy, normalization caps, and protection rules |
 | `/deletions` | Read-only audit trail of the most recent movie and series deletion attempts |
+| `/login` | Single-admin sign-in; the only page, with the error page, that opens without a session |
 
 Existing `/ranking` and `/ranking/settings` links remain aliases for the movie pages.
 
@@ -149,6 +151,81 @@ HTTP handlers and never require live services.
 Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). [`global.json`](global.json) selects the
 required SDK.
 
+### First run: set up the admin login
+
+Cleanarr has one admin account, and it refuses to start until that account is configured. It also refuses an unsafe
+`AllowedHosts` value. There is no default password, setup page, or way to switch this off, in any environment.
+
+1. Generate a password hash. The password must be 15 to 1,024 characters. Cleanarr asks for it twice without showing it,
+   and prints only the hash. The command takes no other arguments, so never put the password on the command line:
+
+   ```powershell
+   dotnet run --project src\Cleanarr\Cleanarr.csproj -- hash-password
+   ```
+
+   For a container, run `docker run --rm -it <image> hash-password`.
+
+   That applies to a real terminal. With redirected input, Cleanarr says so on stderr and reads one line, with no second
+   prompt. Git Bash under mintty can look redirected to .NET, and the password is then shown as you type; use PowerShell
+   or prefix the command with `winpty` instead.
+
+2. Store the username and the hash. Locally, use user secrets:
+
+   ```powershell
+   dotnet user-secrets set Auth:Username <name> --project src\Cleanarr
+   dotnet user-secrets set Auth:PasswordHash <hash> --project src\Cleanarr
+   ```
+
+   In a container, set the `Auth__Username` and `Auth__PasswordHash` environment variables.
+
+3. Set `AllowedHosts` if you reach Cleanarr by anything other than `localhost`, `127.0.0.1`, or `[::1]`.
+
+| Key | Required | Default | Purpose |
+|---|---|---|---|
+| `Auth:Username` | Yes | None | Admin username, up to 256 characters; case-sensitive |
+| `Auth:PasswordHash` | Yes | None | Hash from `hash-password`; never the password itself |
+| `Auth:RequireSecureCookie` | No | `false` | `true` sends the session cookie over HTTPS only |
+| `AllowedHosts` | No | `localhost;127.0.0.1;[::1]` | Semicolon-separated host names and addresses that may reach Cleanarr |
+
+#### Allowed hosts
+
+`AllowedHosts` lists the names and addresses in the browser's address bar, separated by semicolons. Ports are ignored, so
+Docker port mapping needs no entry. Matching is case-insensitive. Your value replaces the default entirely, for example
+`cleanarr.lan;192.168.1.50`.
+
+- A request for a host that is not listed gets a `400` response. This is what you see when you open a container by its
+  LAN IP before listing that IP.
+- `*`, `[::]`, and `0.0.0.0` are refused at startup, because any one of them turns host filtering off. Blank entries and
+  entries with surrounding spaces are refused too, and so is setting the key to nothing. Subdomain wildcards such as
+  `*.home.lan` are allowed.
+- Changes take effect at restart. Editing the value on a running instance does nothing.
+
+#### Behind a reverse proxy
+
+Preserve the `Host` header and list the public name in `AllowedHosts`. Otherwise requests get a `400` response, or the
+live connection gets a `403` response. Set `Auth:RequireSecureCookie` to `true` behind TLS.
+
+> [!WARNING]
+> With `Auth:RequireSecureCookie` set to `true` on plain HTTP, the browser discards the session cookie, so login loops
+> back to the sign-in page with no error.
+
+#### Sessions
+
+- A session lasts 12 hours and is not extended by activity.
+- Signing out signs out every device.
+- Restarting Cleanarr signs everyone out.
+- Open pages return to the sign-in page within about 30 seconds of a session ending, or on the next click. A deletion
+  already running stops before its next item, and each refused item is recorded in the audit trail. A delete request
+  already sent to Radarr or Sonarr cannot be recalled.
+- Five login attempts per minute are allowed from one address, and twenty in total. Behind a reverse proxy every visitor
+  shares the proxy's address.
+- The session cookie is `SameSite=Strict`, so following a link to Cleanarr from another site may show the sign-in page
+  first even though you are signed in.
+- Other services on the same host name, such as a different port, receive the session cookie. A dedicated host name is
+  stronger.
+- Containers log a data-protection warning about keys that are not persisted. This is expected: sessions end at restart
+  anyway, and the only other effect is that a sign-in form left open across a restart asks you to try again.
+
 ### Configure
 
 The application reads these configuration sections:
@@ -164,6 +241,7 @@ The application reads these configuration sections:
 | `Ranking:TvDebugItemLimit` | Independent Development-only limit on the first Sonarr series ranked; unset by default |
 | `Storage:Path` | Existing movie media directory; free space is measured on the volume that holds it |
 | `Storage:TvPath` | Separate TV media directory; unset by default, withholding TV storage previews until configured |
+| `Auth`, `AllowedHosts` | Admin login and allowed host names; see [First run](#first-run-set-up-the-admin-login) |
 | `ConnectionStrings:Cleanarr` | SQLite connection string; defaults to `Data Source=cleanarr.db` |
 | `Telemetry:Enabled` | Optional OpenTelemetry export switch; export is also enabled when an OTLP endpoint is configured |
 
@@ -211,6 +289,7 @@ dotnet run --project src\Cleanarr\Cleanarr.csproj
 ```
 
 The development launch profile serves `http://localhost:5158` and `https://localhost:7264`.
+The application stops at startup with an error naming the missing setting until the admin login is configured.
 
 ### OpenTelemetry
 
@@ -263,7 +342,10 @@ atom BuildDocker --docker-image ghcr.io/example/cleanarr --docker-tag 1.0.0
 ```
 
 The archive is written to `_atom\atom-publish\Cleanarr-docker\cleanarr.tar.gz`. Load it into Docker with
-`docker load --input cleanarr.tar.gz`. The container listens on port `8080`. Configure integrations, persistence, storage,
+`docker load --input cleanarr.tar.gz`. The container listens on port `8080`. Set `Auth__Username` and `Auth__PasswordHash`
+first, or the container exits with an error naming the missing setting, including when upgrading from an earlier version.
+Also set `AllowedHosts` to the names you use: the default covers only `localhost`, `127.0.0.1`, and `[::1]`, so the
+container starts normally but answers a LAN IP or host name with a `400` response. Configure integrations, persistence, storage,
 and telemetry through environment variables or another deployment configuration provider; do not put credentials in the
 image.
 
@@ -304,7 +386,7 @@ pixel-perfect baselines; never commit them.
 Cleanarr is not ready to manage a production library automatically. Movie and whole-series TV ranking, preview
 recommendations, explicitly confirmed deletion through Radarr or Sonarr, and an audit trail of deletion attempts are
 implemented. Per-season or per-episode ranking/deletion, Sonarr import-list protection, automated cleanup execution,
-Seerr request context, and application access control remain unimplemented.
+Seerr request context, and multiple users or roles remain unimplemented. Access control is a single admin login.
 
 ## Contributing
 

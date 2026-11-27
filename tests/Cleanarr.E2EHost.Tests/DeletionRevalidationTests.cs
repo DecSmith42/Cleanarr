@@ -4,11 +4,14 @@ using Cleanarr.Application.Protection;
 using Cleanarr.Application.Radarr;
 using Cleanarr.Application.Settings;
 using Cleanarr.Application.Television;
+using Cleanarr.Authentication;
 using Cleanarr.Domain.Movies;
 using Cleanarr.E2EHost.Fakes;
 using Cleanarr.E2EHost.Scenarios;
 using Cleanarr.Radarr;
 using Cleanarr.Sonarr;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Server;
 
 namespace Cleanarr.E2EHost.Tests;
 
@@ -23,7 +26,7 @@ public sealed class DeletionRevalidationTests
     {
         await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
         var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
-        await using var scope = host.Services.CreateAsyncScope();
+        await using var scope = CreateSignedInScope(host);
         var query = scope.ServiceProvider.GetRequiredService<IRankingQueryService>();
         var target = (await GetRecommendedMoviesAsync(query))[0];
 
@@ -60,7 +63,7 @@ public sealed class DeletionRevalidationTests
     {
         await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
         var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
-        await using var scope = host.Services.CreateAsyncScope();
+        await using var scope = CreateSignedInScope(host);
         var query = scope.ServiceProvider.GetRequiredService<IRankingQueryService>();
         var target = (await GetRecommendedMoviesAsync(query))[0];
         var ranked = Assert.Single((await query.GetOverviewAsync()).Snapshots, s => s.Movie.TmdbId == target.TmdbId);
@@ -98,7 +101,7 @@ public sealed class DeletionRevalidationTests
     {
         await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
         var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
-        await using var scope = host.Services.CreateAsyncScope();
+        await using var scope = CreateSignedInScope(host);
         var query = scope.ServiceProvider.GetRequiredService<IRankingQueryService>();
         var target = (await GetRecommendedMoviesAsync(query))[0];
 
@@ -125,7 +128,7 @@ public sealed class DeletionRevalidationTests
     public async Task OverviewExcludingDeletedMovies_DropsThemFromSnapshotsAndRecommendations()
     {
         await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
-        await using var scope = host.Services.CreateAsyncScope();
+        await using var scope = CreateSignedInScope(host);
         var query = scope.ServiceProvider.GetRequiredService<IRankingQueryService>();
         var deleted = (await GetRecommendedMoviesAsync(query))[0].TmdbId;
 
@@ -142,7 +145,7 @@ public sealed class DeletionRevalidationTests
     {
         await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
         var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
-        await using var scope = host.Services.CreateAsyncScope();
+        await using var scope = CreateSignedInScope(host);
 
         var overview = await scope
             .ServiceProvider
@@ -170,7 +173,7 @@ public sealed class DeletionRevalidationTests
     {
         await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
         var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
-        await using var scope = host.Services.CreateAsyncScope();
+        await using var scope = CreateSignedInScope(host);
         var management = scope.ServiceProvider.GetRequiredService<ISonarrSeriesManagementService>();
 
         var snapshots = (await scope
@@ -216,6 +219,97 @@ public sealed class DeletionRevalidationTests
         Assert.Equal(DeletionTrigger.Bulk, refusal.Trigger);
         Assert.Equal(continuing.SonarrId, refusal.ManagerId);
         Assert.Equal(refused.Reasons, refusal.RefusalReasons);
+    }
+
+    [Fact]
+    public async Task Delete_AfterRevokeAll_IsRefusedAndAudited()
+    {
+        await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
+        var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
+        var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
+        await using var scope = CreateSignedInScope(host);
+        var target = (await GetRecommendedMoviesAsync(scope.ServiceProvider.GetRequiredService<IRankingQueryService>()))[0];
+
+        var series = Assert.Single((await scope
+                .ServiceProvider
+                .GetRequiredService<ITvRankingQueryService>()
+                .GetOverviewAsync())
+            .Snapshots,
+            snapshot => snapshot.SonarrId == SeriesFixture.UnwatchedId);
+
+        host
+            .Services
+            .GetRequiredService<AdminSessions>()
+            .RevokeAll();
+
+        var movieRefusal = await Assert.ThrowsAsync<DeletionRefusedException>(() => scope
+            .ServiceProvider
+            .GetRequiredService<IRadarrMovieManagementService>()
+            .DeleteMovieAsync(target.RadarrId!.Value, target.TmdbId, DeletionTrigger.Bulk));
+
+        var seriesRefusal = await Assert.ThrowsAsync<DeletionRefusedException>(() => scope
+            .ServiceProvider
+            .GetRequiredService<ISonarrSeriesManagementService>()
+            .DeleteSeriesAsync(series.SonarrId, series.TvdbId, series.TmdbId, DeletionTrigger.Bulk));
+
+        Assert.Empty(radarr.DeletedMovieIds);
+        Assert.Empty(sonarr.DeletedSeriesIds);
+
+        var trail = await GetAuditTrailAsync(scope);
+
+        Assert.Equal(2, trail.Count);
+
+        Assert.All(trail,
+            entry =>
+            {
+                Assert.Equal(DeletionAuditOutcome.Refused, entry.Outcome);
+                Assert.False(entry.DeleteRequestSent);
+                Assert.Equal(movieRefusal.Reasons, entry.RefusalReasons);
+            });
+
+        Assert.Equal(movieRefusal.Reasons, seriesRefusal.Reasons);
+        Assert.Contains("session ended", Assert.Single(movieRefusal.Reasons));
+    }
+
+    [Fact]
+    public async Task Delete_WithoutAuthenticationState_IsRefused()
+    {
+        await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
+        var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
+
+        // A plain scope never had a session set, unlike any circuit.
+        await using var scope = host.Services.CreateAsyncScope();
+        var target = (await GetRecommendedMoviesAsync(scope.ServiceProvider.GetRequiredService<IRankingQueryService>()))[0];
+
+        await Assert.ThrowsAsync<DeletionRefusedException>(() => scope
+            .ServiceProvider
+            .GetRequiredService<IRadarrMovieManagementService>()
+            .DeleteMovieAsync(target.RadarrId!.Value, target.TmdbId, DeletionTrigger.SingleRow));
+
+        Assert.Empty(radarr.DeletedMovieIds);
+
+        var audit = Assert.Single(await GetAuditTrailAsync(scope));
+        Assert.Equal(DeletionAuditOutcome.Refused, audit.Outcome);
+        Assert.False(audit.DeleteRequestSent);
+    }
+
+    /// <summary>Creates a scope carrying a real admin session, as a signed-in circuit's scope does.</summary>
+    private static AsyncServiceScope CreateSignedInScope(CleanarrE2EHost host)
+    {
+        var scope = host.Services.CreateAsyncScope();
+
+        var principal = host
+            .Services
+            .GetRequiredService<AdminSessions>()
+            .CreatePrincipal(host.AdminUsername);
+
+        var authenticationState = Assert.IsAssignableFrom<IHostEnvironmentAuthenticationStateProvider>(scope
+            .ServiceProvider
+            .GetRequiredService<AuthenticationStateProvider>());
+
+        authenticationState.SetAuthenticationState(Task.FromResult(new AuthenticationState(principal)));
+
+        return scope;
     }
 
     private static Task<IReadOnlyList<DeletionAuditEntry>> GetAuditTrailAsync(AsyncServiceScope scope) =>

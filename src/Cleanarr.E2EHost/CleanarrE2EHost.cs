@@ -2,7 +2,7 @@ namespace Cleanarr.E2EHost;
 
 /// <summary>
 ///     A running, seeded Cleanarr E2E host instance for a single <see cref="E2EScenario" />. Obtained from
-///     <see cref="CleanarrE2EHostFactory.StartAsync" />. Dispose (async) to stop Kestrel and guarantee the
+///     <see cref="CleanarrE2EHostFactory" />. Dispose (async) to stop Kestrel and guarantee the
 ///     temporary SQLite database - and its -wal/-shm/-journal siblings - is deleted, even if disposal
 ///     happens after a test failure.
 /// </summary>
@@ -14,12 +14,20 @@ public sealed class CleanarrE2EHost : IAsyncDisposable
     private readonly WebApplication _app;
     private int _disposed;
 
-    internal CleanarrE2EHost(WebApplication app, E2EScenario scenario, Uri baseAddress, string tempDbPath)
+    internal CleanarrE2EHost(
+        WebApplication app,
+        E2EScenario scenario,
+        Uri baseAddress,
+        string tempDbPath,
+        string adminUsername,
+        string adminPassword)
     {
         _app = app;
         TempDatabasePath = tempDbPath;
         Scenario = scenario;
         BaseAddress = baseAddress;
+        AdminUsername = adminUsername;
+        AdminPassword = adminPassword;
     }
 
     /// <summary>The scenario this host was started with.</summary>
@@ -30,6 +38,12 @@ public sealed class CleanarrE2EHost : IAsyncDisposable
     ///     <c>http://127.0.0.1:53214/</c>). The port is ephemeral and assigned by the OS.
     /// </summary>
     public Uri BaseAddress { get; }
+
+    /// <summary>The synthetic admin username of this host.</summary>
+    public string AdminUsername { get; }
+
+    /// <summary>The random synthetic admin password generated for this host. It protects nothing real.</summary>
+    public string AdminPassword { get; }
 
     /// <summary>
     ///     The running host's root <see cref="IServiceProvider" />, for resolving application/persistence

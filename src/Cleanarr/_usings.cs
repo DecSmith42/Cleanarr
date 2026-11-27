@@ -10,6 +10,7 @@ global using Cleanarr.Application.Storage;
 global using Cleanarr.Application.Protection;
 global using Cleanarr.Application.Ranking;
 global using Cleanarr.Application.Television;
+global using Cleanarr.Authentication;
 global using Cleanarr.Components;
 global using Cleanarr.Domain.Protection;
 global using Cleanarr.Domain.Movies;

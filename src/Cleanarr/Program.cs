@@ -1,3 +1,6 @@
+if (AdminPasswordHashCommand.IsRequested(args))
+    return AdminPasswordHashCommand.Run(args);
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddCleanarrTelemetry(builder.Configuration, builder.Environment);
@@ -6,6 +9,8 @@ builder
     .Services
     .AddRazorComponents()
     .AddInteractiveServerComponents();
+
+builder.Services.AddCleanarrAuthentication(builder.Configuration);
 
 builder.Services.AddMudServices();
 
@@ -77,6 +82,8 @@ builder.Services.AddCleanarrApplication(options =>
 
 var app = builder.Build();
 
+app.EnsureCleanarrHostFiltering();
+
 await app.Services.MigrateDatabaseAsync();
 
 if (!app.Environment.IsDevelopment())
@@ -88,12 +95,18 @@ if (!app.Environment.IsDevelopment())
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseHttpsRedirection();
 
-app.UseAntiforgery();
+app.UseCleanarrAuthentication();
 
-app.MapStaticAssets();
+app
+    .MapStaticAssets()
+    .AllowAnonymous();
 
 app
     .MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 
+app.MapCleanarrAccountEndpoints();
+
 app.Run();
+
+return 0;

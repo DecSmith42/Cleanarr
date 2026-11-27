@@ -745,6 +745,19 @@
     private Task ConfirmDeleteThroughRankAsync() =>
         RunExclusiveDeleteAsync(DeleteThroughRankAsync);
 
+    // A confirmation that cannot be shown or answered (JS error, disconnected circuit) is not a confirmation.
+    private async Task<bool> ConfirmInBrowserAsync(string message)
+    {
+        try
+        {
+            return await JavaScript.InvokeAsync<bool>("confirm", message);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
     private async Task DeleteRowAsync(SnapshotRow row)
     {
         var radarrId = row.Snapshot.Movie.RadarrId;
@@ -753,7 +766,7 @@
             return;
 
         var movieLabel = GetMovieLabel(row.Snapshot);
-        var confirmed = await JavaScript.InvokeAsync<bool>("confirm", $"Permanently delete {movieLabel}? This removes the Radarr record and all media files. " + "The movie will not be added to Radarr's import exclusion list.");
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {movieLabel}? This removes the Radarr record and all media files. " + "The movie will not be added to Radarr's import exclusion list.");
 
         if (!confirmed)
             return;
@@ -819,7 +832,7 @@
 
         var highestRank = targets[^1].RecommendationRank;
         var reclaimedBytes = targets[^1].CumulativeReclaimedBytes ?? 0;
-        var confirmed = await JavaScript.InvokeAsync<bool>("confirm", $"Permanently delete {targets.Count} recommended movie(s), ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to " + $"{FormatBytes(reclaimedBytes)}? This removes every selected Radarr record and all media files. " + "The movies will not be added to Radarr's import exclusion list.");
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended movie(s), ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to " + $"{FormatBytes(reclaimedBytes)}? This removes every selected Radarr record and all media files. " + "The movies will not be added to Radarr's import exclusion list.");
 
         if (!confirmed)
             return;

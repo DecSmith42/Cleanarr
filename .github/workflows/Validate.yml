@@ -8,7 +8,7 @@ on:
 permissions: { }
 
 concurrency:
-  group: ${{ format('{0}-{1}', github.workflow, github.ref) }}
+  group: ${{ format('github.workflow-github.ref') }}
   cancel-in-progress: true
 
 jobs:

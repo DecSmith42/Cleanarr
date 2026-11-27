@@ -72,15 +72,22 @@ public sealed class PageSession
         CleanarrE2EHost host,
         Viewport viewport,
         string testName,
-        string route)
+        string route,
+        bool authenticated = true)
     {
         ArgumentNullException.ThrowIfNull(browser);
         ArgumentNullException.ThrowIfNull(host);
 
         var options = E2EOptions.Current;
+        var contextOptions = ViewportProfile.CreateContextOptions(viewport, host.BaseAddress);
+
+        if (authenticated)
+            contextOptions.StorageState = await AdminSession
+                .GetStorageStateAsync(browser, host)
+                .ConfigureAwait(false);
 
         var context = await browser
-            .NewContextAsync(ViewportProfile.CreateContextOptions(viewport, host.BaseAddress))
+            .NewContextAsync(contextOptions)
             .ConfigureAwait(false);
 
         try
@@ -143,6 +150,25 @@ public sealed class PageSession
 
         await WaitForInteractiveAsync()
             .ConfigureAwait(false);
+    }
+
+    /// <summary>Navigates to a statically rendered <paramref name="route" />, with no wait for a circuit.</summary>
+    public async Task GotoStaticAsync(string route)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(route);
+
+        _route = route;
+
+        var response = await Page
+            .GotoAsync(route,
+                new()
+                {
+                    WaitUntil = WaitUntilState.DOMContentLoaded,
+                })
+            .ConfigureAwait(false);
+
+        if (response is null)
+            throw new InvalidOperationException($"Navigating to '{route}' produced no HTTP response.");
     }
 
     /// <summary>Waits for the current document to become an interactive, healthy Blazor Server page.</summary>

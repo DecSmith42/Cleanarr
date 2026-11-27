@@ -599,7 +599,10 @@ public sealed class RadarrMovieManagementServiceTests
                 new EligibilityEvaluator(),
                 new MovieProtectionEvaluator(new ProtectionEvaluator()),
                 new FrozenClock(Now),
-                new DeletionAuditor(Audit, new FrozenClock(Now), NullLogger<DeletionAuditor>.Instance));
+                new DeletionAuditor(Audit,
+                    new AllowingDeletionSessionGate(),
+                    new FrozenClock(Now),
+                    NullLogger<DeletionAuditor>.Instance));
     }
 
     private sealed class FakeClient : IRadarrClient

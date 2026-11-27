@@ -10,15 +10,18 @@ scoring and protection rules, persisted ranking snapshots, and preview-only free
 
 Cleanarr supports explicitly confirmed deletion of selected Radarr movie or whole-series Sonarr records and their media
 files from the ranking pages, and records every deletion attempt in a persisted audit trail shown at `/deletions`.
-Per-season/per-episode deletion, Sonarr import-list protection, Seerr integration, automated cleanup execution, Compose
-deployment, and application authentication/authorization are not implemented. Keep user-facing claims and tests explicit
-about that boundary.
+Every route except a short anonymous allowlist requires one configured admin, through a cookie session. There are no
+other users, roles, or stores of users.
+
+Per-season/per-episode deletion, Sonarr import-list protection, Seerr integration, automated cleanup execution, and
+Compose deployment are not implemented. Keep user-facing claims and tests explicit about that boundary.
 
 ## Repository layout
 
 - `Cleanarr.slnx` - solution entry point
 - `src/` - runtime and library projects
 - `src/Cleanarr/` - Blazor web application, composition root, pages, theme, and static assets
+- `src/Cleanarr/Authentication/` - single-admin login, sessions, circuit guard, request guards, and startup validation
 - `src/Cleanarr.Domain/` - eligibility, protection, scoring, recommendation, and time abstractions
 - `src/Cleanarr.Application/` - ranking orchestration, data gathering, correlation, scheduling, and storage workflows
 - `src/Cleanarr.Persistence/` - EF Core SQLite context, repositories, entities, and migrations
@@ -55,11 +58,16 @@ There is no `Cleanarr.Seerr` project. Treat Seerr as planned until a client and 
 | `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations, and confirmed Sonarr deletion |
 | `/ranking/tv/settings` | Independent TV policy, normalization caps, and protection-rule editing |
 | `/deletions` | Read-only deletion audit trail (most recent attempts first) |
-| `/Error`, `/not-found` | Production error and status-code pages |
+| `/login` | Static sign-in page, anonymous, no circuit |
+| `POST /account/login` | Credential check; anonymous, rate limited, explicit antiforgery |
+| `POST /account/logout` | Ends every session; anonymous route that acts only for a signed-in caller with a valid token |
+| `/Error`, `/not-found` | Production error and status-code pages; `/Error` is anonymous and static, `/not-found` needs a session |
 
 TMDb participates in ranking but has no `/status` card. The ranking workflow correlates stable TMDb/IMDb identities; the
 separate `/radarr` display page uses title/year matching.
 `/ranking` and `/ranking/settings` remain aliases for the movie pages.
+Every route not marked anonymous above requires a session. An anonymous request for one, including an unknown URL, gets
+a redirect to `/login`; anonymous `/_blazor` requests get `401`.
 
 ## Architecture and runtime behavior
 
@@ -70,6 +78,21 @@ separate `/radarr` display page uses title/year matching.
   eligibility/protection findings, source timestamps, identity mappings, and the append-only deletion audit trail in
   SQLite.
 - `Cleanarr` registers typed integration clients and application/persistence services. EF Core migrations run at startup.
+- Authentication is deny-by-default: a fallback authorization policy covers every endpoint, including the hub and any
+  future route, and `Components/Pages/_Imports.razor` adds `[Authorize]` to pages. The anonymous allowlist is exactly:
+  static assets, `GET /login`, `/Error`, `POST /account/login`, `POST /account/logout`, and `/_e2e/ready` in the E2E host
+  only. A new page or endpoint must pass `Endpoints_AnonymousSet_MatchesAllowlist` and
+  `RoutableComponents_RequireAuthorization_ExceptLoginAndError`; widen the allowlist only as a deliberate decision.
+- `AdminSessions` holds one per-process generation. A session is current only with that generation and an unexpired
+  `cleanarr:exp` claim. Logout calls `RevokeAll`, which ends every session; a restart does the same. Lifetime is a fixed
+  12 hours with no sliding.
+- An open circuit outlives its cookie check, so `AdminCircuitGuard` checks every inbound activity and drops any from an
+  ended session while moving the circuit to the anonymous state, which sends the browser to `/login`. It never throws,
+  because a throw tears the circuit down with no redirect. `AdminAuthenticationStateProvider` revalidates every 30
+  seconds for idle tabs, and `ReconnectModal.razor.js` reloads when a dropped connection's session has ended.
+  `RedirectToLogin` navigates from `OnInitialized`, because dropped render acknowledgements stop `OnAfterRender`.
+- `HubOriginGuardMiddleware` runs before authentication on `/_blazor`: a present Origin must match the request host and
+  port, an unparsable Origin is a mismatch, and a WebSocket upgrade with no Origin is refused.
 - Manual and scheduled rankings share `RankingScheduler`; its semaphore prevents concurrent runs, and overlapping
   scheduled runs are skipped rather than queued.
 - Manual runs target one library; scheduled cycles run movies and TV sequentially with independent failure boundaries.
@@ -97,6 +120,12 @@ separate `/radarr` display page uses title/year matching.
   that write fails, `DeletionAuditUnavailableException` blocks the DELETE. After the request, the entry records deleted
   or failed; if that last write fails it stays pending, meaning the media may have been deleted. Callers state whether
   the request came from a single row or a bulk action.
+- `DeletionAuditor` calls `IDeletionSessionGate` after revalidation and before the pending audit write, inside the same
+  try, because a bulk delete is one event handler that the circuit guard never sees again. A refusal is audited as
+  Refused with `DeleteRequestSent=false`, per item. Never call the gate inside the DELETE try: the pending row already
+  says the DELETE was sent, and nothing clears that. `Cleanarr.Application` has no default implementation, so a host
+  without one fails at dependency resolution. Accepted residual risk: a session that ends while the pending write waits
+  for SQLite does not stop that one DELETE, which the admin confirmed while signed in; the next bulk item is refused.
 
 Do not bypass these project boundaries by passing integration DTOs into domain logic, querying EF Core directly from
 components, or moving policy decisions into Razor pages.
@@ -203,12 +232,21 @@ Review the generated screenshot, HTML, trace, console/page/request logs, and man
 are diagnostic captures rather than screenshot baselines. The harness sanitizes secrets, authorization headers, and
 cookies and removes Playwright-owned processes and temporary databases after runs.
 
+Browser sessions sign in through the real login form; there is no test-only way around authentication. `AdminSession`
+caches each host's `StorageState`, so existing tests stay signed in without changes. Use `RunAnonymousAsync` for a session
+with no cookie, and `GotoStaticAsync` for static pages such as `/login`, which never open a circuit. Tests that sign out or
+revoke sessions use `IsolatedHostFixture`, because logout ends every session on that host, and they call
+`ExpectStatusCode(401)` for the hub and disconnect requests that follow. Login attempts are rate limited per host, so
+HTTP-level tests start a host per test.
+
 ## Configuration and security
 
 The application binds `Radarr`, `Sonarr`, `Plex`, `Tautulli`, and `Tmdb` typed options in `Program.cs`. Ranking scheduler
 options come from `Ranking`; free-space measurement comes from `Storage:Path`; persistence uses
 `ConnectionStrings:Cleanarr`.
 TV uses `Storage:TvPath` independently, with no movie-path fallback. An unset path withholds TV recommendations.
+The admin login comes from `Auth:Username` and `Auth:PasswordHash`, with optional `Auth:RequireSecureCookie`, and host
+filtering from `AllowedHosts`.
 
 - Keep local credentials in user secrets, environment variables, or an appropriate deployment configuration provider.
   `src/Cleanarr` has a `UserSecretsId`, so `dotnet user-secrets` works for the web project.
@@ -216,8 +254,21 @@ TV uses `Storage:TvPath` independently, with no movie-path fallback. An unset pa
   output, deletes stale copies from the publish directory, and fails any publish whose file list includes it. Do not
   weaken those targets.
 - Never commit API keys, tokens, authorization headers, real media paths, titles, or user activity.
-- The web application currently has no authentication or authorization. Do not imply otherwise and do not expose it to an
-  untrusted network.
+- Startup fails closed. `CleanarrAuthConfiguration.Validate` throws before `Build()` unless `Auth:Username`, a structurally
+  valid `Auth:PasswordHash`, and a restrictive `AllowedHosts` are set, so `dotnet run` fails until secrets are set.
+  `appsettings.json` supplies a loopback `AllowedHosts`, so only an unsafe override stops startup; an unlisted host gets a
+  `400`. `*`, `[::]`, and `0.0.0.0` are refused because any one disables host filtering for the whole list.
+  `AddCleanarrAuthentication` pins the validated list into `HostFilteringOptions`, so a configuration reload cannot reopen
+  the filter and a change needs a restart. There is no bypass in any environment; do not add one.
+- `hash-password` and `Validate` enforce the same length limits as login, through shared constants, so no accepted
+  configuration can be impossible to sign in with.
+- Only a PBKDF2 hash is stored, generated by the `hash-password` command before any configuration loads. The owner runs
+  that command. Agents must not run it or anything else that starts `src/Cleanarr`, which would load live keys; tests call
+  `AdminPasswordHashCommand.Run(...)` directly.
+- The admin login does not make the application safe for an untrusted network. Do not expose it to the internet, and do
+  not imply otherwise: plain HTTP sends the password and session cookie in clear.
+- No `UseForwardedHeaders` is configured, so behind a TLS proxy the app sees `http`. Keep redirects relative, and never key
+  login throttling on `X-Forwarded-For`.
 - The Atom `BuildDocker` target uses the .NET SDK `PublishContainer` target to package the web application into a
   container image. No Compose definition exists; do not document Compose deployment as supported.
 

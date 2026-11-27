@@ -676,10 +676,23 @@
     private Task ConfirmDeleteThroughRankAsync() =>
         RunExclusiveDeleteAsync(DeleteThroughRankAsync);
 
+    // A confirmation that cannot be shown or answered (JS error, disconnected circuit) is not a confirmation.
+    private async Task<bool> ConfirmInBrowserAsync(string message)
+    {
+        try
+        {
+            return await JavaScript.InvokeAsync<bool>("confirm", message);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
     private async Task DeleteSeriesAsync(TvRankingItem item)
     {
         var label = SeriesLabel(item);
-        var confirmed = await JavaScript.InvokeAsync<bool>("confirm", $"Permanently delete {label}? This removes the Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list.");
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {label}? This removes the Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list.");
 
         if (!confirmed)
             return;
@@ -712,7 +725,7 @@
         }
 
         var highestRank = _ranks[targets[^1].SonarrId];
-        var confirmed = await JavaScript.InvokeAsync<bool>("confirm", $"Permanently delete {targets.Count} recommended series, ranks 1 through {highestRank}? " + "This removes every selected Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list.");
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended series, ranks 1 through {highestRank}? " + "This removes every selected Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list.");
 
         if (!confirmed)
             return;

@@ -4,7 +4,7 @@
 [GenerateEntryPoint]
 [GenerateSolutionModel]
 internal interface IBuild : IWorkflowBuildDefinition,
-    IGithubWorkflows,
+    IGitHubWorkflows,
     ICheckPrForBreakingChanges,
     INugetPackageUnlistHelper,
     IApproveDependabotPr,
@@ -12,7 +12,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
     IDotnetPublishHelper,
     IDotnetTestHelper,
     INugetHelper,
-    IGithubReleaseHelper,
+    IGitHubReleaseHelper,
     IDocFxHelper,
     IWaitForCopilotReview,
     IPlaywrightHelper
@@ -27,14 +27,14 @@ internal interface IBuild : IWorkflowBuildDefinition,
         Projects.Cleanarr_Persistence_Tests.Name,
     ];
 
-    static readonly string[] PlatformNames =
+    static readonly Template[] PlatformNames =
     [
-        WorkflowLabels.Github.RunsOn.Windows_Latest,
-        WorkflowLabels.Github.RunsOn.Windows_11_Arm,
-        WorkflowLabels.Github.RunsOn.Ubuntu_Latest,
-        WorkflowLabels.Github.RunsOn.Ubuntu_24_04_Arm,
-        WorkflowLabels.Github.RunsOn.MacOs_15_Intel,
-        WorkflowLabels.Github.RunsOn.MacOs_Latest,
+        WorkflowLabels.GitHub.RunsOn.Windows_Latest,
+        WorkflowLabels.GitHub.RunsOn.Windows_11_Arm,
+        WorkflowLabels.GitHub.RunsOn.Ubuntu_Latest,
+        WorkflowLabels.GitHub.RunsOn.Ubuntu_24_04_Arm,
+        WorkflowLabels.GitHub.RunsOn.MacOS_15_Intel,
+        WorkflowLabels.GitHub.RunsOn.MacOS_Latest,
     ];
 
     [ParamDefinition("nuget-push-feed", "The Nuget feed to push to.")]
@@ -131,7 +131,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
     Target PushToRelease =>
         d => d
             .DescribedAs("Pushes the packages to the release feed.")
-            .RequiresParam(nameof(GithubToken))
+            .RequiresParam(nameof(GitHubToken))
             .ConsumesVariable(nameof(SetupBuildInfo), nameof(BuildVersion))
             .ConsumesVariable(nameof(SetupBuildInfo), nameof(BuildId))
             .ConsumesArtifact(nameof(Build), Projects.Cleanarr.Name)
@@ -160,12 +160,12 @@ internal interface IBuild : IWorkflowBuildDefinition,
 
     Target PublishDocs =>
         t => t
-            .DescribedAs("Publishes the DocFX documentation to Github Pages.")
-            .RequiresParam(nameof(GithubToken))
+            .DescribedAs("Publishes the DocFX documentation to GitHub Pages.")
+            .RequiresParam(nameof(GitHubToken))
             .ConsumesArtifact(nameof(BuildDocs), GeneratedDocsArtifactName)
             .DependsOn(nameof(SetupBuildInfo))
             .Executes(cancellationToken =>
-                PublishDocFxDocsToGithub(GithubToken, GeneratedDocsArtifactName, cancellationToken));
+                PublishDocFxDocsToGithub(GitHubToken, GeneratedDocsArtifactName, cancellationToken));
 
     IReadOnlyList<IBuildOption> IBuildDefinition.Options =>
     [
@@ -191,7 +191,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                             Values = PlatformNames,
                         },
                     ],
-                    Options = [BuildOptions.Target.SuppressArtifactPublishing, BuildOptions.Github.RunsOn.SetByMatrix],
+                    Options = [BuildOptions.Target.SuppressArtifactPublishing, BuildOptions.GitHub.RunsOn.SetByMatrix],
                 },
                 new(nameof(BuildDocker))
                 {
@@ -206,7 +206,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                             Values = PlatformNames,
                         },
                     ],
-                    Options = [BuildOptions.Target.SuppressArtifactPublishing, BuildOptions.Github.RunsOn.SetByMatrix],
+                    Options = [BuildOptions.Target.SuppressArtifactPublishing, BuildOptions.GitHub.RunsOn.SetByMatrix],
                 },
                 new(nameof(UiTestHeadless))
                 {
@@ -217,7 +217,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                             Values = PlatformNames,
                         },
                     ],
-                    Options = [BuildOptions.Target.SuppressArtifactPublishing, BuildOptions.Github.RunsOn.SetByMatrix],
+                    Options = [BuildOptions.Target.SuppressArtifactPublishing, BuildOptions.GitHub.RunsOn.SetByMatrix],
                 },
                 new(nameof(UiTest))
                 {
@@ -228,24 +228,21 @@ internal interface IBuild : IWorkflowBuildDefinition,
                             Values = PlatformNames,
                         },
                     ],
-                    Options = [BuildOptions.Target.SuppressArtifactPublishing, BuildOptions.Github.RunsOn.SetByMatrix],
+                    Options = [BuildOptions.Target.SuppressArtifactPublishing, BuildOptions.GitHub.RunsOn.SetByMatrix],
                 },
                 new(nameof(WaitForCopilotReview))
                 {
                     Options =
                     [
-                        BuildOptions.Inject.Secret(nameof(GithubToken)),
+                        BuildOptions.Inject.Secret(nameof(GitHubToken)),
                         BuildOptions.Inject.Github.PullRequestNumber,
                     ],
                 },
             ],
-            Types = [WorkflowTypes.Github.Action],
+            Types = [WorkflowTypes.GitHub.Action],
             Options =
             [
-                BuildOptions.Github.Concurrency.Set(TextExpressions
-                        .Format($"{TextExpressions.Github.GithubWorkflow}-{TextExpressions.Github.GithubRef}")
-                        .Evaluate(),
-                    true),
+                BuildOptions.GitHub.Concurrency.Set(Tex.Format($"{Tex.GitHub.Workflow}-{Tex.GitHub.Ref}"), true),
             ],
         },
         new("Build")
@@ -257,7 +254,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                 {
                     IncludedBranches = ["main", "feature/**", "patch/**"],
                 },
-                new GithubTrigger(new On.Release([On.Release.ReleaseType.released])),
+                new GitHubTrigger(new On.Release([On.Release.ReleaseType.released])),
             ],
             Targets =
             [
@@ -271,7 +268,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                             Values = PlatformNames,
                         },
                     ],
-                    Options = [BuildOptions.Github.RunsOn.SetByMatrix],
+                    Options = [BuildOptions.GitHub.RunsOn.SetByMatrix],
                 },
                 new(nameof(BuildDocker)),
                 new(nameof(Test))
@@ -283,7 +280,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                             Values = PlatformNames,
                         },
                     ],
-                    Options = [BuildOptions.Github.RunsOn.SetByMatrix],
+                    Options = [BuildOptions.GitHub.RunsOn.SetByMatrix],
                 },
                 new(nameof(UiTestHeadless))
                 {
@@ -294,7 +291,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                             Values = PlatformNames,
                         },
                     ],
-                    Options = [BuildOptions.Github.RunsOn.SetByMatrix],
+                    Options = [BuildOptions.GitHub.RunsOn.SetByMatrix],
                 },
                 new(nameof(UiTest))
                 {
@@ -305,58 +302,51 @@ internal interface IBuild : IWorkflowBuildDefinition,
                             Values = PlatformNames,
                         },
                     ],
-                    Options = [BuildOptions.Github.RunsOn.SetByMatrix],
+                    Options = [BuildOptions.GitHub.RunsOn.SetByMatrix],
                 },
                 new(nameof(PushToRelease))
                 {
                     Options =
                     [
-                        BuildOptions.Inject.Secret(nameof(GithubToken)),
-                        new GithubTokenPermissionsOption(new Permissions.Exact(new()
+                        BuildOptions.Inject.Secret(nameof(GitHubToken)),
+                        new GitHubTokenPermissionsOption(new Permissions.Exact(new()
                         {
                             Contents = PermissionsLevel.Write,
                         })),
-                        BuildOptions.Target.RunIfWorkflowCondition(TextExpressions
-                            .Target
+                        BuildOptions.Target.RunIfWorkflowCondition(!Tex
                             .ParamOutput(this, nameof(SetupBuildInfo), nameof(BuildVersion))
-                            .Contains("-")
-                            .EqualTo(false)),
+                            .Contains("-")),
                     ],
                 },
                 new(nameof(PublishDocs))
                 {
                     Options =
                     [
-                        BuildOptions.Inject.Secret(nameof(GithubToken)),
-                        new GithubTokenPermissionsOption(new Permissions.Exact(new()
+                        BuildOptions.Inject.Secret(nameof(GitHubToken)),
+                        new GitHubTokenPermissionsOption(new Permissions.Exact(new()
                         {
                             Contents = PermissionsLevel.Write,
                         })),
-                        BuildOptions.Target.RunIfWorkflowCondition(TextExpressions
-                            .Target
+                        BuildOptions.Target.RunIfWorkflowCondition(!Tex
                             .ParamOutput(this, nameof(SetupBuildInfo), nameof(BuildVersion))
-                            .Contains("-")
-                            .EqualTo(false)),
+                            .Contains("-")),
                     ],
                 },
             ],
-            Types = [WorkflowTypes.Github.Action],
+            Types = [WorkflowTypes.GitHub.Action],
             Options =
             [
-                BuildOptions.Github.Concurrency.Set(TextExpressions
-                        .Format($"{TextExpressions.Github.GithubWorkflow}-{TextExpressions.Github.GithubRef}")
-                        .Evaluate(),
-                    true),
+                BuildOptions.GitHub.Concurrency.Set(Tex.Format($"{Tex.GitHub.Workflow}-{Tex.GitHub.Ref}"), true),
             ],
         },
-        WorkflowPresets.Github.Dependabot(new()
+        WorkflowPresets.GitHub.Dependabot(new()
         {
             Registries = new Dictionary<string, DependabotRegistry>
             {
                 ["nuget"] = new()
                 {
                     Type = RegistryType.NugetFeed,
-                    Url = WorkflowLabels.Github.Dependabot.NugetUrl,
+                    Url = WorkflowLabels.GitHub.Dependabot.NugetUrl,
                 },
             },
             Updates =
@@ -364,7 +354,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                 new()
                 {
                     Directory = "/",
-                    PackageEcosystem = WorkflowLabels.Github.Dependabot.NugetEcosystem,
+                    PackageEcosystem = WorkflowLabels.GitHub.Dependabot.NugetEcosystem,
                     Registries = new DependabotRegistries.Named("nuget"),
                     Groups = new Dictionary<string, DependabotGroup>
                     {

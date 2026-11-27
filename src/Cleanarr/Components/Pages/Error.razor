@@ -1,27 +1,32 @@
 ﻿@page "/Error"
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@layout AuthLayout
 
 <PageTitle>Error</PageTitle>
 
-<MudStack Spacing="3">
-    <MudText Typo="Typo.h3" Color="Color.Error">Something went wrong</MudText>
-    <MudAlert Severity="Severity.Error">
-        An error occurred while processing your request.
-    </MudAlert>
+<section class="cleanarr-auth-card">
+    <h1>Something went wrong</h1>
+    <p class="cleanarr-auth-error" role="alert">An error occurred while processing your request.</p>
 
     @if (ShowRequestId)
     {
-        <MudText>
+        <p>
             <strong>Request ID:</strong> <code>@RequestId</code>
-        </MudText>
+        </p>
     }
 
-    <MudText Typo="Typo.h5">Development mode</MudText>
-    <MudText>
+    <h2>Development mode</h2>
+    <p>
         The Development environment displays detailed error information and must not be enabled in deployed
         applications.
         For local debugging, set <code>ASPNETCORE_ENVIRONMENT</code> to <code>Development</code> and restart the app.
-    </MudText>
-</MudStack>
+    </p>
+
+    <p>
+        <a href="/" data-enhance-nav="false">Return to Cleanarr</a>
+    </p>
+</section>
 
 @code
 {

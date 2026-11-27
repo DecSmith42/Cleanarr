@@ -18,23 +18,69 @@ public abstract class E2ETestBase
     ///     <paramref name="route" />, waits for Blazor interactivity, runs <paramref name="body" />, and then
     ///     captures artifacts and closes the context.
     /// </summary>
-    protected static async Task RunAsync(
+    protected static Task RunAsync(
         IBrowser browser,
         CleanarrE2EHost host,
         Viewport viewport,
         string route,
         Func<PageSession, Task> body,
-        [CallerMemberName] string testName = "")
+        [CallerMemberName] string testName = "",
+        Func<IPage, Task>? beforeNavigation = null) =>
+        RunSessionAsync(browser,
+            host,
+            viewport,
+            route,
+            true,
+            async session =>
+            {
+                if (beforeNavigation is not null)
+                    await beforeNavigation(session.Page);
+
+                await session.GotoAsync(route);
+            },
+            body,
+            testName);
+
+    /// <summary>
+    ///     Opens a browser context with no session against <paramref name="host" />, navigates to
+    ///     <paramref name="route" /> without waiting for a circuit, runs <paramref name="body" />, and then captures
+    ///     artifacts and closes the context.
+    /// </summary>
+    protected static Task RunAnonymousAsync(
+        IBrowser browser,
+        CleanarrE2EHost host,
+        Viewport viewport,
+        string route,
+        Func<PageSession, Task> body,
+        [CallerMemberName] string testName = "") =>
+        RunSessionAsync(browser,
+            host,
+            viewport,
+            route,
+            false,
+            session => session.GotoStaticAsync(route),
+            body,
+            testName);
+
+    private static async Task RunSessionAsync(
+        IBrowser browser,
+        CleanarrE2EHost host,
+        Viewport viewport,
+        string route,
+        bool authenticated,
+        Func<PageSession, Task> navigate,
+        Func<PageSession, Task> body,
+        string testName)
     {
         ArgumentNullException.ThrowIfNull(body);
 
-        var session = await PageSession.StartAsync(browser, host, viewport, testName, route);
+        var session = await PageSession.StartAsync(browser, host, viewport, testName, route, authenticated);
 
         Exception? failure = null;
 
         try
         {
-            await session.GotoAsync(route);
+            await navigate(session);
             await body(session);
         }
         catch (Exception exception)

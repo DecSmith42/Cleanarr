@@ -1,0 +1,16 @@
+@inject NavigationManager Navigation
+
+@code
+{
+    // OnInitialized, not OnAfterRender: an ended session's render acknowledgements are dropped by AdminCircuitGuard,
+    // which would stop OnAfterRender from ever running.
+    protected override void OnInitialized()
+    {
+        if (!RendererInfo.IsInteractive)
+            return;
+
+        var returnUrl = "/" + Navigation.ToBaseRelativePath(Navigation.Uri);
+
+        Navigation.NavigateTo($"/login?returnUrl={Uri.EscapeDataString(returnUrl)}", forceLoad: true);
+    }
+}

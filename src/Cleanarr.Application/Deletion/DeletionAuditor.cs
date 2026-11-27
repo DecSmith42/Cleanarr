@@ -18,7 +18,11 @@ namespace Cleanarr.Application.Deletion;
 ///         turn into permission to delete.
 ///     </para>
 /// </summary>
-public sealed class DeletionAuditor(IDeletionAuditStore store, IClock clock, ILogger<DeletionAuditor> logger)
+public sealed class DeletionAuditor(
+    IDeletionAuditStore store,
+    IDeletionSessionGate sessionGate,
+    IClock clock,
+    ILogger<DeletionAuditor> logger)
 {
     /// <param name="audit">The attempt's audit facts, which <paramref name="revalidateAsync" /> may fill in.</param>
     /// <param name="revalidateAsync">
@@ -43,6 +47,12 @@ public sealed class DeletionAuditor(IDeletionAuditStore store, IClock clock, ILo
         try
         {
             await revalidateAsync()
+                .ConfigureAwait(false);
+
+            // After revalidation, which can take a while, and before the pending entry, so that a session that ended
+            // is audited as a refusal with no DELETE recorded as sent.
+            await sessionGate
+                .EnsureActiveAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception exception)

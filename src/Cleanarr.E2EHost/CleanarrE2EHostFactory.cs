@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace Cleanarr.E2EHost;
 
 /// <summary>
@@ -10,15 +12,29 @@ namespace Cleanarr.E2EHost;
 /// </summary>
 public static class CleanarrE2EHostFactory
 {
+    private const string AdminUsername = "e2e-admin";
+
     /// <summary>
     ///     Builds, migrates, starts, and seeds a Cleanarr host for <paramref name="scenario" />. The
     ///     returned <see cref="CleanarrE2EHost" /> exposes the bound loopback <see cref="CleanarrE2EHost.BaseAddress" />;
     ///     disposing it stops Kestrel and guarantees the temporary database is deleted.
     /// </summary>
+    public static Task<CleanarrE2EHost> StartAsync(
+        E2EScenario scenario,
+        CancellationToken cancellationToken = default) =>
+        StartAsync(scenario, new(), cancellationToken);
+
+    /// <summary>
+    ///     Builds, migrates, starts, and seeds a Cleanarr host for <paramref name="scenario" /> with explicit
+    ///     <paramref name="options" />.
+    /// </summary>
     public static async Task<CleanarrE2EHost> StartAsync(
         E2EScenario scenario,
+        E2EHostOptions options,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(options);
+
         var definition = ScenarioCatalog.Create(scenario);
         var databaseDirectory = Path.Combine(Directory.GetCurrentDirectory(), "artifacts", "e2e-databases");
         Directory.CreateDirectory(databaseDirectory);
@@ -35,10 +51,21 @@ public static class CleanarrE2EHostFactory
         UseBuildTimeStaticWebAssets(builder);
         builder.Configuration["Telemetry:Enabled"] = "false";
 
+        // A real sign-in with a throwaway password: there is no test-only way around authentication.
+        var adminPassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+        builder.Configuration[CleanarrAuthConfiguration.UsernameKey] = AdminUsername;
+        builder.Configuration[CleanarrAuthConfiguration.PasswordHashKey] = AdminPasswordHash.Hash(adminPassword);
+        builder.Configuration[CleanarrAuthConfiguration.AllowedHostsKey] = "127.0.0.1";
+
+        if (options.TimeProvider is not null)
+            builder.Services.AddSingleton(options.TimeProvider);
+
         builder
             .Services
             .AddRazorComponents()
             .AddInteractiveServerComponents();
+
+        builder.Services.AddCleanarrAuthentication(builder.Configuration);
 
         builder.Services.AddMudServices();
 
@@ -72,6 +99,8 @@ public static class CleanarrE2EHostFactory
 
         var app = builder.Build();
 
+        app.EnsureCleanarrHostFiltering();
+
         await app
             .Services
             .MigrateDatabaseAsync(cancellationToken)
@@ -79,22 +108,29 @@ public static class CleanarrE2EHostFactory
 
         app.UseExceptionHandler("/Error", true);
         app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
-        app.UseAntiforgery();
+        app.UseCleanarrAuthentication();
 
         // Explicit manifest name: MapStaticAssets()'s parameterless overload resolves the manifest
         // from Assembly.GetEntryAssembly(), which is "testhost" (not Cleanarr.E2EHost) when this host
         // is started in-process from an xUnit test, so the default lookup would fail there.
-        app.MapStaticAssets("Cleanarr.E2EHost.staticwebassets.endpoints.json");
+        app
+            .MapStaticAssets("Cleanarr.E2EHost.staticwebassets.endpoints.json")
+            .AllowAnonymous();
 
         app
             .MapRazorComponents<App>()
             .AddInteractiveServerRenderMode();
 
-        app.MapGet(CleanarrE2EHost.ReadinessPath,
-            (E2EReadinessState state) => state.IsReady
-                ? Results.Ok(new E2EReadinessResponse(true, scenario.ToString()))
-                : Results.Json(new E2EReadinessResponse(false, scenario.ToString()),
-                    statusCode: StatusCodes.Status503ServiceUnavailable));
+        app.MapCleanarrAccountEndpoints();
+        options.MapTestEndpoints?.Invoke(app);
+
+        app
+            .MapGet(CleanarrE2EHost.ReadinessPath,
+                (E2EReadinessState state) => state.IsReady
+                    ? Results.Ok(new E2EReadinessResponse(true, scenario.ToString()))
+                    : Results.Json(new E2EReadinessResponse(false, scenario.ToString()),
+                        statusCode: StatusCodes.Status503ServiceUnavailable))
+            .AllowAnonymous();
 
         try
         {
@@ -121,7 +157,7 @@ public static class CleanarrE2EHostFactory
 
             readiness.MarkReady();
 
-            return new(app, scenario, baseAddress, tempDbPath);
+            return new(app, scenario, baseAddress, tempDbPath, AdminUsername, adminPassword);
         }
         catch
         {

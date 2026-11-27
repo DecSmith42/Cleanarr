@@ -48,9 +48,9 @@ public sealed class IsolatedHostFixture : IAsyncLifetime
     }
 
     /// <summary>Starts a private, fully seeded host for a single state-mutating test.</summary>
-    public async Task<IsolatedHost> StartHostAsync(E2EScenario scenario)
+    public async Task<IsolatedHost> StartHostAsync(E2EScenario scenario, E2EHostOptions? options = null)
     {
-        var host = await CleanarrE2EHostFactory.StartAsync(scenario);
+        var host = await CleanarrE2EHostFactory.StartAsync(scenario, options ?? new());
 
         lock (_gate)
         {

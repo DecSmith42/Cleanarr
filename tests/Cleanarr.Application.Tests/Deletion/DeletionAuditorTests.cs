@@ -280,8 +280,126 @@ public sealed class DeletionAuditorTests
         Assert.Empty(_store.Entries);
     }
 
-    private DeletionAuditor Auditor() =>
-        new(_store, new FrozenClock(Now), NullLogger<DeletionAuditor>.Instance);
+    [Fact]
+    public async Task ExecuteAsync_GateRefuses_RecordsRefusedAndSendsNothing()
+    {
+        var refusal = new DeletionRefusedException(["The admin session ended before this deletion ran."]);
+        var writes = new List<DeletionAuditOutcome>();
+
+        _store.AddFailure = entry =>
+        {
+            writes.Add(entry.Outcome);
+
+            return null;
+        };
+
+        var thrown = await Assert.ThrowsAsync<DeletionRefusedException>(() =>
+            Auditor(new CallbackGate(() => throw refusal)).ExecuteAsync(Context(), Pass, DeleteAsync, CancellationToken.None));
+
+        Assert.Same(refusal, thrown);
+        Assert.Equal(0, _deleteRequests);
+
+        // A pending row would claim a DELETE was sent, and nothing could clear that claim afterwards.
+        Assert.Equal([DeletionAuditOutcome.Refused], writes);
+
+        var entry = _store.Single();
+        Assert.Equal(DeletionAuditOutcome.Refused, entry.Outcome);
+        Assert.Equal(refusal.Reasons, entry.RefusalReasons);
+        Assert.False(entry.DeleteRequestSent);
+        Assert.Null(entry.FailureCategory);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_GateRunsAfterRevalidation()
+    {
+        var order = new List<string>();
+
+        _store.AddFailure = entry =>
+        {
+            order.Add(entry.Outcome.ToString());
+
+            return null;
+        };
+
+        await Auditor(new CallbackGate(() => order.Add("gate")))
+            .ExecuteAsync(Context(),
+                () =>
+                {
+                    order.Add("revalidate");
+
+                    return Task.CompletedTask;
+                },
+                () =>
+                {
+                    order.Add("delete");
+
+                    return Task.CompletedTask;
+                },
+                CancellationToken.None);
+
+        Assert.Equal(["revalidate", "gate", nameof(DeletionAuditOutcome.Pending), "delete"], order);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenRevalidationRefuses_DoesNotReachTheGate()
+    {
+        var gateCalls = 0;
+
+        await Assert.ThrowsAsync<DeletionRefusedException>(() => Auditor(new CallbackGate(() => gateCalls++))
+            .ExecuteAsync(Context(),
+                () => Task.FromException(new DeletionRefusedException(["ManualProtection: Protected."])),
+                DeleteAsync,
+                CancellationToken.None));
+
+        Assert.Equal(0, gateCalls);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_GatePassesTheCallersToken()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+        var gate = new CallbackGate(() => { });
+
+        await Auditor(gate)
+            .ExecuteAsync(Context(), Pass, DeleteAsync, cancellation.Token);
+
+        Assert.Equal(cancellation.Token, gate.LastToken);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenTheCallerCancelsDuringTheGate_RecordsACancelledAttempt()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Auditor(new CallbackGate(() => throw new OperationCanceledException(cancellation.Token)))
+                .ExecuteAsync(Context(), Pass, DeleteAsync, cancellation.Token));
+
+        Assert.Equal(0, _deleteRequests);
+
+        var entry = _store.Single();
+        Assert.Equal(DeletionAuditOutcome.Failed, entry.Outcome);
+        Assert.Equal(DeletionFailureCategory.Cancelled, entry.FailureCategory);
+        Assert.False(entry.DeleteRequestSent);
+    }
+
+    private DeletionAuditor Auditor(IDeletionSessionGate? gate = null) =>
+        new(_store, gate ?? new AllowingDeletionSessionGate(), new FrozenClock(Now), NullLogger<DeletionAuditor>.Instance);
+
+    private sealed class CallbackGate(Action onCheck) : IDeletionSessionGate
+    {
+        public CancellationToken LastToken { get; private set; }
+
+        public Task EnsureActiveAsync(CancellationToken cancellationToken)
+        {
+            LastToken = cancellationToken;
+            onCheck();
+
+            return Task.CompletedTask;
+        }
+    }
 
     private static DeletionAuditContext Context() =>
         new(DeletionMediaKind.Movie, 42, DeletionTrigger.Bulk)

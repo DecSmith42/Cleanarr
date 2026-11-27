@@ -1,0 +1,67 @@
+@page "/login"
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@layout AuthLayout
+@inject NavigationManager Navigation
+
+<PageTitle>Sign in</PageTitle>
+
+<section class="cleanarr-auth-card">
+    <h1>Sign in to Cleanarr</h1>
+
+    @if (ErrorMessage is not null)
+    {
+        <p class="cleanarr-auth-error" role="alert" data-testid="login-error">@ErrorMessage</p>
+    }
+
+    <form class="cleanarr-auth-form" method="post" action="/account/login">
+        <AntiforgeryToken/>
+        <input type="hidden" name="returnUrl" value="@AccountEndpoints.SafeReturnUrl(ReturnUrl)"/>
+
+        <label for="login-username">Username</label>
+        <input id="login-username"
+               name="username"
+               type="text"
+               autocomplete="username"
+               required
+               autofocus
+               data-testid="login-username"/>
+
+        <label for="login-password">Password</label>
+        <input id="login-password"
+               name="password"
+               type="password"
+               autocomplete="current-password"
+               required
+               data-testid="login-password"/>
+
+        <button type="submit" data-testid="login-submit">Sign in</button>
+    </form>
+</section>
+
+@code
+{
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = null!;
+
+    [SupplyParameterFromQuery(Name = "returnUrl")]
+    private string? ReturnUrl { get; set; }
+
+    [SupplyParameterFromQuery(Name = "error")]
+    private string? Error { get; set; }
+
+    private string? ErrorMessage =>
+        Error switch
+        {
+            "invalid" => "Incorrect username or password.",
+            "expired" => "Your sign-in form expired. Try again.",
+            "throttled" => "Too many attempts. Wait a minute and try again.",
+            _ => null,
+        };
+
+    protected override void OnInitialized()
+    {
+        if (HttpContext.User.Identity?.IsAuthenticated == true)
+            Navigation.NavigateTo(AccountEndpoints.SafeReturnUrl(ReturnUrl));
+    }
+}

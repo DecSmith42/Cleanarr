@@ -30,6 +30,14 @@
                  Class="cleanarr-stage-chip">
             Early development
         </MudChip>
+        <form class="cleanarr-sign-out" method="post" action="/account/logout">
+            <AntiforgeryToken/>
+            <MudIconButton Icon="@Icons.Material.Filled.Logout"
+                           ButtonType="ButtonType.Submit"
+                           Color="Color.Inherit"
+                           aria-label="Sign out"
+                           data-testid="sign-out"/>
+        </form>
     </MudAppBar>
 
     <MudDrawer @bind-Open="_drawerOpen"
