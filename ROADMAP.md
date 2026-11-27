@@ -55,15 +55,28 @@ not change that.
 
 **Today:** there is no `Cleanarr.Seerr` project.
 
-**Planned:**
+**Interim, no new code:** enable request tagging in Seerr, which adds the requester as a Radarr or Sonarr tag, and
+protect requested items with the existing Radarr-tag and Sonarr-tag rules. Build the integration only if tags are not
+enough.
 
-- A `Cleanarr.Seerr` client that follows the integration rules: typed options and `HttpClient`, base-URL normalization,
-  simulated-HTTP tests, and no dependency on the web application or other clients.
-- Request history mapped to application-owned models and correlated through stable TMDb or TVDb identities.
-- Use in ranking as a protection rule (for example, protect items requested within a configurable window) and
-  optionally as a scored signal, with every contribution recorded.
-- A `/status` card.
-- An unavailable Seerr is reported as a source failure. It never removes a protection.
+**Planned, in stages:**
+
+1. **Client, request protection, and requester context.**
+   - A `Cleanarr.Seerr` client that follows the integration rules: typed options and `HttpClient`, base-URL
+     normalization, simulated-HTTP tests, and no dependency on the web application or other clients.
+   - Request history mapped to application-owned models and correlated through stable TMDb or TVDb identities.
+   - A protection rule for items requested within a configurable window, independent for movies and TV.
+   - Requester and request date shown in ranking details.
+   - A `/status` card.
+   - An unavailable Seerr is a source failure, never a removed protection. While a Seerr rule is enabled and Seerr is
+     unreachable, deletions are refused because the veto cannot be verified.
+2. **Requester watch signal (later).** A scored signal for items the requester never watched, which needs per-user
+   matching of Seerr and Tautulli through the Plex account. This adds per-user activity data and is deferred until
+   stage 1 is stable.
+
+**Not yet decided:** clearing the Seerr media record after a deletion, so that the item can be requested again. It is
+a second write to an external service and would have to be audited through `DeletionAuditor`. Season-level request
+data becomes relevant only with item 6.
 
 ## Medium term: richer TV signals
 
