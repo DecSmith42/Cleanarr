@@ -386,7 +386,8 @@ pixel-perfect baselines; never commit them.
 Cleanarr is not ready to manage a production library automatically. Movie and whole-series TV ranking, preview
 recommendations, explicitly confirmed deletion through Radarr or Sonarr, and an audit trail of deletion attempts are
 implemented. Per-season or per-episode ranking/deletion, Sonarr import-list protection, automated cleanup execution,
-Seerr request context, and multiple users or roles remain unimplemented. Access control is a single admin login.
+and Seerr request context remain unimplemented. Access control is a single admin login by design; additional users,
+roles, or viewer accounts are not planned.
 
 See [`ROADMAP.md`](ROADMAP.md) for planned work and what is deliberately out of scope.
 
