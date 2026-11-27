@@ -1,0 +1,138 @@
+# Roadmap
+
+This roadmap lists work that is **planned but not implemented**. Nothing here is available yet. See
+[`README.md`](README.md) for what Cleanarr does today and [`AGENTS.md`](AGENTS.md) for the safety rules every item must
+follow.
+
+The order reflects risk as much as value. Items that only add data or protection come first. Items that widen what
+Cleanarr can delete come later and depend on the earlier ones. Automated cleanup comes last.
+
+## Guiding constraints
+
+Every roadmap item must keep these existing guarantees:
+
+- Missing, stale, or ambiguous data is never treated as permission to clean up.
+- Protection rules are hard vetoes, and they are revalidated immediately before each deletion.
+- Every destructive request goes through `DeletionAuditor` and the Radarr or Sonarr managed APIs.
+- Movies and TV keep independent policies, protections, identities, and storage previews.
+- New cleanup behavior defaults to preview only.
+
+## Near term: deployment and data
+
+### 1. Compose deployment
+
+**Today:** the Atom `BuildDocker` target produces a container image through `PublishContainer`. There is no Compose
+definition.
+
+**Planned:**
+
+- A sample `compose.yaml` for the web application, with a persistent volume for the SQLite database and read-only
+  mounts for the movie and TV storage paths.
+- Configuration through environment variables or secrets, not baked into the image. `appsettings.Development.json` stays
+  out of every image.
+- Documented storage-path guidance, so that `Storage:Path` and `Storage:TvPath` point at mounted media directories
+  rather than `/`.
+
+**Done when:** the README documents a supported Compose setup, and a test or CI step checks that the image starts and
+fails closed without auth configuration.
+
+### 2. Running behind a TLS reverse proxy
+
+**Today:** `UseForwardedHeaders` is not configured, so behind a TLS proxy the application sees `http`. Cleanarr must not
+be exposed to the internet.
+
+**Planned:**
+
+- Opt-in forwarded-header support limited to explicitly configured proxy addresses, so that secure cookies and the
+  scheme are correct behind a proxy.
+- Login throttling stays keyed on the connection address, never on a client-supplied `X-Forwarded-For` value.
+- Documentation for a LAN deployment behind a TLS proxy.
+
+**Not planned:** internet exposure. The single-admin login is not designed for an untrusted network, and this item does
+not change that.
+
+### 3. Seerr request history
+
+**Today:** there is no `Cleanarr.Seerr` project.
+
+**Planned:**
+
+- A `Cleanarr.Seerr` client that follows the integration rules: typed options and `HttpClient`, base-URL normalization,
+  simulated-HTTP tests, and no dependency on the web application or other clients.
+- Request history mapped to application-owned models and correlated through stable TMDb or TVDb identities.
+- Use in ranking as a protection rule (for example, protect items requested within a configurable window) and
+  optionally as a scored signal, with every contribution recorded.
+- A `/status` card.
+- An unavailable Seerr is reported as a source failure. It never removes a protection.
+
+## Medium term: richer TV signals
+
+### 4. Sonarr import-list protection
+
+**Today:** not implemented. Sonarr's public API exposes list configuration but not list membership, so Cleanarr cannot
+tell which series a list would add.
+
+**Planned:** investigate a reliable membership source, such as resolving list contents from the list provider or from a
+future Sonarr API. Until one exists, explicit TV protections remain the way to keep a series.
+
+**Done when:** membership can be resolved, or this item is closed as not feasible and the README says so. An unresolved
+list must never be treated as having no members.
+
+### 5. TV critic scoring
+
+**Today:** TV ranking has no critic-rating rule.
+
+**Planned:** a configurable TV critic-rating rule from TMDb or another stable source, in the independent TV policy. It
+must not reuse the movie rule's settings. A missing rating is an explicit finding, not a neutral or favorable score.
+
+## Longer term: wider cleanup scope
+
+### 6. Per-season and per-episode TV cleanup
+
+**Today:** a Sonarr series is one candidate, and deletion is whole-series only.
+
+**Planned:**
+
+- Season-level candidates first. Episode-level candidates only if seasons prove insufficient.
+- New domain, application, and persistence models. A season is never coerced into a series or movie identity.
+- Watch history aggregated per season, with the same rules for unresolved, truncated, and missing history.
+- Revalidation, protection, and auditing equal to whole-series deletion, including the choice of file removal and
+  monitoring in Sonarr.
+
+This is the largest and riskiest TV change. It depends on the TV scoring work above being stable.
+
+### 7. Free-space planning across several volumes
+
+**Today:** each library measures one configured volume. Movie and TV previews are independent alternatives and are
+never added together.
+
+**Planned:** let a library span several volumes, measure each one, and allocate recommendations to the volume that holds
+each item's files. A preview that could combine movie and TV savings must only count both when they free space on the
+same volume.
+
+## Last: automated cleanup
+
+### 8. Automated cleanup execution
+
+**Today:** recommendations are preview only. Every deletion is confirmed explicitly by the admin.
+
+**Planned only after the items above are stable:**
+
+- A deliberate, documented automation policy that is off by default and enabled separately for movies and TV.
+- Hard limits per run, such as a maximum number of items, a maximum number of bytes, and a target free-space level that
+  stops the run once reached.
+- A dry-run mode that records what would have been deleted without sending any request.
+- The same revalidation as manual deletion, immediately before each request, with any veto or unavailable data stopping
+  that item.
+- Every attempt audited, with the automation policy version recorded alongside the ranking policy version.
+- Idempotent retries that cannot send a duplicate deletion.
+
+## Not planned
+
+- **Additional users, roles, or viewer accounts.** Cleanarr has one admin login by design.
+- **Internet exposure.** See item 2.
+
+## Changing this roadmap
+
+When an item ships, move its description into `README.md` and `AGENTS.md` and remove it from here. When an item is
+dropped, say so here with the reason, so that the README never implies it is coming.

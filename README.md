@@ -388,6 +388,8 @@ recommendations, explicitly confirmed deletion through Radarr or Sonarr, and an 
 implemented. Per-season or per-episode ranking/deletion, Sonarr import-list protection, automated cleanup execution,
 Seerr request context, and multiple users or roles remain unimplemented. Access control is a single admin login.
 
+See [`ROADMAP.md`](ROADMAP.md) for planned work and what is deliberately out of scope.
+
 ## Contributing
 
 See [`AGENTS.md`](AGENTS.md) for the repository architecture, commands, safety invariants, and contribution guidance.
