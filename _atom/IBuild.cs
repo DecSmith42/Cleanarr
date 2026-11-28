@@ -70,8 +70,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                     .ToString()
                     .Quoted;
 
-                var artifactDirectory = RootedFileSystem.Path.Combine(RootedFileSystem.CurrentDirectory.Path,
-                    "atom-publish",
+                var artifactDirectory = RootedFileSystem.Path.Combine(RootedFileSystem.AtomPublishDirectory,
                     $"{Projects.Cleanarr.Name}-docker");
 
                 RootedFileSystem.Directory.CreateDirectory(artifactDirectory);

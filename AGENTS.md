@@ -132,7 +132,7 @@ components, or moving policy decisions into Razor pages.
 
 ## Technology and build settings
 
-- .NET 10 (`global.json`)
+- .NET 11 (`global.json`)
 - C# 14
 - ASP.NET Core with Blazor Interactive Server
 - MudBlazor 9
