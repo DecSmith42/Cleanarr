@@ -766,6 +766,10 @@ standalone without the Compose example.
 
 ### PR 1: `fix/relative-login-redirect`
 
+Shipped with the second option: `SignedInLoginRedirectMiddleware` runs in `UseCleanarrAuthentication` after
+authorization and redirects a signed-in `GET` or `HEAD` of `/login` with `AccountEndpoints.SafeReturnUrl`. `Login.razor`
+no longer redirects.
+
 - `Login.razor`: a signed-in visitor is redirected with a path-relative `Location`. One approach is to issue
   `HttpContext.Response.Redirect(AccountEndpoints.SafeReturnUrl(ReturnUrl))` in static SSR and skip rendering the form.
   The implementer must verify how `EndpointHtmlRenderer` treats a response that has already been redirected.

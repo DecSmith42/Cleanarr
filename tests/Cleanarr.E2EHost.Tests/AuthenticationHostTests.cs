@@ -507,11 +507,63 @@ public sealed partial class AuthenticationHostTests
 
         Assert.Equal("/status", Location(response));
 
-        // NavigationManager does not understand "~/", so the signed-in login page needs the resolved path too.
+        // A raw Location header does not understand "~/", so the signed-in login page needs the resolved path too.
         using var loginPage = await client.Http.GetAsync($"/login?returnUrl={Uri.EscapeDataString("~/status")}");
 
         Assert.Equal(HttpStatusCode.Redirect, loginPage.StatusCode);
         Assert.Equal("/status", Location(loginPage));
+    }
+
+    [Fact]
+    public async Task Login_WhenSignedIn_RedirectIsRelative()
+    {
+        await using var host = await StartHostAsync();
+        using var client = await TestClient.SignedInAsync(host);
+
+        (string Path, string Expected)[] cases =
+        [
+            ("/login", "/"),
+            ("/login?returnUrl=%2Fradarr", "/radarr"),
+            ("/LOGIN/?returnUrl=%2Fradarr", "/radarr"),
+        ];
+
+        foreach (var (path, expected) in cases)
+        {
+            using var response = await client.Http.GetAsync(path);
+
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.Equal(expected, Assert.Single(response.Headers.GetValues("Location")));
+        }
+
+        using var head = await client.Http.SendAsync(new(HttpMethod.Head, "/login?returnUrl=%2Fstatus"));
+
+        Assert.Equal(HttpStatusCode.Redirect, head.StatusCode);
+        Assert.Equal("/status", Assert.Single(head.Headers.GetValues("Location")));
+    }
+
+    [Fact]
+    public async Task Login_NonAsciiReturnUrl_IsPercentEncodedInLocation()
+    {
+        await using var host = await StartHostAsync();
+        using var client = new TestClient(host);
+
+        // "/radarr?q=café 🎬", with the query value decoded as the form and query readers decode it.
+        const string returnUrl = "/radarr?q=café \U0001F3AC";
+        const string expected = "/radarr?q=caf%C3%A9%20%F0%9F%8E%AC";
+
+        using var login = await client.PostLoginAsync(host.AdminUsername, host.AdminPassword, returnUrl);
+
+        Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
+        Assert.Equal(expected, Location(login));
+
+        using var alreadySignedIn = await client.PostFormAsync("/account/login", ("returnUrl", returnUrl));
+
+        Assert.Equal(expected, Location(alreadySignedIn));
+
+        using var loginPage = await client.Http.GetAsync($"/login?returnUrl={Uri.EscapeDataString(returnUrl)}");
+
+        Assert.Equal(HttpStatusCode.Redirect, loginPage.StatusCode);
+        Assert.Equal(expected, Location(loginPage));
     }
 
     [Fact]
@@ -706,13 +758,25 @@ public sealed partial class AuthenticationHostTests
     private static string Origin(CleanarrE2EHost host) =>
         host.BaseAddress.GetLeftPart(UriPartial.Authority);
 
-    /// <summary>The redirect target relative to the host. An absolute URL elsewhere stays absolute, and fails its test.</summary>
-    private static string? Location(HttpResponseMessage response) =>
-        response.Headers.Location is not { IsAbsoluteUri: true } location
-            ? response.Headers.Location?.OriginalString
-            : location.Authority == response.RequestMessage!.RequestUri!.Authority
-                ? location.PathAndQuery
-                : location.ToString();
+    /// <summary>
+    ///     The raw <c>Location</c> header, or null when there is none. Fails on an absolute URL, even one for this host:
+    ///     behind a TLS proxy the app sees <c>http</c>, so every redirect must stay path-relative.
+    /// </summary>
+    private static string? Location(HttpResponseMessage response)
+    {
+        if (!response.Headers.TryGetValues("Location", out var values))
+            return null;
+
+        var location = Assert.Single(values);
+
+        // Not Uri.TryCreate(UriKind.Absolute): on Linux and macOS it accepts "/login" as a file URI.
+        Assert.True(location.StartsWith('/') &&
+                    !location.StartsWith("//", StringComparison.Ordinal) &&
+                    !location.StartsWith("/\\", StringComparison.Ordinal),
+            $"Redirect is not path-relative: {location}");
+
+        return location;
+    }
 
     private static string SessionCookie(HttpResponseMessage response) =>
         Assert.Single(response.Headers.GetValues("Set-Cookie"),

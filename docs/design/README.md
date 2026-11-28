@@ -22,15 +22,17 @@ These exist today and are independent of any roadmap item:
    `ForwardedHeaders_Enabled` config key) makes ASP.NET Core trust `X-Forwarded-For` from any client, which rekeys
    `LoginRateLimiter` per forged address. Nothing refuses it. Fixed by design 02 PR 2; could be split out earlier as a
    startup refusal.
-2. A signed-in user opening `/login` gets an absolute `Location` from `Login.razor` (`NavigateTo` during static
-   rendering). Tests miss it because `AuthenticationHostTests.Location()` folds same-host absolute URLs into paths.
-   Design 02 PR 1.
+2. Fixed by design 02 PR 1: a signed-in user opening `/login` got an absolute `Location` from `Login.razor`
+   (`NavigateTo` during static rendering), and `AuthenticationHostTests.Location()` hid it by folding same-host absolute
+   URLs into paths. `SignedInLoginRedirectMiddleware` now redirects with a relative path, and `Location()` fails on any
+   redirect that is not path-relative.
 3. Fixed in the PR that added these designs: the generated workflows installed .NET 10 while `global.json` pinned a
    non-existent SDK `11.0.0`, and their empty token permissions blocked checkout of a private repository. They now
    install .NET 11, `global.json` pins `11.0.100`, and the workflows grant read access. The same PR fixed a theme race
    in `MainLayout.razor` and pointed `browser-tests.yml` at `UiTestHeadless`.
-4. `BuildDocker` writes its archive under `atom-publish` while `Build.yml` uploads `.github/publish/Cleanarr-docker`,
-   so the Docker artifact is probably empty. Design 01 PR 1.
+4. Fixed by design 01 PR 1: `BuildDocker` wrote its archive under `atom-publish` while `Build.yml` uploads
+   `.github/publish/Cleanarr-docker`, so the Docker artifact had no archive. It now writes to the Atom publish directory.
+   The same PR gave each workflow its own concurrency group and removed the DocFX jobs, which had no `docfx.json`.
 5. The TV bulk delete (`TvRanking.razor` `DeleteThroughRankAsync`) uses cached ranks and does not reload the overview
    before deleting, unlike the movie page. Design 07 PR 5; a precondition for design 08 PR 4.
 6. AGENTS.md and README still say .NET 10. Design 01 PR 1.
@@ -154,8 +156,8 @@ and 06 both follow this.
 
 ## Merged sequence
 
-1. 01 PR 1: the Docker artifact path and the .NET 11 wording in README and AGENTS.md (the CI toolchain part is done).
-2. 02 PR 1: relative login redirect.
+1. Done: 01 PR 1, the Docker artifact path and the .NET 11 wording in README and AGENTS.md.
+2. Done: 02 PR 1, relative login redirect.
 3. 04 PR 0: list-tag guidance and the item-4 "closed for now" wording (docs only).
 4. 08 PR 1: extract shared revalidators and add `DeletionTargetLocks` and `ILiveDeletionAttempts` (X1, X4, X5).
 5. 02 PR 2: trusted-proxy scheme and the forwarded-headers refusal.

@@ -206,7 +206,18 @@ internal sealed class DiagnosticsRecorder
 
     private bool IsExpected(RequestFailureEntry entry) =>
         (entry.StatusCode is { } status && _allowedStatusCodes.Contains(status)) ||
-        IsAllowed(entry.Url, _allowedRequestPatterns);
+        IsAllowed(entry.Url, _allowedRequestPatterns) ||
+        IsAbortedFaviconRequest(entry);
+
+    /// <summary>
+    ///     True for the browser's own favicon fetch cancelled with <c>net::ERR_ABORTED</c>. Chromium cancels it
+    ///     whenever the document changes before it finishes, as when a test navigates or signs out straight after a
+    ///     load, so it says nothing about the app. Any other failure of the favicon, such as a 404, still counts.
+    /// </summary>
+    internal static bool IsAbortedFaviconRequest(RequestFailureEntry entry) =>
+        entry is { Kind: "request-failed", Detail: "net::ERR_ABORTED" } &&
+        Uri.TryCreate(entry.Url, UriKind.Absolute, out var url) &&
+        url.AbsolutePath.Equals("/favicon.png", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     ///     A console error is expected when a test registered a matching substring, or when it is the

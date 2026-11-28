@@ -124,6 +124,7 @@ public static class CleanarrAuthenticationExtensions
         app.UseMiddleware<HubOriginGuardMiddleware>();
         app.UseAuthentication();
         app.UseAuthorization();
+        app.UseMiddleware<SignedInLoginRedirectMiddleware>();
         app.UseRateLimiter();
         app.UseAntiforgery();
 
