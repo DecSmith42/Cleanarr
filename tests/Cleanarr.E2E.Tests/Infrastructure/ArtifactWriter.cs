@@ -23,6 +23,9 @@ public sealed record ArtifactFiles
 
     /// <summary>Relative path of the sanitized failed-request log.</summary>
     public string? RequestFailures { get; init; }
+
+    /// <summary>Relative path of the socket pressure snapshot, when <c>ERR_NO_BUFFER_SPACE</c> was seen.</summary>
+    public string? SocketPressure { get; init; }
 }
 
 /// <summary>A machine-readable description of one captured browser session.</summary>

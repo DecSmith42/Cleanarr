@@ -80,6 +80,12 @@ internal sealed class DiagnosticsRecorder
     /// <summary>Every failed or error-status request observed, in arrival order.</summary>
     public IReadOnlyList<RequestFailureEntry> RequestFailures => [.. _requestFailures];
 
+    /// <summary>The socket pressure snapshot taken on <c>ERR_NO_BUFFER_SPACE</c>, or null when none was taken.</summary>
+    public string? SocketPressure =>
+        Volatile.Read(ref _socketPressure) is { Length: > 0 } snapshot
+            ? snapshot
+            : null;
+
     /// <summary>Completes once the Blazor Server circuit's WebSocket has been created by the page.</summary>
     public Task CircuitSocketOpened => _circuitSocketOpened.Task;
 
@@ -212,8 +218,8 @@ internal sealed class DiagnosticsRecorder
                 .Append("Unexpected request failure: ")
                 .AppendLine(entry.ToString());
 
-        if (!string.IsNullOrEmpty(Volatile.Read(ref _socketPressure)))
-            builder.AppendLine(_socketPressure);
+        if (SocketPressure is { } snapshot)
+            builder.AppendLine(snapshot);
 
         return builder.ToString();
     }
