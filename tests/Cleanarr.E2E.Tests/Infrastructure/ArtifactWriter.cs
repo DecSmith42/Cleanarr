@@ -142,13 +142,23 @@ internal static class ArtifactWriter
         }
     }
 
-    /// <summary>Makes <paramref name="value" /> safe to use as a single path segment.</summary>
+    /// <summary>
+    ///     Characters that are invalid in a path segment on any supported OS or in a GitHub Actions artifact path.
+    ///     <see cref="Path.GetInvalidFileNameChars" /> alone is not enough: on Linux it allows <c>?</c>, <c>:</c> and
+    ///     similar characters, which Windows and artifact upload reject.
+    /// </summary>
+    private static readonly char[] PortableInvalidCharacters = ['"', ':', '<', '>', '|', '*', '?', '\\', '/'];
+
+    /// <summary>Makes <paramref name="value" /> safe to use as a single path segment on any OS.</summary>
     public static string Sanitize(string value)
     {
         var invalid = Path.GetInvalidFileNameChars();
 
         var characters = value
-            .Select(character => invalid.Contains(character) || char.IsWhiteSpace(character)
+            .Select(character => invalid.Contains(character) ||
+                                 PortableInvalidCharacters.Contains(character) ||
+                                 char.IsWhiteSpace(character) ||
+                                 char.IsControl(character)
                 ? '-'
                 : character)
             .ToArray();

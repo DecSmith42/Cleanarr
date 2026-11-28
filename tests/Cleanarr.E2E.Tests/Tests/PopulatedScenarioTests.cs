@@ -47,6 +47,12 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                 await Expect(body)
                     .ToHaveCSSAsync("background-color", "rgb(17, 19, 24)");
 
+                // The body colour above also comes from the static prefers-color-scheme fallback. The app bar
+                // colour comes only from the MudBlazor dark palette, so it shows the reloaded circuit has
+                // applied the system preference and is observing changes before the preference flips back.
+                await Expect(page.Locator(".cleanarr-appbar"))
+                    .ToHaveCSSAsync("background-color", "rgb(29, 32, 39)");
+
                 await page.EmulateMediaAsync(new()
                 {
                     ColorScheme = ColorScheme.Light,

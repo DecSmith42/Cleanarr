@@ -7,7 +7,8 @@ on:
     types: [ released ]
   workflow_dispatch:
 
-permissions: { }
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ format('github.workflow-github.ref') }}
@@ -29,10 +30,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup .NET 10.0.x
+      - name: Setup .NET 11.0.x
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: SetupBuildInfo
         id: SetupBuildInfo
@@ -56,10 +57,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup .NET 10.0.x
+      - name: Setup .NET 11.0.x
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: Build
         id: Build
@@ -83,10 +84,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup .NET 10.0.x
+      - name: Setup .NET 11.0.x
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: BuildDocker
         id: BuildDocker
@@ -116,10 +117,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup .NET 10.0.x
+      - name: Setup .NET 11.0.x
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: Test
         id: Test
@@ -182,10 +183,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup .NET 10.0.x
+      - name: Setup .NET 11.0.x
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: UiTestHeadless
         id: UiTestHeadless
@@ -212,10 +213,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup .NET 10.0.x
+      - name: Setup .NET 11.0.x
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: UiTest
         id: UiTest
@@ -237,10 +238,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup .NET 10.0.x
+      - name: Setup .NET 11.0.x
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: Retrieve Cleanarr
         uses: actions/download-artifact@v8
@@ -301,10 +302,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup .NET 10.0.x
+      - name: Setup .NET 11.0.x
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: BuildDocs
         id: BuildDocs
@@ -329,10 +330,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup .NET 10.0.x
+      - name: Setup .NET 11.0.x
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: Retrieve GeneratedDocs
         uses: actions/download-artifact@v8
