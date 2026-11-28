@@ -1,0 +1,168 @@
+# Roadmap designs
+
+Detailed implementation designs for the items in [`ROADMAP.md`](../../ROADMAP.md). Nothing here is implemented. Each
+design is a proposal for the owner to accept, change or reject; open decisions are listed at the end of each file.
+
+| Item | Design |
+|---|---|
+| 1. Compose deployment | [01-compose-deployment.md](01-compose-deployment.md) |
+| 2. TLS reverse proxy | [02-reverse-proxy.md](02-reverse-proxy.md) |
+| 3. Seerr request history | [03-seerr-requests.md](03-seerr-requests.md) |
+| 4. Sonarr import-list protection | [04-import-list-protection.md](04-import-list-protection.md) |
+| 5. TV critic scoring | [05-tv-critic-scoring.md](05-tv-critic-scoring.md) |
+| 6. Per-season TV cleanup | [06-season-cleanup.md](06-season-cleanup.md) |
+| 7. Multi-volume storage | [07-multi-volume-storage.md](07-multi-volume-storage.md) |
+| 8. Automated cleanup | [08-automated-cleanup.md](08-automated-cleanup.md) |
+
+## Existing defects found while designing
+
+These exist today and are independent of any roadmap item:
+
+1. Setting `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` (or `DOTNET_FORWARDEDHEADERS_ENABLED`, or the
+   `ForwardedHeaders_Enabled` config key) makes ASP.NET Core trust `X-Forwarded-For` from any client, which rekeys
+   `LoginRateLimiter` per forged address. Nothing refuses it. Fixed by design 02 PR 2; could be split out earlier as a
+   startup refusal.
+2. A signed-in user opening `/login` gets an absolute `Location` from `Login.razor` (`NavigateTo` during static
+   rendering). Tests miss it because `AuthenticationHostTests.Location()` folds same-host absolute URLs into paths.
+   Design 02 PR 1.
+3. `_atom\IBuild.cs` installs .NET 10 in generated workflows while `global.json` pins 11. Design 01 PR 1.
+4. `BuildDocker` writes its archive under `atom-publish` while `Build.yml` uploads `.github/publish/Cleanarr-docker`,
+   so the Docker artifact is probably empty. Design 01 PR 1.
+5. The TV bulk delete (`TvRanking.razor` `DeleteThroughRankAsync`) uses cached ranks and does not reload the overview
+   before deleting, unlike the movie page. Design 07 PR 5; a precondition for design 08 PR 4.
+6. AGENTS.md and README still say .NET 10. Design 01 PR 1.
+
+## Owner decisions
+
+Recorded 2026-11-28. These override the matching open decision in each design.
+
+- **Item 1 image source:** publish to GHCR from CI; the Compose sample pulls it (design 01 decision 1).
+- **Item 3 Seerr:** build the integration (design 03, four PRs).
+- **Item 4 import lists:** the owner runs Sonarr v4, so item 4 is closed as not feasible for now. Ship 04 PR 0 (tag
+  guidance) and the "closed" README/ROADMAP wording from design 04; revisit when Sonarr v5 is stable. 04 PRs 1-3 are
+  dropped from the merged sequence. Interactions that other designs describe for the 04 rule stay dormant.
+- **Item 5 TV critic:** MDBList, gated on the coverage count in 05 PR 0; close the item if coverage misses the
+  threshold.
+- **Item 1 details:** x64 image only; the Compose sample binds to loopback by default; `env_file` only, so 01 PR 5
+  (file-based secrets) is dropped; agents may run the `TestDockerImage` smoke test locally, because it uses a synthetic
+  test configuration and never live keys.
+- **Item 2 details:** trust a fixed proxy address, not the Compose subnet; the antiforgery cookie follows the session
+  cookie's Secure policy; trusting a proxy does not force `Auth:RequireSecureCookie` (the docs recommend it).
+- **Item 3 details:**
+  - Persist the Seerr user ID, never the display name. The ID is user activity data: it never appears in logs,
+    telemetry, findings, refusal reasons or failure messages.
+  - Every request except declined ones counts, including 4K and auto (watchlist) requests.
+  - The default window is 90 days, measured from the latest request.
+  - Season scope: a whole-series candidate is protected by a request for any of its seasons, because deleting the
+    series deletes those seasons. Once item 6 exists, a season candidate is protected only by a request covering that
+    season (or a whole-series request).
+  - The rule may be enabled while Seerr is unconfigured, with a warning; deletions are then refused.
+- **Items 5-8:** every remaining open decision takes the design's recommendation, including the proposals agents made
+  in design 06 (10-minute season attempt cap, `Pending -> Refused` transition, `ConditionsChanged` and
+  `TimeLimitReached` categories) and design 08 (30-second lock wait, 1 GiB measurement agreement). Any can be revisited
+  when that item is built.
+- **Remaining item 1 and 2 decisions** (healthcheck, restart policy, base image pinning, sample location, HSTS, origin
+  guard) take the design's recommendation.
+- **Design docs after shipping:** keep each one, marked shipped, as an architecture record. The PR that ships an item
+  updates its design to match the code.
+
+## Cross-cutting decisions
+
+These resolve conflicts between designs that were written in parallel. Every design follows them.
+
+### X1. One series revalidator, shared by seasons and automation
+
+Design 08 PR 1 extracts the Radarr and Sonarr revalidation (`RevalidateAsync`, `GetCurrentVetoesAsync`) into one
+shared revalidator per library, as a pure move. It lands early, before designs 03 PR 3 and 04 PR 3, which then edit the
+extracted revalidator rather than the management services. Season deletion (06) calls the series revalidator for every
+series-level check, including design 03's live Seerr fetch and design 04's live list-coverage read, and adds only
+season-specific checks on top. There is no second implementation of series-level revalidation.
+
+### X2. Seasons inherit every series eligibility finding by exclusion
+
+A season carries every series eligibility and protection finding except an explicit, named exclusion list of findings
+that the season replaces with its own (for example series-level storage or recency findings that the season computes
+for itself; design 06 §6.1 has the list). A
+new series-level finding added by any later design is therefore inherited automatically.
+
+### X3. Source-failure severity
+
+Run source failures gain a severity, `Blocking` or `Informational`, in both tables: `RankingRunSourceFailureEntity`
+(movies) and `TvRunFailureEntity` (TV).
+
+- `Blocking`: the source's data was needed and is missing, stale, truncated or unverifiable for at least one rule or
+  recommendation in use.
+- `Informational`: the source failed but nothing in the active policy depended on it (for example Seerr failing while
+  every Seerr rule is off), or a per-item condition already recorded as an explicit finding on that item (for example
+  an unmapped path in design 07).
+- Existing failures migrate as `Blocking`. Design 08 requires zero `Blocking` failures for the library's run, not zero
+  failures. AGENTS.md states the rule when the severity ships.
+- No single PR owns the field. The first PR to need it (likely 03 PR 3, 07 PR 3 or 08 PR 2) adds the column, migrates
+  existing rows as `Blocking` and writes the AGENTS.md rule; later PRs only classify their own failures.
+
+### X4. Deletion audit model shared by seasons and automation
+
+- Outcomes: `Pending`, `Deleted`, `Incomplete` (06), `Refused`, `IdentityChanged`, `Failed`.
+- `DeleteRequestSent` is true only once a destructive request (a file or record DELETE) has been sent. A season
+  attempt whose only sent write was an unmonitor step has `DeleteRequestSent=false`.
+- Unresolved attempts, which block automation and appear in the `/deletions` "Needs review" section, are: a stuck
+  `Pending` row, any `Incomplete` row, and a `Failed` row with `DeleteRequestSent=true`, for every media kind including
+  `Season`. A TV filter means `Series` and `Season`.
+- Review resolutions: `ConfirmedDeleted`, `ConfirmedPartial`, `ConfirmedNotDeleted`.
+- Multi-step season attempts (`ExecuteStepsAsync`) register in `ILiveDeletionAttempts` for their whole duration, so the
+  attempt that is still running is never treated as stuck. A `Pending` row that is not live counts as unresolved at
+  once, whatever its age.
+- Whichever of design 06 PR 4 and design 08 PR 2 lands second reconciles the schema to this model.
+
+### X5. One deletion lock
+
+`DeletionTargetLocks` (design 08) is the only lock. It lives in the `DeletionAuditor` core, is keyed by library and
+series (a season attempt and a whole-series attempt of the same series share one key; movies key by movie), and is
+taken before revalidation and held until the attempt's final audit write. Manual, season and automated attempts all
+take it. Contention waits up to a bounded timeout and then becomes a distinct `Busy` refusal, which is audited but is
+not a veto and does not count toward automation's consecutive-refusal limit. Dry runs never take it. Design 06 has no
+lock of its own.
+
+### X6. Automation and multi-volume storage
+
+Automation v1 (design 08) runs only in single-path storage mode. When volume mode (design 07) is configured, every
+automation policy except Off is refused at save and at run time with an explicit reason. Per-volume-group automation
+targets are a later design, owned by neither 07 nor 08 v1.
+
+### X7. Stored-policy normalization
+
+Every new rule in a stored policy (movie, series or season) is handled per rule ID at load time: a missing known ID is
+appended disabled with default settings; an unknown stored ID fails closed. Stored rows are never rewritten. Designs 05
+and 06 both follow this.
+
+### X8. Small conventions
+
+- Enum values appended by more than one design (for example `TvRankingProgressPhase`) are assigned in merge order. No
+  design hard-codes their numeric values or a phase total.
+- TV failure details: `TvRanking.razor` `FailureAffects` matches by source key like the movie page, and every design
+  that adds a TV source (03, 04, 05, 07) extends it; the first of them to land turns it into a switch on the source key.
+  Each source uses one constant for both its failure source and its
+  timestamp key.
+- E2E scenario clients for optional integrations are non-required, with an unconfigured default.
+- Placeholders: host names under `.example` (RFC 2606) and addresses from RFC 5737 / RFC 3849, except where an example
+  must show a private LAN range.
+- Shared README and AGENTS.md sentences (for example "TV critic scoring and automatic import-list protection are not
+  implemented", the `/status` card count): whichever PR lands second rewrites them.
+
+## Merged sequence
+
+1. 01 PR 1: CI on .NET 11 and the Docker artifact path.
+2. 02 PR 1: relative login redirect.
+3. 04 PR 0: list-tag guidance and the item-4 "closed for now" wording (docs only).
+4. 08 PR 1: extract shared revalidators and add `DeletionTargetLocks` and `ILiveDeletionAttempts` (X1, X4, X5).
+5. 02 PR 2: trusted-proxy scheme and the forwarded-headers refusal.
+6. 01 PR 2 smoke test, then 01 PR 3 container root-mount guard.
+7. 01 PR 4 Compose sample (ships item 1), then 02 PR 3 proxy docs.
+8. 03 PRs 1-4 (Seerr). 04 PRs 1-3 are dropped while item 4 is closed (see Owner decisions); if they return, they run
+   in parallel with 03, and the second to merge rebases its TV policy migration and, if the other added it, drops its
+   own X3 severity migration. The severity column covers both `RankingRunSourceFailureEntity` and `TvRunFailureEntity`.
+9. 05 PR 0 coverage gate (owner), then 05 PRs 1-3.
+10. 06 PRs 1-5, then optional 6a-c.
+11. 07 PRs 1-6, after 01 PR 3.
+12. 08 PR 2 (persistence and review), 08 PR 3 (dry run).
+13. 08 PR 4 (execution) last, after the TV reload fix (defect 5) and with X3-X6 in place.
