@@ -88,7 +88,7 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
                 var page = session.Page;
                 var lookback = page.GetByLabel("Watch lookback window (days)");
 
-                await Ui.FillFieldAsync(lookback, "-5");
+                await Ui.FillFieldAsync(lookback, "-5", committedValue: "1");
 
                 // The watch lookback window must stay at least one day: a negative window would silently
                 // make every title look unwatched.

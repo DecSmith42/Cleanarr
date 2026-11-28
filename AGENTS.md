@@ -232,8 +232,9 @@ Review the generated screenshot, HTML, trace, console/page/request logs, and man
 are diagnostic captures rather than screenshot baselines. The harness sanitizes secrets, authorization headers, and
 cookies and removes Playwright-owned processes and temporary databases after runs.
 
-Headed `UiTest` on Windows CI runners intermittently fails one test with `net::ERR_NO_BUFFER_SPACE`; headless runs have
-not. The cause is unknown. When a request fails that way, `DiagnosticsRecorder` adds a `Socket pressure snapshot` line to
+On Windows, the browser suite intermittently fails one test because Chromium gets `net::ERR_NO_BUFFER_SPACE` loading a
+page asset. It is most often seen in headed `UiTest` on CI, but has also happened headless on a local machine. The cause
+is unknown; a snapshot from one failure ruled out ephemeral-port exhaustion and low memory. When a request fails that way, `DiagnosticsRecorder` adds a `Socket pressure snapshot` line to
 the failure message, with TCP connection counts by state, the dynamic port range, free memory and commit, and Chromium
 process and handle counts. It records counts only, never addresses or machine details.
 
