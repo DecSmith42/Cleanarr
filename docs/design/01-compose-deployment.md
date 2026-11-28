@@ -48,12 +48,12 @@ The roadmap's "done when" is:
 | Topic | Proposal |
 |---|---|
 | Sample location | `deploy/compose/` (`compose.yaml`, `.env.example`, `cleanarr.env.example`), not the repository root |
-| Image source | Locally loaded archive from `atom BuildDocker` until the owner chooses a registry (open decision 1) |
+| Image source | **Owner decision:** CI publishes an x64 image to GHCR and the Compose sample pulls it (decisions 1 and 2, [`README.md`](README.md) "Owner decisions"). Sections that describe a locally loaded archive apply only until that publishing step lands |
 | Published port | Host loopback by default. The owner sets the host LAN address explicitly |
 | Database | Bind-mounted host directory at `/data`, owned by UID 1654. `ConnectionStrings__Cleanarr=Data Source=/data/cleanarr.db` |
 | Media | Long-syntax bind mounts, `read_only: true`, `create_host_path: false`, at `/media/movies` and `/media/tv` |
 | Configuration | `env_file: cleanarr.env` (mode 600, never committed). No code change needed |
-| Secrets files | Optional later PR using the key-per-file provider. Not needed for v1 |
+| Secrets files | **Owner decision:** not built. `env_file` only, and PR 5 is dropped (decision 5) |
 | Healthcheck | None. Argued in section 6.6 |
 | Restart policy | `unless-stopped`, with the restart loop on a configuration error documented |
 | Hardening | `read_only` root filesystem, `tmpfs` for `/tmp` and `/home/app`, `cap_drop: [ALL]`, `no-new-privileges` |
@@ -824,7 +824,8 @@ Order, from the [merged sequence](README.md#merged-sequence):
 
 Changes:
 
-- `Dotnet110X()` in `IBuild.Options`, then `atom gen`.
+- `Dotnet110X()` in `IBuild.Options`, then `atom gen`. Done in the PR that added these designs, together with the
+  `global.json` SDK pin and read permissions for private checkout.
 - `BuildDocker` writes to `AtomPublishDirectory`.
 - README and AGENTS.md say .NET 11, and the README states the archive path correctly.
 
@@ -912,7 +913,7 @@ Tests:
   each required key is one that `CleanarrAuthConfiguration` or an options class reads. It catches a renamed option that
   the template still lists.
 
-### PR 5: `feature/key-per-file-secrets` (optional; owner decision 5)
+### PR 5: `feature/key-per-file-secrets` (dropped by owner decision 5; kept for reference)
 
 Changes: section 6.4. The README gains a Compose `secrets:` variant, kept as a comment block in the sample.
 

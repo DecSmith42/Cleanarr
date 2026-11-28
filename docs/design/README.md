@@ -25,7 +25,10 @@ These exist today and are independent of any roadmap item:
 2. A signed-in user opening `/login` gets an absolute `Location` from `Login.razor` (`NavigateTo` during static
    rendering). Tests miss it because `AuthenticationHostTests.Location()` folds same-host absolute URLs into paths.
    Design 02 PR 1.
-3. `_atom\IBuild.cs` installs .NET 10 in generated workflows while `global.json` pins 11. Design 01 PR 1.
+3. Fixed in the PR that added these designs: the generated workflows installed .NET 10 while `global.json` pinned a
+   non-existent SDK `11.0.0`, and their empty token permissions blocked checkout of a private repository. They now
+   install .NET 11, `global.json` pins `11.0.100`, and the workflows grant read access. The same PR fixed a theme race
+   in `MainLayout.razor` and pointed `browser-tests.yml` at `UiTestHeadless`.
 4. `BuildDocker` writes its archive under `atom-publish` while `Build.yml` uploads `.github/publish/Cleanarr-docker`,
    so the Docker artifact is probably empty. Design 01 PR 1.
 5. The TV bulk delete (`TvRanking.razor` `DeleteThroughRankAsync`) uses cached ranks and does not reload the overview
@@ -151,7 +154,7 @@ and 06 both follow this.
 
 ## Merged sequence
 
-1. 01 PR 1: CI on .NET 11 and the Docker artifact path.
+1. 01 PR 1: the Docker artifact path and the .NET 11 wording in README and AGENTS.md (the CI toolchain part is done).
 2. 02 PR 1: relative login redirect.
 3. 04 PR 0: list-tag guidance and the item-4 "closed for now" wording (docs only).
 4. 08 PR 1: extract shared revalidators and add `DeletionTargetLocks` and `ILiveDeletionAttempts` (X1, X4, X5).

@@ -80,16 +80,16 @@ data becomes relevant only with item 6.
 
 ## Medium term: richer TV signals
 
-### 4. Sonarr import-list protection
+### 4. Sonarr import-list protection (closed for now)
 
 **Today:** not implemented. Sonarr's public API exposes list configuration but not list membership, so Cleanarr cannot
 tell which series a list would add.
 
-**Planned:** investigate a reliable membership source, such as resolving list contents from the list provider or from a
-future Sonarr API. Until one exists, explicit TV protections remain the way to keep a series.
-
-**Done when:** membership can be resolved, or this item is closed as not feasible and the README says so. An unresolved
-list must never be treated as having no members.
+**Closed for now:** the only reliable membership source found is the "tag existing series" import-list option, which
+needs Sonarr v5. On Sonarr v4 a guarded rule would refuse every TV deletion, so the item is closed until Sonarr v5 is
+stable (see [`docs/design/04-import-list-protection.md`](docs/design/04-import-list-protection.md)). Until then, tag
+the series a list adds in Sonarr and protect that tag with a Sonarr-tag rule, or use explicit TV protections. An
+unresolved list must never be treated as having no members.
 
 ### 5. TV critic scoring
 
