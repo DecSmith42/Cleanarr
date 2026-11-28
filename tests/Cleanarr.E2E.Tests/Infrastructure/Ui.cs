@@ -188,11 +188,22 @@ internal static class Ui
     ///     Fills a MudBlazor input and commits the value. MudBlazor's default (non-immediate) binding only
     ///     updates on change, so the field is blurred explicitly instead of waiting for a debounce.
     /// </summary>
-    public static async Task FillFieldAsync(ILocator field, string value)
+    /// <remarks>
+    ///     For a numeric field, this then waits until the server reports the committed value through
+    ///     <c>aria-valuenow</c>, which MudBlazor renders from the bound value. Without that wait the next action can
+    ///     overlap the round trip, and a field with a <c>Format</c> rewrites its text on blur, which once lost a filled
+    ///     value on a slow CI runner. Pass <paramref name="committedValue" /> when the field changes what was typed,
+    ///     for example by clamping it to a minimum.
+    /// </remarks>
+    public static async Task FillFieldAsync(ILocator field, string value, string? committedValue = null)
     {
         await field.ClickAsync();
         await field.FillAsync(value);
         await field.PressAsync("Tab");
+
+        if (await field.GetAttributeAsync("aria-valuenow") is not null)
+            await Expect(field)
+                .ToHaveAttributeAsync("aria-valuenow", committedValue ?? value);
     }
 
     /// <summary>Reads the trimmed text of every cell in <paramref name="cells" />.</summary>
