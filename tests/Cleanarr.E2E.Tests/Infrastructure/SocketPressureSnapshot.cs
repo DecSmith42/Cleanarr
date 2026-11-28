@@ -22,35 +22,30 @@ internal static class SocketPressureSnapshot
     /// <summary>Builds the summary. Never throws: a part that cannot be read is reported as unavailable.</summary>
     public static string Capture()
     {
-        var builder = new StringBuilder("Socket pressure snapshot:");
+        // The volatile counts first: the netsh query can take seconds, and transient pressure may clear meanwhile.
+        var tcp = Describe(DescribeTcp);
+        var memory = Describe(DescribeMemory);
+        var chromium = Describe(DescribeChromium);
+        var ports = Describe(DescribeDynamicPortRange);
 
-        Append(builder, "tcp", DescribeTcp);
-        Append(builder, "dynamic ports", DescribeDynamicPortRange);
-        Append(builder, "memory", DescribeMemory);
-        Append(builder, "chromium", DescribeChromium);
-
-        return builder.ToString();
+        return new StringBuilder("Socket pressure snapshot:")
+            .Append($" tcp: {tcp};")
+            .Append($" dynamic ports: {ports};")
+            .Append($" memory: {memory};")
+            .Append($" chromium: {chromium};")
+            .ToString();
     }
 
-    private static void Append(StringBuilder builder, string label, Func<string> describe)
+    private static string Describe(Func<string> describe)
     {
-        string value;
-
         try
         {
-            value = describe();
+            return describe();
         }
         catch (Exception exception)
         {
-            value = $"unavailable ({exception.GetType().Name})";
+            return $"unavailable ({exception.GetType().Name})";
         }
-
-        builder
-            .Append(' ')
-            .Append(label)
-            .Append(": ")
-            .Append(value)
-            .Append(';');
     }
 
     private static string DescribeTcp()
