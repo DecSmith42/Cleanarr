@@ -57,17 +57,18 @@ internal static class SocketPressureSnapshot
     {
         var properties = IPGlobalProperties.GetIPGlobalProperties();
 
-        var states = properties
-            .GetActiveTcpConnections()
-            .GroupBy(connection => connection.State)
-            .OrderByDescending(group => group.Count())
-            .Select(group => $"{group.Key}={group.Count().ToString(CultureInfo.InvariantCulture)}");
-
         var listeners = properties
             .GetActiveTcpListeners()
             .Length;
 
-        return $"{string.Join(' ', states)} Listen={listeners.ToString(CultureInfo.InvariantCulture)}";
+        var counts = properties
+            .GetActiveTcpConnections()
+            .GroupBy(connection => connection.State)
+            .OrderByDescending(group => group.Count())
+            .Select(group => $"{group.Key}={group.Count().ToString(CultureInfo.InvariantCulture)}")
+            .Append($"Listen={listeners.ToString(CultureInfo.InvariantCulture)}");
+
+        return string.Join(' ', counts);
     }
 
     // Windows only. The runner's range may differ from the default 49152-65535, and a small range exhausts sooner.
