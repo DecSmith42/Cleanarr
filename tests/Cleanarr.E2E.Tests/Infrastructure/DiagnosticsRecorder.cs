@@ -67,6 +67,7 @@ internal sealed class DiagnosticsRecorder
     private IPage? _page;
     private EventHandler<string>? _pageErrorHandler;
     private EventHandler<IRequest>? _requestFailedHandler;
+    private string? _socketPressure;
     private EventHandler<IResponse>? _responseHandler;
     private EventHandler<IWebSocket>? _webSocketHandler;
 
@@ -111,10 +112,20 @@ internal sealed class DiagnosticsRecorder
 
         _pageErrorHandler = (_, error) => _pageErrors.Enqueue(new(SecretRedactor.Redact(error)));
 
-        _requestFailedHandler = (_, request) => _requestFailures.Enqueue(new("request-failed",
-            request.Method,
-            SecretRedactor.RedactUrl(request.Url),
-            SecretRedactor.Redact(request.Failure ?? "unknown failure")));
+        _requestFailedHandler = (_, request) =>
+        {
+            var failure = request.Failure ?? "unknown failure";
+
+            _requestFailures.Enqueue(new("request-failed",
+                request.Method,
+                SecretRedactor.RedactUrl(request.Url),
+                SecretRedactor.Redact(failure)));
+
+            // Taken now, not when the test ends, because by then the pressure may have cleared. Once per session.
+            if (failure.Contains(SocketPressureSnapshot.NoBufferSpace, StringComparison.Ordinal) &&
+                Interlocked.CompareExchange(ref _socketPressure, string.Empty, null) is null)
+                _socketPressure = SocketPressureSnapshot.Capture();
+        };
 
         _responseHandler = (_, response) =>
         {
@@ -200,6 +211,9 @@ internal sealed class DiagnosticsRecorder
             builder
                 .Append("Unexpected request failure: ")
                 .AppendLine(entry.ToString());
+
+        if (!string.IsNullOrEmpty(Volatile.Read(ref _socketPressure)))
+            builder.AppendLine(_socketPressure);
 
         return builder.ToString();
     }
