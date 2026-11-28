@@ -67,6 +67,7 @@ internal sealed class DiagnosticsRecorder
     private IPage? _page;
     private EventHandler<string>? _pageErrorHandler;
     private EventHandler<IRequest>? _requestFailedHandler;
+    private string? _socketPressure;
     private EventHandler<IResponse>? _responseHandler;
     private EventHandler<IWebSocket>? _webSocketHandler;
 
@@ -78,6 +79,12 @@ internal sealed class DiagnosticsRecorder
 
     /// <summary>Every failed or error-status request observed, in arrival order.</summary>
     public IReadOnlyList<RequestFailureEntry> RequestFailures => [.. _requestFailures];
+
+    /// <summary>The socket pressure snapshot taken on <c>ERR_NO_BUFFER_SPACE</c>, or null when none was taken.</summary>
+    public string? SocketPressure =>
+        Volatile.Read(ref _socketPressure) is { Length: > 0 } snapshot
+            ? snapshot
+            : null;
 
     /// <summary>Completes once the Blazor Server circuit's WebSocket has been created by the page.</summary>
     public Task CircuitSocketOpened => _circuitSocketOpened.Task;
@@ -111,10 +118,20 @@ internal sealed class DiagnosticsRecorder
 
         _pageErrorHandler = (_, error) => _pageErrors.Enqueue(new(SecretRedactor.Redact(error)));
 
-        _requestFailedHandler = (_, request) => _requestFailures.Enqueue(new("request-failed",
-            request.Method,
-            SecretRedactor.RedactUrl(request.Url),
-            SecretRedactor.Redact(request.Failure ?? "unknown failure")));
+        _requestFailedHandler = (_, request) =>
+        {
+            var failure = request.Failure ?? "unknown failure";
+
+            _requestFailures.Enqueue(new("request-failed",
+                request.Method,
+                SecretRedactor.RedactUrl(request.Url),
+                SecretRedactor.Redact(failure)));
+
+            // Taken now, not when the test ends, because by then the pressure may have cleared. Once per session.
+            if (failure.Contains(SocketPressureSnapshot.NoBufferSpace, StringComparison.Ordinal) &&
+                Interlocked.CompareExchange(ref _socketPressure, string.Empty, null) is null)
+                _socketPressure = SocketPressureSnapshot.Capture();
+        };
 
         _responseHandler = (_, response) =>
         {
@@ -200,6 +217,9 @@ internal sealed class DiagnosticsRecorder
             builder
                 .Append("Unexpected request failure: ")
                 .AppendLine(entry.ToString());
+
+        if (SocketPressure is { } snapshot)
+            builder.AppendLine(snapshot);
 
         return builder.ToString();
     }

@@ -232,6 +232,11 @@ Review the generated screenshot, HTML, trace, console/page/request logs, and man
 are diagnostic captures rather than screenshot baselines. The harness sanitizes secrets, authorization headers, and
 cookies and removes Playwright-owned processes and temporary databases after runs.
 
+Headed `UiTest` on Windows CI runners intermittently fails one test with `net::ERR_NO_BUFFER_SPACE`; headless runs have
+not. The cause is unknown. When a request fails that way, `DiagnosticsRecorder` adds a `Socket pressure snapshot` line to
+the failure message, with TCP connection counts by state, the dynamic port range, free memory and commit, and Chromium
+process and handle counts. It records counts only, never addresses or machine details.
+
 Browser sessions sign in through the real login form; there is no test-only way around authentication. `AdminSession`
 caches each host's `StorageState`, so existing tests stay signed in without changes. Use `RunAnonymousAsync` for a session
 with no cookie, and `GotoStaticAsync` for static pages such as `/login`, which never open a circuit. Tests that sign out or

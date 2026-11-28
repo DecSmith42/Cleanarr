@@ -90,6 +90,11 @@ public abstract class E2ETestBase
 
         var outcome = await session.FinishAsync(failure is not null);
 
+        // Unexpected diagnostics often explain the failure (an asset that never loaded), so report both. The original
+        // exception comes first and keeps its type and stack.
+        if (failure is not null && outcome.HasUnexpectedDiagnostics)
+            throw new AggregateException(failure, new E2EDiagnosticsException(outcome));
+
         if (failure is not null)
         {
             ExceptionDispatchInfo

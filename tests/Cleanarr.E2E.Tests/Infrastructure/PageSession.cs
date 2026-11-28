@@ -311,8 +311,20 @@ public sealed class PageSession
             .WriteLinesAsync(requestFailuresPath, _diagnostics.RequestFailures.Select(entry => entry.ToString()))
             .ConfigureAwait(false);
 
+        string? socketPressurePath = null;
+
+        if (_diagnostics.SocketPressure is { } snapshot)
+        {
+            socketPressurePath = Path.Combine(directory, "socket-pressure.txt");
+
+            await ArtifactWriter
+                .WriteLinesAsync(socketPressurePath, [snapshot])
+                .ConfigureAwait(false);
+        }
+
         return new()
         {
+            SocketPressure = ToRelative(directory, socketPressurePath),
             Screenshot = ToRelative(directory, screenshotPath),
             Html = ToRelative(directory, htmlPath),
             Trace = ToRelative(directory, tracePath),
