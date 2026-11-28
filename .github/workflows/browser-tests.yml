@@ -56,12 +56,10 @@ jobs:
       # Playwright's browser cache and downloads are intentionally NOT cached here (see
       # .gitignore/AGENTS.md): the pinned Chromium revision is small, changes only when
       # Microsoft.Playwright is upgraded, and a stale cache could silently mask a driver/browser
-      # mismatch.
-      - name: Install Chromium (with Linux OS dependencies)
-        run: dotnet run --project _atom/_atom.csproj -- InstallPlaywright --configuration Release --with-deps true --no-build true --headless
-
+      # mismatch. UiTestHeadless builds the E2E project, installs the pinned Chromium, and runs
+      # the suite headlessly.
       - name: Run browser E2E tests (headless)
-        run: dotnet run --project _atom/_atom.csproj -- TestUi --configuration Release --no-build true --headless
+        run: dotnet run --project _atom/_atom.csproj -- UiTestHeadless --pw-configuration Release
 
       - name: Upload Playwright artifacts
         if: always()
