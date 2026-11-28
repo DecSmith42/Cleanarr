@@ -132,7 +132,7 @@ components, or moving policy decisions into Razor pages.
 
 ## Technology and build settings
 
-- .NET 10 (`global.json`)
+- .NET 11 (`global.json`)
 - C# 14
 - ASP.NET Core with Blazor Interactive Server
 - MudBlazor 9
@@ -192,7 +192,7 @@ Repository-defined targets are:
 | `UiTestHeadless` | Build the E2E project, install Chromium, and run browser tests headlessly |
 | `UiTest` | Build the E2E project, install Chromium, and run browser tests headed (under `xvfb-run` on Linux when no display is set) |
 | `PushToRelease` | Upload staged application and test artifacts to a GitHub release |
-| `BuildDocs`, `ServeDocs`, `PublishDocs` | Build, serve, or publish DocFX documentation |
+| `BuildDocs`, `ServeDocs`, `PublishDocs` | Build, serve, or publish DocFX documentation. There is no `docfx.json` yet, so they fail, and no workflow runs them |
 
 Targets are asynchronous C# definitions. Use `DependsOn` for ordering, artifact declarations for inputs/outputs, and pass
 the provided `CancellationToken`. Declare ordinary inputs with `ParamDefinition`, secrets with `SecretDefinition`, and

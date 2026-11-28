@@ -136,7 +136,7 @@ HTTP handlers and never require live services.
 
 ## Technology
 
-- .NET 10 and C# 14
+- .NET 11 and C# 14
 - ASP.NET Core with Blazor Interactive Server
 - MudBlazor 9
 - Entity Framework Core with SQLite
@@ -148,7 +148,7 @@ HTTP handlers and never require live services.
 
 ### Prerequisites
 
-Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). [`global.json`](global.json) selects the
+Install the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). [`global.json`](global.json) selects the
 required SDK.
 
 ### First run: set up the admin login
@@ -328,7 +328,7 @@ and browser E2E test projects.
 
 ### Package a Docker image
 
-Install the .NET 10 SDK, then run:
+Install the .NET 11 SDK, then run:
 
 ```powershell
 atom BuildDocker
@@ -341,8 +341,9 @@ Override the image name or tag when needed:
 atom BuildDocker --docker-image ghcr.io/example/cleanarr --docker-tag 1.0.0
 ```
 
-The archive is written to `_atom\atom-publish\Cleanarr-docker\cleanarr.tar.gz`. Load it into Docker with
-`docker load --input cleanarr.tar.gz`. The container listens on port `8080`. Set `Auth__Username` and `Auth__PasswordHash`
+The archive is written to `atom-publish\Cleanarr-docker\cleanarr.tar.gz` in the repository root. In GitHub Actions, the
+`Build` workflow uploads it as the `Cleanarr-docker` artifact. Load it into Docker with
+`docker load --input atom-publish/Cleanarr-docker/cleanarr.tar.gz` from the repository root. The container listens on port `8080`. Set `Auth__Username` and `Auth__PasswordHash`
 first, or the container exits with an error naming the missing setting, including when upgrading from an earlier version.
 Also set `AllowedHosts` to the names you use: the default covers only `localhost`, `127.0.0.1`, and `[::1]`, so the
 container starts normally but answers a LAN IP or host name with a `400` response. Configure integrations, persistence, storage,

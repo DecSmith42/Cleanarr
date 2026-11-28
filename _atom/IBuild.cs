@@ -70,8 +70,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                     .ToString()
                     .Quoted;
 
-                var artifactDirectory = RootedFileSystem.Path.Combine(RootedFileSystem.CurrentDirectory.Path,
-                    "atom-publish",
+                var artifactDirectory = RootedFileSystem.Path.Combine(RootedFileSystem.AtomPublishDirectory,
                     $"{Projects.Cleanarr.Name}-docker");
 
                 RootedFileSystem.Directory.CreateDirectory(artifactDirectory);
@@ -256,7 +255,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
             Types = [WorkflowTypes.GitHub.Action],
             Options =
             [
-                BuildOptions.GitHub.Concurrency.Set(Tex.Format($"{Tex.GitHub.Workflow}-{Tex.GitHub.Ref}"), true),
+                BuildOptions.GitHub.Concurrency.Set(Tex.Format("{0}-{1}", Tex.GitHub.Workflow, Tex.GitHub.Ref), true),
                 new GitHubTokenPermissionsOption(new Permissions.Exact(new()
                 {
                     Contents = PermissionsLevel.Read,
@@ -336,25 +335,12 @@ internal interface IBuild : IWorkflowBuildDefinition,
                             .Contains("-")),
                     ],
                 },
-                new(nameof(PublishDocs))
-                {
-                    Options =
-                    [
-                        BuildOptions.Inject.Secret(nameof(GitHubToken)),
-                        new GitHubTokenPermissionsOption(new Permissions.Exact(new()
-                        {
-                            Contents = PermissionsLevel.Write,
-                        })),
-                        BuildOptions.Target.RunIfWorkflowCondition(!Tex
-                            .ParamOutput(this, nameof(SetupBuildInfo), nameof(BuildVersion))
-                            .Contains("-")),
-                    ],
-                },
+                // No docfx.json exists yet, so BuildDocs and PublishDocs stay out of CI until a docs site is added.
             ],
             Types = [WorkflowTypes.GitHub.Action],
             Options =
             [
-                BuildOptions.GitHub.Concurrency.Set(Tex.Format($"{Tex.GitHub.Workflow}-{Tex.GitHub.Ref}"), true),
+                BuildOptions.GitHub.Concurrency.Set(Tex.Format("{0}-{1}", Tex.GitHub.Workflow, Tex.GitHub.Ref), true),
                 new GitHubTokenPermissionsOption(new Permissions.Exact(new()
                 {
                     Contents = PermissionsLevel.Read,
