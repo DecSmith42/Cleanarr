@@ -2,7 +2,8 @@
 
 <MudThemeProvider @ref="_themeProvider"
                   Theme="Theme"
-                  @bind-IsDarkMode="_isDarkMode"
+                  IsDarkMode="_isDarkMode"
+                  IsDarkModeChanged="OnDarkModeChanged"
                   ObserveSystemDarkModeChange="true"/>
 <MudPopoverProvider/>
 <MudDialogProvider/>
@@ -107,15 +108,28 @@
 
     private bool _drawerOpen = true;
     private bool _isDarkMode;
+    private bool _darkModeObserved;
     private MudThemeProvider? _themeProvider;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender && _themeProvider is not null)
         {
-            _isDarkMode = await _themeProvider.GetSystemDarkModeAsync();
+            var systemDarkMode = await _themeProvider.GetSystemDarkModeAsync();
+
+            // A system change observed while the query was in flight is newer than the query result.
+            if (_darkModeObserved)
+                return;
+
+            _isDarkMode = systemDarkMode;
             StateHasChanged();
         }
+    }
+
+    private void OnDarkModeChanged(bool isDarkMode)
+    {
+        _darkModeObserved = true;
+        _isDarkMode = isDarkMode;
     }
 
     private void ToggleDrawer() =>
