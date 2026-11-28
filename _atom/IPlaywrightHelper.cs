@@ -43,9 +43,19 @@ internal interface IPlaywrightHelper : IBuildAccessor
                 : string.Empty,
         };
 
+        // A headed browser needs a display. Linux CI runners have none, so run the suite under a virtual X server
+        // there. Playwright's Linux dependency install (--with-deps) provides xvfb-run.
+        var runUnderXvfb = headed &&
+                           OperatingSystem.IsLinux() &&
+                           string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("DISPLAY"));
+
+        var (fileName, processArguments) = runUnderXvfb
+            ? ("xvfb-run", $"--auto-servernum dotnet {arguments}")
+            : ("dotnet", arguments);
+
         try
         {
-            await ProcessRunner.RunAsync(new("dotnet", arguments)
+            await ProcessRunner.RunAsync(new(fileName, processArguments)
                 {
                     WorkingDirectory = RootedFileSystem.CurrentDirectory.Path,
                     EnvironmentVariables = environment,
@@ -83,7 +93,8 @@ internal interface IPlaywrightHelper : IBuildAccessor
             : string.Join("&", parts);
     }
 
-    private async Task InstallPlaywright(CancellationToken cancellationToken)
+    /// <summary>Builds the browser test project and installs its pinned Chromium (with OS dependencies on Linux).</summary>
+    async Task InstallPlaywright(CancellationToken cancellationToken)
     {
         var testProject = Projects.Cleanarr_E2E_Tests.Path(RootedFileSystem);
         var testProjectDirectory = testProject.Parent!;

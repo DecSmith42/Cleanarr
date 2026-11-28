@@ -105,6 +105,9 @@ internal interface IBuild : IWorkflowBuildDefinition,
             {
                 var exitCode = 0;
 
+                // TestProjects includes the browser suite, which needs the pinned Chromium.
+                await InstallPlaywright(cancellationToken);
+
                 foreach (var project in TestProjects)
                     exitCode += await DotnetTestAndStage(project, cancellationToken: cancellationToken);
 

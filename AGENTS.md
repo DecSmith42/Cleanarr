@@ -188,9 +188,9 @@ Repository-defined targets are:
 |---|---|
 | `Build` | Publish and stage the web application |
 | `BuildDocker` | Package the web application as a Docker-loadable image archive through `PublishContainer` |
-| `Test` | Run and stage all six test projects |
+| `Test` | Install Chromium, then run and stage all six test projects |
 | `UiTestHeadless` | Build the E2E project, install Chromium, and run browser tests headlessly |
-| `UiTest` | Build the E2E project, install Chromium, and run browser tests headed |
+| `UiTest` | Build the E2E project, install Chromium, and run browser tests headed (under `xvfb-run` on Linux when no display is set) |
 | `PushToRelease` | Upload staged application and test artifacts to a GitHub release |
 | `BuildDocs`, `ServeDocs`, `PublishDocs` | Build, serve, or publish DocFX documentation |
 
