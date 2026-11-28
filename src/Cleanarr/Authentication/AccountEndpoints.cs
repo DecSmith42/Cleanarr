@@ -44,7 +44,7 @@ public static class AccountEndpoints
         if (!RedirectHttpResult.IsLocalUrl(returnUrl))
             return Root;
 
-        // IsLocalUrl also accepts "~/path". The checks below and NavigationManager do not understand that form.
+        // IsLocalUrl also accepts "~/path". The checks below and a raw Location header do not understand that form.
         var path = returnUrl![0] == '~' ? returnUrl[1..] : returnUrl;
 
         return ReservedReturnPrefixes.Any(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))

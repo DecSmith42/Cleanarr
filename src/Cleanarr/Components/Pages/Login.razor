@@ -2,7 +2,6 @@
 @attribute [AllowAnonymous]
 @attribute [ExcludeFromInteractiveRouting]
 @layout AuthLayout
-@inject NavigationManager Navigation
 
 <PageTitle>Sign in</PageTitle>
 
@@ -41,9 +40,6 @@
 
 @code
 {
-    [CascadingParameter]
-    private HttpContext HttpContext { get; set; } = null!;
-
     [SupplyParameterFromQuery(Name = "returnUrl")]
     private string? ReturnUrl { get; set; }
 
@@ -59,9 +55,5 @@
             _ => null,
         };
 
-    protected override void OnInitialized()
-    {
-        if (HttpContext.User.Identity?.IsAuthenticated == true)
-            Navigation.NavigateTo(AccountEndpoints.SafeReturnUrl(ReturnUrl));
-    }
+    // A signed-in visitor never reaches this page: SignedInLoginRedirectMiddleware redirects them with a relative URL.
 }

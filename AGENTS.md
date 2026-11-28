@@ -268,7 +268,9 @@ filtering from `AllowedHosts`.
 - The admin login does not make the application safe for an untrusted network. Do not expose it to the internet, and do
   not imply otherwise: plain HTTP sends the password and session cookie in clear.
 - No `UseForwardedHeaders` is configured, so behind a TLS proxy the app sees `http`. Keep redirects relative, and never key
-  login throttling on `X-Forwarded-For`.
+  login throttling on `X-Forwarded-For`. `NavigationManager.NavigateTo` during static rendering redirects to an
+  absolute URI, so a signed-in `GET /login` is redirected by `SignedInLoginRedirectMiddleware` instead.
+  `AuthenticationHostTests.Location()` fails on any redirect that is not path-relative.
 - The Atom `BuildDocker` target uses the .NET SDK `PublishContainer` target to package the web application into a
   container image. No Compose definition exists; do not document Compose deployment as supported.
 
