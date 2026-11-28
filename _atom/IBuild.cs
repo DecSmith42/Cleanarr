@@ -255,7 +255,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
             Types = [WorkflowTypes.GitHub.Action],
             Options =
             [
-                BuildOptions.GitHub.Concurrency.Set(Tex.Format($"{Tex.GitHub.Workflow}-{Tex.GitHub.Ref}"), true),
+                BuildOptions.GitHub.Concurrency.Set(Tex.Format("{0}-{1}", Tex.GitHub.Workflow, Tex.GitHub.Ref), true),
                 new GitHubTokenPermissionsOption(new Permissions.Exact(new()
                 {
                     Contents = PermissionsLevel.Read,
@@ -353,7 +353,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
             Types = [WorkflowTypes.GitHub.Action],
             Options =
             [
-                BuildOptions.GitHub.Concurrency.Set(Tex.Format($"{Tex.GitHub.Workflow}-{Tex.GitHub.Ref}"), true),
+                BuildOptions.GitHub.Concurrency.Set(Tex.Format("{0}-{1}", Tex.GitHub.Workflow, Tex.GitHub.Ref), true),
                 new GitHubTokenPermissionsOption(new Permissions.Exact(new()
                 {
                     Contents = PermissionsLevel.Read,
