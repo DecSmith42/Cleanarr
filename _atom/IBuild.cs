@@ -335,20 +335,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                             .Contains("-")),
                     ],
                 },
-                new(nameof(PublishDocs))
-                {
-                    Options =
-                    [
-                        BuildOptions.Inject.Secret(nameof(GitHubToken)),
-                        new GitHubTokenPermissionsOption(new Permissions.Exact(new()
-                        {
-                            Contents = PermissionsLevel.Write,
-                        })),
-                        BuildOptions.Target.RunIfWorkflowCondition(!Tex
-                            .ParamOutput(this, nameof(SetupBuildInfo), nameof(BuildVersion))
-                            .Contains("-")),
-                    ],
-                },
+                // No docfx.json exists yet, so BuildDocs and PublishDocs stay out of CI until a docs site is added.
             ],
             Types = [WorkflowTypes.GitHub.Action],
             Options =
