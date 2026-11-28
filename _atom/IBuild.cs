@@ -171,7 +171,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
     [
         BuildOptions.GitVersion.ProvideBuildId,
         BuildOptions.GitVersion.ProvideBuildVersion,
-        BuildOptions.Steps.SetupDotnet.Dotnet100X(),
+        BuildOptions.Steps.SetupDotnet.Dotnet110X(),
     ];
 
     IReadOnlyList<WorkflowDefinition> IWorkflowBuildDefinition.Workflows =>
@@ -236,6 +236,11 @@ internal interface IBuild : IWorkflowBuildDefinition,
                     [
                         BuildOptions.Inject.Secret(nameof(GitHubToken)),
                         BuildOptions.Inject.Github.PullRequestNumber,
+                        new GitHubTokenPermissionsOption(new Permissions.Exact(new()
+                        {
+                            Contents = PermissionsLevel.Read,
+                            PullRequests = PermissionsLevel.Read,
+                        })),
                     ],
                 },
             ],
@@ -243,6 +248,10 @@ internal interface IBuild : IWorkflowBuildDefinition,
             Options =
             [
                 BuildOptions.GitHub.Concurrency.Set(Tex.Format($"{Tex.GitHub.Workflow}-{Tex.GitHub.Ref}"), true),
+                new GitHubTokenPermissionsOption(new Permissions.Exact(new()
+                {
+                    Contents = PermissionsLevel.Read,
+                })),
             ],
         },
         new("Build")
@@ -337,6 +346,10 @@ internal interface IBuild : IWorkflowBuildDefinition,
             Options =
             [
                 BuildOptions.GitHub.Concurrency.Set(Tex.Format($"{Tex.GitHub.Workflow}-{Tex.GitHub.Ref}"), true),
+                new GitHubTokenPermissionsOption(new Permissions.Exact(new()
+                {
+                    Contents = PermissionsLevel.Read,
+                })),
             ],
         },
         WorkflowPresets.GitHub.Dependabot(new()
