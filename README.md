@@ -343,7 +343,7 @@ atom BuildDocker --docker-image ghcr.io/example/cleanarr --docker-tag 1.0.0
 
 The archive is written to `atom-publish\Cleanarr-docker\cleanarr.tar.gz` in the repository root. In GitHub Actions, the
 `Build` workflow uploads it as the `Cleanarr-docker` artifact. Load it into Docker with
-`docker load --input cleanarr.tar.gz`. The container listens on port `8080`. Set `Auth__Username` and `Auth__PasswordHash`
+`docker load --input atom-publish/Cleanarr-docker/cleanarr.tar.gz` from the repository root. The container listens on port `8080`. Set `Auth__Username` and `Auth__PasswordHash`
 first, or the container exits with an error naming the missing setting, including when upgrading from an earlier version.
 Also set `AllowedHosts` to the names you use: the default covers only `localhost`, `127.0.0.1`, and `[::1]`, so the
 container starts normally but answers a LAN IP or host name with a `400` response. Configure integrations, persistence, storage,
