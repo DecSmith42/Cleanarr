@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -38,6 +40,9 @@ public static class AccountEndpoints
 
     /// <summary>
     ///     Returns <paramref name="returnUrl" /> when it is a local URL outside the account flow, otherwise the root.
+    ///     The result is safe to write into a <c>Location</c> header: spaces, control characters and non-ASCII
+    ///     characters are percent-encoded as UTF-8. A decoded query or form value can contain them, and Kestrel rejects
+    ///     non-ASCII and control characters in a response header.
     /// </summary>
     public static string SafeReturnUrl(string? returnUrl)
     {
@@ -49,7 +54,38 @@ public static class AccountEndpoints
 
         return ReservedReturnPrefixes.Any(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             ? Root
-            : path;
+            : EncodeForHeader(path);
+    }
+
+    // Percent-encodes spaces and everything outside printable ASCII, as Results.LocalRedirect does. A '%' already
+    // present is left alone, so an encoded value passes through unchanged. A lone surrogate becomes U+FFFD, because
+    // UTF-8 cannot represent it.
+    private static string EncodeForHeader(string path)
+    {
+        if (path.All(static character => character is > ' ' and < '\u007F'))
+            return path;
+
+        var builder = new StringBuilder(path.Length * 3);
+        Span<byte> bytes = stackalloc byte[4];
+
+        foreach (var rune in path.EnumerateRunes())
+        {
+            if (rune.Value is > ' ' and < 0x7F)
+            {
+                builder.Append((char)rune.Value);
+
+                continue;
+            }
+
+            var length = rune.EncodeToUtf8(bytes);
+
+            foreach (var value in bytes[..length])
+                builder
+                    .Append('%')
+                    .Append(value.ToString("X2", CultureInfo.InvariantCulture));
+        }
+
+        return builder.ToString();
     }
 
     private static async Task<IResult> LoginAsync(

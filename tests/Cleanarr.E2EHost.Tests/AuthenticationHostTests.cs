@@ -542,6 +542,31 @@ public sealed partial class AuthenticationHostTests
     }
 
     [Fact]
+    public async Task Login_NonAsciiReturnUrl_IsPercentEncodedInLocation()
+    {
+        await using var host = await StartHostAsync();
+        using var client = new TestClient(host);
+
+        // "/radarr?q=café 🎬", with the query value decoded as the form and query readers decode it.
+        const string returnUrl = "/radarr?q=café \U0001F3AC";
+        const string expected = "/radarr?q=caf%C3%A9%20%F0%9F%8E%AC";
+
+        using var login = await client.PostLoginAsync(host.AdminUsername, host.AdminPassword, returnUrl);
+
+        Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
+        Assert.Equal(expected, Location(login));
+
+        using var alreadySignedIn = await client.PostFormAsync("/account/login", ("returnUrl", returnUrl));
+
+        Assert.Equal(expected, Location(alreadySignedIn));
+
+        using var loginPage = await client.Http.GetAsync($"/login?returnUrl={Uri.EscapeDataString(returnUrl)}");
+
+        Assert.Equal(HttpStatusCode.Redirect, loginPage.StatusCode);
+        Assert.Equal(expected, Location(loginPage));
+    }
+
+    [Fact]
     public async Task Login_RateLimit_RedirectsThrottled()
     {
         await using var host = await StartHostAsync();
