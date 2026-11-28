@@ -108,6 +108,12 @@ internal interface IBuild : IWorkflowBuildDefinition,
                 // TestProjects includes the browser suite, which needs the pinned Chromium.
                 await InstallPlaywright(cancellationToken);
 
+                // On the arm64 Linux runners, vstest cannot open its session-artifacts directory under
+                // XDG_RUNTIME_DIR (errno 22) and exits 1 after every test has passed. This skips only that
+                // directory check; test failures still fail the run.
+                if (OperatingSystem.IsLinux())
+                    System.Environment.SetEnvironmentVariable("VSTEST_DISABLE_ARTIFACTS_DIRECTORY_VERIFICATION", "1");
+
                 foreach (var project in TestProjects)
                     exitCode += await DotnetTestAndStage(project, cancellationToken: cancellationToken);
 
