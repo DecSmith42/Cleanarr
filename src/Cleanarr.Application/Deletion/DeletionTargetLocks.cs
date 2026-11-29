@@ -55,6 +55,7 @@ internal sealed class DeletionTargetLocks
     public async Task<IAsyncDisposable> AcquireAsync(DeletionTargetKey key, CancellationToken cancellationToken)
     {
         Entry entry;
+        bool uncontended;
 
         // The reference is counted before the wait, so the entry cannot be removed while anyone waits on it.
         lock (_gate)
@@ -65,16 +66,17 @@ internal sealed class DeletionTargetLocks
                 _entries.Add(key, entry);
             }
 
-            entry.References++;
+            uncontended = ++entry.References == 1;
         }
 
         var acquired = false;
 
         try
         {
-            // A free lock is taken without consulting the token, so an uncontended attempt behaves as it did before
-            // the lock existed; the token only ends a wait.
-            acquired = entry.Semaphore.Wait(0) ||
+            // When no other attempt holds or waits for this target the lock is taken without consulting the token, so
+            // an uncontended attempt behaves as it did before the lock existed. Otherwise the attempt queues behind
+            // the earlier ones rather than taking a lock that is released just as it arrives.
+            acquired = (uncontended && entry.Semaphore.Wait(0)) ||
                        await entry
                            .Semaphore
                            .WaitAsync(WaitTimeout, cancellationToken)

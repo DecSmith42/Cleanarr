@@ -135,7 +135,8 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   so attempts on one target run one at a time and the later one revalidates against what the earlier one left.
   Attempts on different targets never wait for each other. A wait over 30 seconds throws
   `DeletionTargetBusyException`, a `DeletionRefusedException`, audited as Refused with `DeleteRequestSent=false` and
-  no source call. A free lock is taken without checking the caller's token.
+  no source call. It is not a veto, although it derives from `DeletionRefusedException`; anything that counts vetoes
+  must check for it first. An uncontended lock is taken without checking the caller's token; a contended one queues.
 - `ILiveDeletionAttempts` holds the audit IDs of attempts still running in this process. The auditor registers an
   attempt inside the lock just before the pending write and removes it after the final audit write, so a pending entry
   that is not live belongs to an attempt that ended without recording its outcome. Nothing reads it yet.
