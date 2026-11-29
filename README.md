@@ -108,13 +108,35 @@ episode-file addition. Unknown identities, lifecycle status, required timestamps
 explicit findings, never favorable cleanup signals.
 
 TV has independent versioned settings and separate series, manual, person/role, production-company, and Sonarr-tag
-protections. Defaults are not copied from the movie policy. Sonarr import-list protection is **not implemented**: Sonarr's
-public API exposes list configuration, not the membership needed to enforce that protection. Use explicit TV protections
-for shows that should be retained.
+protections. Defaults are not copied from the movie policy. Sonarr import-list protection is **not implemented**.
+Sonarr's API exposes list configuration but not list contents, so Cleanarr cannot read which series a list contains.
+In the meantime you can tag list series in Sonarr and protect that tag with a Sonarr-tag rule; see "Protecting Sonarr
+list series with tags". That is partial: on Sonarr v4 a list tags only the series it adds, and a list without a tag is
+not detected.
 
 Manual ranking targets the selected library. Scheduled cycles run movies and TV sequentially under the same no-overlap
 lock; a source failure in one library does not prevent the other library's run. Movie and TV storage previews are
 independent alternatives, not a combined cleanup plan.
+
+#### Protecting Sonarr list series with tags
+
+Cleanarr cannot check which series are on a Sonarr import list, or whether every list is tagged. These steps protect
+the series that Sonarr tags; they protect nothing on a list that has no tag.
+
+1. Create one dedicated tag in Sonarr, for example `cleanarr-list`. Do not use it on indexers, download clients,
+   release or delay profiles, notifications, or auto-tagging, because in Sonarr tags also select those.
+2. Add the tag to every import list you want honored.
+   - **Sonarr v4:** a list applies its tags only to the series it **adds**. A series that was already in the library
+     when it appeared on a list gets no tag and is not protected; add an explicit series or manual protection for it.
+   - **Sonarr v5** (with the "Tag existing series" list option): set it to **Add** or **Sync**, so Sonarr also tags
+     series already in the library. Use the same mode on every list that shares the tag: if any of them uses Sync,
+     Sonarr removes the tag from series that no list still contains, including series you tagged by hand. Saving a
+     list starts a sync.
+3. In `/ranking/tv/settings`, add a **Sonarr tag** protection rule with the tag's numeric ID. To find the ID, call
+   `GET api/v3/tag` on Sonarr with the `X-Api-Key` header; do not put the API key in a URL.
+
+Sonarr updates list tags only when it next fetches a list, every 6 to 12 hours for most list types, so a series added to
+a list very recently may not be protected yet. Check by hand that every enabled list carries the tag.
 
 ## Integrations
 
