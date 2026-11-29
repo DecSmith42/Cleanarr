@@ -112,9 +112,15 @@ internal sealed class DiagnosticsRecorder
 
         _page = page;
 
-        _consoleHandler = (_, message) => _console.Enqueue(new(message.Type,
-            SecretRedactor.Redact(message.Text),
-            SecretRedactor.RedactUrl(message.Location)));
+        _consoleHandler = (_, message) =>
+        {
+            _console.Enqueue(new(message.Type,
+                SecretRedactor.Redact(message.Text),
+                SecretRedactor.RedactUrl(message.Location)));
+
+            // A failed WebSocket connection is reported only here, not as a failed request.
+            CaptureSocketPressureOnNoBufferSpace(message.Text);
+        };
 
         _pageErrorHandler = (_, error) => _pageErrors.Enqueue(new(SecretRedactor.Redact(error)));
 
@@ -127,10 +133,7 @@ internal sealed class DiagnosticsRecorder
                 SecretRedactor.RedactUrl(request.Url),
                 SecretRedactor.Redact(failure)));
 
-            // Taken now, not when the test ends, because by then the pressure may have cleared. Once per session.
-            if (failure.Contains(SocketPressureSnapshot.NoBufferSpace, StringComparison.Ordinal) &&
-                Interlocked.CompareExchange(ref _socketPressure, string.Empty, null) is null)
-                _socketPressure = SocketPressureSnapshot.Capture();
+            CaptureSocketPressureOnNoBufferSpace(failure);
         };
 
         _responseHandler = (_, response) =>
@@ -250,6 +253,15 @@ internal sealed class DiagnosticsRecorder
         _allowedStatusCodes.Any(status =>
             entry.Text.Contains($"status of {status.ToString(CultureInfo.InvariantCulture)}",
                 StringComparison.OrdinalIgnoreCase));
+
+    // Taken when the failure is reported, not when the test ends, because by then any pressure may have cleared.
+    // Once per session.
+    private void CaptureSocketPressureOnNoBufferSpace(string? text)
+    {
+        if (text?.Contains(SocketPressureSnapshot.NoBufferSpace, StringComparison.Ordinal) == true &&
+            Interlocked.CompareExchange(ref _socketPressure, string.Empty, null) is null)
+            _socketPressure = SocketPressureSnapshot.Capture();
+    }
 
     private static bool IsAllowed(string value, ConcurrentBag<string> patterns) =>
         patterns.Any(pattern => value.Contains(pattern, StringComparison.OrdinalIgnoreCase));

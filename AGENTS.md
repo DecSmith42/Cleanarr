@@ -232,10 +232,15 @@ Review the generated screenshot, HTML, trace, console/page/request logs, and man
 are diagnostic captures rather than screenshot baselines. The harness sanitizes secrets, authorization headers, and
 cookies and removes Playwright-owned processes and temporary databases after runs.
 
-Headed `UiTest` on Windows CI runners intermittently fails one test with `net::ERR_NO_BUFFER_SPACE`; headless runs have
-not. The cause is unknown. When a request fails that way, `DiagnosticsRecorder` adds a `Socket pressure snapshot` line to
-the failure message, with TCP connection counts by state, the dynamic port range, free memory and commit, and Chromium
-process and handle counts. It records counts only, never addresses or machine details.
+On Windows, the browser suite intermittently fails one test, about once per 1,500 tests, because Chromium gets
+`net::ERR_NO_BUFFER_SPACE` loading a page, an asset or the Blazor WebSocket. It happens headed and headless, on CI and
+locally. A Chromium NetLog of one local failure showed a single `connect()` to the loopback host failing with Winsock
+error 10055 while Chromium held two sockets; the next attempt 1 ms later, and every one after it, succeeded. A snapshot
+from the same kind of failure showed free ports and memory. So it is not exhaustion, and a plain .NET loop of 73,000
+loopback connects did not reproduce it. The cause is unknown. When Chromium reports the error, `DiagnosticsRecorder` adds
+a `Socket pressure snapshot` line to the failure message, with TCP connection counts by state, the dynamic port range,
+free memory and commit, and Chromium process and handle counts. It records counts only, never addresses or machine
+details.
 
 Browser sessions sign in through the real login form; there is no test-only way around authentication. `AdminSession`
 caches each host's `StorageState`, so existing tests stay signed in without changes. Use `RunAnonymousAsync` for a session
