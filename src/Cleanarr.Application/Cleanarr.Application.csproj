@@ -12,4 +12,8 @@
     <ProjectReference Include="..\Cleanarr.Tmdb\Cleanarr.Tmdb.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cleanarr.Application.Tests" />
+  </ItemGroup>
+
 </Project>

@@ -159,7 +159,7 @@ and 06 both follow this.
 1. Done: 01 PR 1, the Docker artifact path and the .NET 11 wording in README and AGENTS.md.
 2. Done: 02 PR 1, relative login redirect.
 3. Done: 04 PR 0, list-tag guidance and the item-4 "closed for now" wording (docs only).
-4. 08 PR 1: extract shared revalidators and add `DeletionTargetLocks` and `ILiveDeletionAttempts` (X1, X4, X5).
+4. Done: 08 PR 1, extract shared revalidators and add `DeletionTargetLocks` and `ILiveDeletionAttempts` (X1, X4, X5).
 5. 02 PR 2: trusted-proxy scheme and the forwarded-headers refusal.
 6. 01 PR 2 smoke test, then 01 PR 3 container root-mount guard.
 7. 01 PR 4 Compose sample (ships item 1), then 02 PR 3 proxy docs.

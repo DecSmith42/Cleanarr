@@ -32,7 +32,17 @@ public static class ApplicationServiceCollectionExtensions
         services.AddScoped<ITvRankingQueryService, TvRankingQueryService>();
         services.AddScoped<ITvRankingSettingsService, TvRankingSettingsService>();
         services.AddScoped<ITvStorageRecommendationWorkflow, TvStorageRecommendationWorkflow>();
-        services.AddScoped<DeletionAuditor>();
+        // Singletons, so every scope (each circuit) shares one lock per deletion target and one live-attempt set.
+        services.TryAddSingleton<DeletionTargetLocks>();
+        services.TryAddSingleton<ILiveDeletionAttempts, LiveDeletionAttempts>();
+
+        // The host must register IDeletionSessionGate; resolving the auditor fails without one.
+        services.AddScoped(static sp => new DeletionAuditor(sp.GetRequiredService<IDeletionAuditStore>(),
+            sp.GetRequiredService<IDeletionSessionGate>(),
+            sp.GetRequiredService<DeletionTargetLocks>(),
+            sp.GetRequiredService<ILiveDeletionAttempts>(),
+            sp.GetRequiredService<IClock>(),
+            sp.GetRequiredService<ILogger<DeletionAuditor>>()));
         services.AddScoped<ISonarrSeriesManagementService, SonarrSeriesManagementService>();
 
         AddScoringRules(services);

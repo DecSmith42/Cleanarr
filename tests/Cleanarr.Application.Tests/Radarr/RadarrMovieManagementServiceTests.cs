@@ -33,6 +33,46 @@ public sealed class RadarrMovieManagementServiceTests
     }
 
     [Fact]
+    public async Task DeleteMovieAsync_TwoConcurrentDeletesOfOneMovie_SendOneDeleteAndAuditTheSecondAsIdentityChanged()
+    {
+        var harness = new Harness();
+        var deleting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDelete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        harness.Client.DeleteGate = async () =>
+        {
+            deleting.TrySetResult();
+            await releaseDelete.Task;
+        };
+
+        var first = harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
+
+        await deleting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        // A second tab deletes the same movie while the first DELETE is still in flight.
+        var second = harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(100));
+        Assert.False(second.IsCompleted);
+
+        releaseDelete.TrySetResult();
+        await first.WaitAsync(TimeSpan.FromSeconds(30));
+
+        var exception = await Assert.ThrowsAsync<DeletionIdentityChangedException>(() =>
+            second.WaitAsync(TimeSpan.FromSeconds(30)));
+
+        Assert.Contains("no longer exists", exception.Message);
+        Assert.Equal([42], harness.Client.DeletedMovieIds);
+
+        Assert.Equal([DeletionAuditOutcome.Deleted, DeletionAuditOutcome.IdentityChanged],
+            harness.Audit.Entries.Select(entry => entry.Outcome));
+    }
+
+    [Fact]
     public async Task DeleteMovieAsync_WhenRadarrIdNowBelongsToAnotherMovie_DoesNotDelete()
     {
         var harness = new Harness();
@@ -589,6 +629,9 @@ public sealed class RadarrMovieManagementServiceTests
 
         public MemoryDeletionAuditStore Audit { get; } = new();
 
+        /// <summary>Shared by every service this harness creates, as the singleton is in the application.</summary>
+        public DeletionTargetLocks Locks { get; } = new();
+
         public RadarrMovieManagementService CreateService() =>
             new(Client,
                 new FakeSnapshotStore(Snapshots),
@@ -601,6 +644,8 @@ public sealed class RadarrMovieManagementServiceTests
                 new FrozenClock(Now),
                 new DeletionAuditor(Audit,
                     new AllowingDeletionSessionGate(),
+                    Locks,
+                    new LiveDeletionAttempts(),
                     new FrozenClock(Now),
                     NullLogger<DeletionAuditor>.Instance));
     }
@@ -616,6 +661,9 @@ public sealed class RadarrMovieManagementServiceTests
         public List<int> DeletedMovieIds { get; } = [];
 
         public Exception? DeleteFailure { get; set; }
+
+        /// <summary>Awaited before a DELETE completes, which then removes the movie from <see cref="Movies" />.</summary>
+        public Func<Task>? DeleteGate { get; set; }
 
         public Task<RadarrSystemStatus> GetSystemStatusAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
@@ -633,14 +681,18 @@ public sealed class RadarrMovieManagementServiceTests
                     .ToArray())
                 : Task.FromException<RadarrImportListMovie[]>(ImportListFailure);
 
-        public Task DeleteMovieAsync(int movieId, CancellationToken cancellationToken = default)
+        public async Task DeleteMovieAsync(int movieId, CancellationToken cancellationToken = default)
         {
             if (DeleteFailure is not null)
-                return Task.FromException(DeleteFailure);
+                throw DeleteFailure;
+
+            if (DeleteGate is { } gate)
+            {
+                await gate();
+                Movies = [.. Movies.Where(movie => movie.Id != movieId)];
+            }
 
             DeletedMovieIds.Add(movieId);
-
-            return Task.CompletedTask;
         }
     }
 

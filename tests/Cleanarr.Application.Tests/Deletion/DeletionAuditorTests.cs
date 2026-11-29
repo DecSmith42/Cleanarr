@@ -386,7 +386,12 @@ public sealed class DeletionAuditorTests
     }
 
     private DeletionAuditor Auditor(IDeletionSessionGate? gate = null) =>
-        new(_store, gate ?? new AllowingDeletionSessionGate(), new FrozenClock(Now), NullLogger<DeletionAuditor>.Instance);
+        new(_store,
+            gate ?? new AllowingDeletionSessionGate(),
+            new DeletionTargetLocks(),
+            new LiveDeletionAttempts(),
+            new FrozenClock(Now),
+            NullLogger<DeletionAuditor>.Instance);
 
     private sealed class CallbackGate(Action onCheck) : IDeletionSessionGate
     {
