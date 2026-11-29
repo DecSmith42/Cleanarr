@@ -55,9 +55,10 @@ internal sealed class DeletionTargetLocks
     public async Task<IAsyncDisposable> AcquireAsync(DeletionTargetKey key, CancellationToken cancellationToken)
     {
         Entry entry;
-        bool uncontended;
+        Task<bool>? wait = null;
 
-        // The reference is counted before the wait, so the entry cannot be removed while anyone waits on it.
+        // The reference is counted, and the lock either taken or queued for, under one gate, so attempts on one target
+        // get it in the order they arrive and the entry cannot be removed while anyone holds or waits on it.
         lock (_gate)
         {
             if (!_entries.TryGetValue(key, out entry!))
@@ -66,21 +67,25 @@ internal sealed class DeletionTargetLocks
                 _entries.Add(key, entry);
             }
 
-            uncontended = ++entry.References == 1;
+            // With no other holder or waiter the lock is free, and it is taken without consulting the token, so an
+            // uncontended attempt behaves as it did before the lock existed. Otherwise the wait is queued here; only
+            // the waiting happens outside the gate.
+            if (++entry.References > 1)
+                wait = entry.Semaphore.WaitAsync(WaitTimeout, cancellationToken);
+            else if (!entry.Semaphore.Wait(0))
+            {
+                entry.References--;
+
+                throw new InvalidOperationException("An unreferenced deletion target lock was held.");
+            }
         }
 
-        var acquired = false;
+        var acquired = wait is null;
 
         try
         {
-            // When no other attempt holds or waits for this target the lock is taken without consulting the token, so
-            // an uncontended attempt behaves as it did before the lock existed. Otherwise the attempt queues behind
-            // the earlier ones rather than taking a lock that is released just as it arrives.
-            acquired = (uncontended && entry.Semaphore.Wait(0)) ||
-                       await entry
-                           .Semaphore
-                           .WaitAsync(WaitTimeout, cancellationToken)
-                           .ConfigureAwait(false);
+            if (wait is not null)
+                acquired = await wait.ConfigureAwait(false);
         }
         finally
         {

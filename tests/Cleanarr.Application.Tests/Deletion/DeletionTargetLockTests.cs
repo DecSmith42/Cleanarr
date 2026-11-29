@@ -330,6 +330,30 @@ public sealed class DeletionTargetLockTests
     }
 
     [Fact]
+    public async Task Locks_GrantASharedTargetInTheOrderAttemptsArrive()
+    {
+        var locks = new DeletionTargetLocks(Generous);
+        var key = DeletionTargetKey.For(DeletionMediaKind.Movie, 42);
+        var order = new List<string>();
+        var holder = await locks.AcquireAsync(key, CancellationToken.None);
+
+        async Task WaitAsync(string name)
+        {
+            await using var handle = await locks.AcquireAsync(key, CancellationToken.None);
+            Record(order, name);
+        }
+
+        var second = WaitAsync("second");
+        var third = WaitAsync("third");
+
+        await holder.DisposeAsync();
+        await Task.WhenAll(second, third).WaitAsync(Generous);
+
+        Assert.Equal(["second", "third"], order);
+        Assert.Equal(0, locks.TrackedTargetCount);
+    }
+
+    [Fact]
     public void Locks_RejectANonPositiveWaitTimeout()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new DeletionTargetLocks(TimeSpan.Zero));
