@@ -601,6 +601,8 @@ public sealed class RadarrMovieManagementServiceTests
                 new FrozenClock(Now),
                 new DeletionAuditor(Audit,
                     new AllowingDeletionSessionGate(),
+                    new DeletionTargetLocks(),
+                    new LiveDeletionAttempts(),
                     new FrozenClock(Now),
                     NullLogger<DeletionAuditor>.Instance));
     }

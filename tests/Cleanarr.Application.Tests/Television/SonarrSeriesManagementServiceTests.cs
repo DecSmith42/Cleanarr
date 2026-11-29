@@ -434,6 +434,8 @@ public sealed class SonarrSeriesManagementServiceTests
                 new FrozenClock(Now),
                 new DeletionAuditor(Audit,
                     new AllowingDeletionSessionGate(),
+                    new DeletionTargetLocks(),
+                    new LiveDeletionAttempts(),
                     new FrozenClock(Now),
                     NullLogger<DeletionAuditor>.Instance));
     }

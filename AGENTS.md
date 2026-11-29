@@ -126,6 +126,19 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   says the DELETE was sent, and nothing clears that. `Cleanarr.Application` has no default implementation, so a host
   without one fails at dependency resolution. Accepted residual risk: a session that ends while the pending write waits
   for SQLite does not stop that one DELETE, which the admin confirmed while signed in; the next bulk item is refused.
+- Execution-time revalidation lives in `MovieDeletionRevalidator` and `SeriesDeletionRevalidator` (internal, behind
+  `IMovieDeletionRevalidator` and `ISeriesDeletionRevalidator`); the management services only delegate to them. New
+  revalidation checks go in the revalidators, not the services, and any new deletion path calls the same revalidator
+  rather than a copy.
+- `DeletionTargetLocks` is the only deletion lock: a singleton keyed by library and Radarr movie or Sonarr series ID.
+  `DeletionAuditor` takes it before revalidation and holds it until the attempt's final audit write, for every trigger,
+  so attempts on one target run one at a time and the later one revalidates against what the earlier one left.
+  Attempts on different targets never wait for each other. A wait over 30 seconds throws
+  `DeletionTargetBusyException`, a `DeletionRefusedException`, audited as Refused with `DeleteRequestSent=false` and
+  no source call. A free lock is taken without checking the caller's token.
+- `ILiveDeletionAttempts` holds the audit IDs of attempts still running in this process. The auditor registers an
+  attempt inside the lock just before the pending write and removes it after the final audit write, so a pending entry
+  that is not live belongs to an attempt that ended without recording its outcome. Nothing reads it yet.
 
 Do not bypass these project boundaries by passing integration DTOs into domain logic, querying EF Core directly from
 components, or moving policy decisions into Razor pages.

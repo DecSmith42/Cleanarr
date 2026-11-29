@@ -17,13 +17,39 @@ namespace Cleanarr.Application.Deletion;
 ///         it. Nothing was deleted on those paths, so a lost entry cannot hide a deletion, and no audit failure can
 ///         turn into permission to delete.
 ///     </para>
+///     <para>
+///         Each attempt holds its target's <see cref="DeletionTargetLocks" /> lock from before revalidation until its
+///         final audit write, so attempts on one target run one at a time and the later one revalidates against what
+///         the earlier one left. An attempt that cannot get the lock in time is refused with
+///         <see cref="DeletionTargetBusyException" /> and nothing is sent. From just before the pending entry until
+///         the final audit write the attempt is registered in <see cref="ILiveDeletionAttempts" />.
+///     </para>
 /// </summary>
-public sealed class DeletionAuditor(
-    IDeletionAuditStore store,
-    IDeletionSessionGate sessionGate,
-    IClock clock,
-    ILogger<DeletionAuditor> logger)
+public sealed class DeletionAuditor
 {
+    private readonly IClock _clock;
+    private readonly ILiveDeletionAttempts _liveAttempts;
+    private readonly ILogger<DeletionAuditor> _logger;
+    private readonly IDeletionSessionGate _sessionGate;
+    private readonly IDeletionAuditStore _store;
+    private readonly DeletionTargetLocks _targetLocks;
+
+    internal DeletionAuditor(
+        IDeletionAuditStore store,
+        IDeletionSessionGate sessionGate,
+        DeletionTargetLocks targetLocks,
+        ILiveDeletionAttempts liveAttempts,
+        IClock clock,
+        ILogger<DeletionAuditor> logger)
+    {
+        _store = store;
+        _sessionGate = sessionGate;
+        _targetLocks = targetLocks;
+        _liveAttempts = liveAttempts;
+        _clock = clock;
+        _logger = logger;
+    }
+
     /// <param name="audit">The attempt's audit facts, which <paramref name="revalidateAsync" /> may fill in.</param>
     /// <param name="revalidateAsync">
     ///     Execution-time revalidation. It completes only when the deletion may proceed and otherwise throws, e.g.
@@ -42,8 +68,42 @@ public sealed class DeletionAuditor(
         ArgumentNullException.ThrowIfNull(deleteAsync);
 
         var id = Guid.NewGuid();
-        var attemptedUtc = clock.UtcNow;
+        var attemptedUtc = _clock.UtcNow;
+        IAsyncDisposable targetLock;
 
+        try
+        {
+            // Before revalidation, so a later attempt on the same target revalidates only after this one has ended.
+            targetLock = await _targetLocks
+                .AcquireAsync(DeletionTargetKey.For(audit.MediaKind, audit.ManagerId), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            await TryAddAsync(DescribeStoppedAttempt(audit.ToEntry(id, attemptedUtc, DeletionAuditOutcome.Failed),
+                    exception,
+                    cancellationToken))
+                .ConfigureAwait(false);
+
+            throw;
+        }
+
+        // Released only after the attempt's final audit write.
+        await using (targetLock.ConfigureAwait(false))
+        {
+            await ExecuteLockedAsync(audit, id, attemptedUtc, revalidateAsync, deleteAsync, cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
+    private async Task ExecuteLockedAsync(
+        DeletionAuditContext audit,
+        Guid id,
+        DateTimeOffset attemptedUtc,
+        Func<Task> revalidateAsync,
+        Func<Task> deleteAsync,
+        CancellationToken cancellationToken)
+    {
         try
         {
             await revalidateAsync()
@@ -51,7 +111,7 @@ public sealed class DeletionAuditor(
 
             // After revalidation, which can take a while, and before the pending entry, so that a session that ended
             // is audited as a refusal with no DELETE recorded as sent.
-            await sessionGate
+            await _sessionGate
                 .EnsureActiveAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -65,6 +125,10 @@ public sealed class DeletionAuditor(
             throw;
         }
 
+        // Live from before the pending entry exists until after its outcome is recorded, so a pending entry that is not
+        // live always belongs to an attempt that has ended.
+        using var live = _liveAttempts.Register(id);
+
         var pending = audit.ToEntry(id, attemptedUtc, DeletionAuditOutcome.Pending) with
         {
             DeleteRequestSent = true,
@@ -72,7 +136,7 @@ public sealed class DeletionAuditor(
 
         try
         {
-            await store
+            await _store
                 .AddAsync(pending, cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -88,14 +152,14 @@ public sealed class DeletionAuditor(
                     FailureCategory = cancelled
                         ? DeletionFailureCategory.Cancelled
                         : DeletionFailureCategory.AuditUnavailable,
-                    CompletedUtc = clock.UtcNow,
+                    CompletedUtc = _clock.UtcNow,
                 })
                 .ConfigureAwait(false);
 
             if (cancelled)
                 throw;
 
-            logger.LogError("Deletion audit entry {AuditId} could not be saved ({ExceptionType}); deletion blocked.",
+            _logger.LogError("Deletion audit entry {AuditId} could not be saved ({ExceptionType}); deletion blocked.",
                 id,
                 exception.GetType()
                     .Name);
@@ -130,18 +194,18 @@ public sealed class DeletionAuditor(
             {
                 Outcome = DeletionAuditOutcome.Refused,
                 RefusalReasons = refused.Reasons,
-                CompletedUtc = clock.UtcNow,
+                CompletedUtc = _clock.UtcNow,
             },
             DeletionIdentityChangedException => entry with
             {
                 Outcome = DeletionAuditOutcome.IdentityChanged,
-                CompletedUtc = clock.UtcNow,
+                CompletedUtc = _clock.UtcNow,
             },
             _ => entry with
             {
                 Outcome = DeletionAuditOutcome.Failed,
                 FailureCategory = Categorize(exception, cancellationToken),
-                CompletedUtc = clock.UtcNow,
+                CompletedUtc = _clock.UtcNow,
             },
         };
 
@@ -166,13 +230,13 @@ public sealed class DeletionAuditor(
     {
         try
         {
-            await store
+            await _store
                 .AddAsync(entry, CancellationToken.None)
                 .ConfigureAwait(false);
         }
         catch (Exception exception)
         {
-            logger.LogError("Deletion audit entry {AuditId} ({Outcome}) could not be saved ({ExceptionType}).",
+            _logger.LogError("Deletion audit entry {AuditId} ({Outcome}) could not be saved ({ExceptionType}).",
                 entry.Id,
                 entry.Outcome,
                 exception.GetType()
@@ -184,14 +248,14 @@ public sealed class DeletionAuditor(
     {
         try
         {
-            await store
-                .CompleteAsync(id, outcome, category, clock.UtcNow, CancellationToken.None)
+            await _store
+                .CompleteAsync(id, outcome, category, _clock.UtcNow, CancellationToken.None)
                 .ConfigureAwait(false);
         }
         catch (Exception exception)
         {
             // The entry stays pending, which records the DELETE as sent with an unknown outcome.
-            logger.LogError("Deletion audit entry {AuditId} could not record outcome {Outcome} ({ExceptionType}); " +
+            _logger.LogError("Deletion audit entry {AuditId} could not record outcome {Outcome} ({ExceptionType}); " +
                             "it remains pending.",
                 id,
                 outcome,

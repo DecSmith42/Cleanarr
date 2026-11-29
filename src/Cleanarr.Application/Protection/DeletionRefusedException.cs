@@ -4,7 +4,7 @@ namespace Cleanarr.Application.Protection;
 ///     Thrown when execution-time revalidation finds that a deletion target is currently protected or ineligible,
 ///     or that the data needed to prove otherwise is missing or stale. Nothing has been deleted when this is thrown.
 /// </summary>
-public sealed class DeletionRefusedException : InvalidOperationException
+public class DeletionRefusedException : InvalidOperationException
 {
     public DeletionRefusedException(IReadOnlyList<string> reasons)
         : base(BuildMessage(reasons))
