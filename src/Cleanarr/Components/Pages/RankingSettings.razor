@@ -119,7 +119,8 @@
         <MudGrid Class="mt-2">
             <MudItem xs="12" sm="6" md="4">
                 <MudNumericField T="double" Label="Request window (days)"
-                                 @bind-Value="_policyModel.RecentlyRequestedWindowDays" Min="1" Max="3650" Step="1"/>
+                                 @bind-Value="_policyModel.RecentlyRequestedWindowDays" Min="1" Max="3650" Step="1"
+                                 Required="true"/>
             </MudItem>
         </MudGrid>
 
