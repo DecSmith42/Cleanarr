@@ -392,6 +392,11 @@ The archive is written to `atom-publish\Cleanarr-docker\cleanarr.tar.gz` in the 
 `Build` workflow uploads it as the `Cleanarr-docker` artifact. Load it into Docker with
 `docker load --input atom-publish/Cleanarr-docker/cleanarr.tar.gz` from the repository root. The container listens on port `8080`. Set `Auth__Username` and `Auth__PasswordHash`
 first, or the container exits with an error naming the missing setting, including when upgrading from an earlier version.
+
+The container runs as the non-root user `1654`, which cannot write to `/app`, so the default database path does not
+work there: the container exits at startup. Mount a data directory that user can write, and point the database at it,
+for example `--mount type=bind,source=/srv/cleanarr,target=/data` with
+`ConnectionStrings__Cleanarr="Data Source=/data/cleanarr.db"`.
 Also set `AllowedHosts` to the names you use: the default covers only `localhost`, `127.0.0.1`, and `[::1]`, so the
 container starts normally but answers a LAN IP or host name with a `400` response. Configure integrations, persistence, storage,
 and telemetry through environment variables or another deployment configuration provider; do not put credentials in the
