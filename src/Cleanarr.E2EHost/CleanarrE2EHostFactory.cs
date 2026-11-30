@@ -63,6 +63,19 @@ public static class CleanarrE2EHostFactory
         if (options.TimeProvider is not null)
             builder.Services.AddSingleton(options.TimeProvider);
 
+        if (options.LoggerProvider is { } loggerProvider)
+        {
+            builder.Logging.AddProvider(loggerProvider);
+
+            // A provider-specific rule outranks the category rules from configuration, for this provider only.
+            builder.Services.Configure<LoggerFilterOptions>(filters => filters.Rules.Add(new(loggerProvider
+                    .GetType()
+                    .FullName,
+                null,
+                LogLevel.Debug,
+                null)));
+        }
+
         builder
             .Services
             .AddRazorComponents()
@@ -74,8 +87,8 @@ public static class CleanarrE2EHostFactory
 
         // Registered before persistence/application DI so their TryAddSingleton<IClock, SystemClock>
         // calls no-op and every layer (scoring, protection, migrations audit stamps) agrees on one
-        // fixed "now" for this scenario.
-        builder.Services.AddSingleton<IClock>(new FrozenClock(definition.UtcNow));
+        // "now" for this scenario: fixed at the scenario instant unless a test advances it.
+        builder.Services.AddSingleton<IClock>(new ScenarioClock(definition.UtcNow));
 
         builder.Services.AddSingleton(definition.RadarrClient);
         builder.Services.AddSingleton(definition.SonarrClient);

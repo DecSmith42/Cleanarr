@@ -15,7 +15,7 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261130120654_AddSeerrRequestProtection";
+    public override string LastMigrationId => "20261130134410_AddSourceFailureSeverity";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -340,6 +340,11 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<Guid>("RunId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Severity")
+                    .IsRequired()
+                    .HasMaxLength(20)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("Source")
@@ -938,6 +943,11 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<DateTimeOffset>("OccurredUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Severity")
+                    .IsRequired()
+                    .HasMaxLength(20)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("Source")

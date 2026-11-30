@@ -36,6 +36,12 @@ public sealed record ScoringPolicyOverview
     public required IReadOnlyList<ScoringRuleSetting> RuleSettings { get; init; }
 
     public required IReadOnlyList<ScoringRuleCatalogEntry> RuleCatalog { get; init; }
+
+    /// <summary>
+    ///     Whether the host configured Seerr. The request rule may be enabled without it, and every deletion is then
+    ///     refused, so the settings page warns.
+    /// </summary>
+    public bool SeerrConfigured { get; init; }
 }
 
 /// <summary>

@@ -44,19 +44,23 @@ public sealed class RankingSettingsService : IRankingSettingsService
 {
     private readonly IScoringPolicyStore _policyStore;
     private readonly IProtectionRuleStore _protectionRuleStore;
+    private readonly ISeerrRequestHistoryProvider _requests;
     private readonly IReadOnlyDictionary<string, IScoringRule> _rulesById;
 
     public RankingSettingsService(
         IScoringPolicyStore policyStore,
         IProtectionRuleStore protectionRuleStore,
-        IEnumerable<IScoringRule> scoringRules)
+        IEnumerable<IScoringRule> scoringRules,
+        ISeerrRequestHistoryProvider requests)
     {
         ArgumentNullException.ThrowIfNull(policyStore);
         ArgumentNullException.ThrowIfNull(protectionRuleStore);
         ArgumentNullException.ThrowIfNull(scoringRules);
+        ArgumentNullException.ThrowIfNull(requests);
 
         _policyStore = policyStore;
         _protectionRuleStore = protectionRuleStore;
+        _requests = requests;
 
         var rulesById = new Dictionary<string, IScoringRule>(StringComparer.Ordinal);
 
@@ -204,6 +208,7 @@ public sealed class RankingSettingsService : IRankingSettingsService
             Policy = definition.Policy,
             RuleSettings = mergedSettings,
             RuleCatalog = catalog,
+            SeerrConfigured = _requests.IsConfigured,
         };
     }
 

@@ -1,10 +1,13 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Settings;
 using Cleanarr.Application.Television;
 using Cleanarr.E2E.Tests.Infrastructure;
 using Cleanarr.E2EHost;
 using Cleanarr.E2EHost.Fakes;
+using Cleanarr.Seerr;
 using Cleanarr.Sonarr;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
@@ -33,6 +36,7 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                 await Ui.FillFieldAsync(page.GetByLabel("Latest-airing grace period (days)"), "21");
                 await Ui.FillFieldAsync(page.GetByLabel("Free-space buffer (GiB)"), "250");
                 await Ui.FillFieldAsync(page.GetByLabel("Episode plays cap"), "88");
+                await Ui.FillFieldAsync(page.GetByLabel("Request window (days)"), "45");
                 await Ui.FillFieldAsync(page.GetByLabel("Whole-series storage cap (GiB)"), "90");
 
                 await page
@@ -62,6 +66,9 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
 
                 await Expect(page.GetByLabel("Episode plays cap"))
                     .ToHaveValueAsync("88");
+
+                await Expect(page.GetByLabel("Request window (days)"))
+                    .ToHaveValueAsync("45");
 
                 await Expect(page.GetByLabel("Whole-series storage cap (GiB)"))
                     .ToHaveValueAsync("90");
@@ -94,6 +101,8 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                 Assert.Equal(TimeSpan.FromDays(21), persistedTv.LatestAiringGracePeriod);
                 Assert.False(persistedTv.ProtectContinuingSeries);
                 Assert.Equal(88, persistedTv.EpisodePlaysNormalizationCap);
+                Assert.Equal(TimeSpan.FromDays(45), persistedTv.RecentlyRequestedGracePeriod);
+                Assert.False(persistedTv.ProtectRecentlyRequestedSeries);
                 Assert.Equal(90L * 1024 * 1024 * 1024, persistedTv.StorageImpactNormalizationCapBytes);
             });
 
@@ -488,6 +497,243 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                 Assert.Contains(tvRules,
                     rule => rule.Kind == TvProtectionKind.Person && rule.Role == TvCreditRole.Creator);
             });
+
+    /// <summary>
+    ///     Design 03 section 6.7: turning the TV request rule on is a new TV policy version that withholds the preview
+    ///     until the next run. That run flags both series a conflicting request names, lists them under the conflict
+    ///     failure, and protects the series requested 20 days earlier with a dated finding and no requester.
+    /// </summary>
+    [Fact]
+    public Task TvRequestRule_FlagsTheConflictSeriesAndProtectsTheRecentRequestAfterTheNextRun() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRankingSettings,
+            async (session, _) =>
+            {
+                var page = session.Page;
+                var policyVersion = await EnableTvRequestRuleAsync(page);
+
+                await Expect(page.GetByTestId("tv-seerr-not-configured-warning"))
+                    .ToHaveCountAsync(0);
+
+                await session.GotoAsync(AppRoutes.TvRanking);
+
+                await Expect(page.GetByTestId("tv-ranking-recommendation"))
+                    .ToContainTextAsync("TV policy changed");
+
+                await RunTvRankingFromThePageAsync(page, policyVersion);
+
+                var conflict = await ExpandSeriesAsync(page, 100_002);
+
+                await Expect(conflict)
+                    .ToContainTextAsync("requests-identity-conflict: A Seerr request's TVDb and TMDb TV identities " +
+                                        "point at different series.");
+
+                var requested = await ExpandSeriesAsync(page, 100_001);
+
+                await Expect(requested)
+                    .ToContainTextAsync("recently-requested: Requested in Seerr on 2024-05-26; protected until " +
+                                        "2024-08-24 (90-day request window).");
+
+                await Expect(requested)
+                    .Not
+                    .ToContainTextAsync("Synthetic Requester");
+
+                var warning = page
+                    .GetByTestId("tv-ranking-latest-run")
+                    .GetByTestId("ranking-run-warning")
+                    .Filter(new()
+                    {
+                        HasText = "Seerr: Some Seerr TV requests conflict",
+                    });
+
+                await warning
+                    .GetByText("Seerr: Some Seerr TV requests conflict")
+                    .ClickAsync();
+
+                await Expect(warning)
+                    .ToContainTextAsync("Moss Archive (2018)");
+
+                await Expect(warning)
+                    .ToContainTextAsync("Velvet Signal (2018)");
+
+                await Expect(warning)
+                    .Not
+                    .ToContainTextAsync("Cobalt Observatory");
+            });
+
+    /// <summary>
+    ///     With the TV rule on and Seerr failing, the next run leaves every series unverifiable for requests, and a
+    ///     confirmed delete is refused and audited as refused.
+    /// </summary>
+    [Fact]
+    public Task TvRequestRule_WithSeerrFailing_BlocksEverySeriesAndRefusesDeletion() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRankingSettings,
+            async (session, host) =>
+            {
+                var page = session.Page;
+
+                Assert
+                    .IsType<FakeSeerrClient>(host.Services.GetRequiredService<ISeerrClient>())
+                    .SetHistoryException(new HttpRequestException("Synthetic E2E failure: Seerr is unreachable."));
+
+                var policyVersion = await EnableTvRequestRuleAsync(page);
+
+                await session.GotoAsync(AppRoutes.TvRanking);
+                await RunTvRankingFromThePageAsync(page, policyVersion);
+
+                await Expect(page.GetByTestId("tv-ranking-latest-run"))
+                    .ToContainTextAsync("Seerr: Synthetic E2E failure: Seerr is unreachable.");
+
+                await using (var scope = host.Services.CreateAsyncScope())
+                {
+                    var overview = await scope
+                        .ServiceProvider
+                        .GetRequiredService<ITvRankingQueryService>()
+                        .GetOverviewAsync();
+
+                    Assert.Equal(7, overview.Snapshots.Count);
+
+                    Assert.All(overview.Snapshots,
+                        series =>
+                        {
+                            Assert.False(series.CanRecommend);
+                            Assert.Contains(series.EligibilityFindings, finding => finding.Code == "requests-unavailable");
+                        });
+                }
+
+                await Expect(await ExpandSeriesAsync(page, 100_002))
+                    .ToContainTextAsync("requests-unavailable: Seerr request history is unavailable");
+
+                page.Dialog += async (_, dialog) => await dialog.AcceptAsync();
+
+                var row = page
+                    .GetByTestId("tv-ranking-snapshot-table")
+                    .Locator("tr")
+                    .Filter(new()
+                    {
+                        Has = page.Locator("[aria-controls=\"tv-series-details-100002\"]"),
+                    });
+
+                await row
+                    .GetByTestId("delete-ranking-series")
+                    .ClickAsync();
+
+                await Expect(page.GetByText("Unable to delete Moss Archive (2018)"))
+                    .ToBeVisibleAsync();
+
+                await Expect(row)
+                    .ToHaveCountAsync(1);
+
+                Assert.Empty(Assert
+                    .IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>())
+                    .DeletedSeriesIds);
+
+                await session.GotoAsync(AppRoutes.DeletionHistory);
+                var history = page.GetByTestId("deletion-audit-table");
+
+                await Expect(Ui.CellsFor(history, "Outcome"))
+                    .ToHaveCountAsync(1);
+
+                await Expect(Ui.CellsFor(history, "Outcome"))
+                    .ToContainTextAsync("Refused");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task TvRequestRule_WithoutSeerr_WarnsThatEveryDeletionWillBeRefused(Viewport viewport) =>
+        RunTvIsolatedAsync(E2EScenario.Empty,
+            viewport,
+            AppRoutes.TvRankingSettings,
+            async (session, _) =>
+            {
+                var page = session.Page;
+                var warning = page.GetByTestId("tv-seerr-not-configured-warning");
+                var rule = page.GetByTestId("protect-recently-requested-series");
+
+                await Expect(rule)
+                    .Not
+                    .ToBeCheckedAsync();
+
+                await Expect(warning)
+                    .ToHaveCountAsync(0);
+
+                await rule.CheckAsync();
+
+                await Expect(warning)
+                    .ToHaveTextAsync("Every deletion will be refused until Seerr is configured.");
+
+                await rule.UncheckAsync();
+
+                await Expect(warning)
+                    .ToHaveCountAsync(0);
+            });
+
+    /// <summary>Turns the TV request rule on from the settings page and returns the new TV policy version.</summary>
+    private static async Task<int> EnableTvRequestRuleAsync(IPage page)
+    {
+        var chip = page.GetByTestId("tv-policy-version");
+
+        await Expect(chip)
+            .ToBeVisibleAsync();
+
+        var text = await chip.InnerTextAsync();
+        var version = int.Parse(Regex.Match(text, @"v(\d+)").Groups[1].Value, CultureInfo.InvariantCulture);
+
+        await Expect(page.GetByLabel("Request window (days)"))
+            .ToHaveValueAsync("90");
+
+        await page
+            .GetByTestId("protect-recently-requested-series")
+            .CheckAsync();
+
+        await Ui
+            .Button(page, "Save TV policy")
+            .ClickAsync();
+
+        await Expect(chip)
+            .ToContainTextAsync($"v{version + 1}");
+
+        return version + 1;
+    }
+
+    /// <summary>Clicks "Run ranking now" on the TV page and waits for the completed run under the given policy.</summary>
+    private static async Task RunTvRankingFromThePageAsync(IPage page, int policyVersion)
+    {
+        var latestRun = page.GetByTestId("tv-ranking-latest-run");
+        var run = Ui.Button(page, "Run ranking now");
+
+        await Expect(run)
+            .ToBeEnabledAsync();
+
+        await run.ClickAsync();
+
+        await Expect(latestRun)
+            .ToContainTextAsync($"v{policyVersion}");
+
+        await Expect(run)
+            .ToBeEnabledAsync();
+
+        await Expect(latestRun)
+            .ToContainTextAsync("Completed");
+    }
+
+    private static async Task<ILocator> ExpandSeriesAsync(IPage page, int sonarrId)
+    {
+        await page
+            .Locator($"[aria-controls=\"tv-series-details-{sonarrId}\"]")
+            .ClickAsync();
+
+        var details = page.Locator($"#tv-series-details-{sonarrId}");
+
+        await Expect(details)
+            .ToBeVisibleAsync();
+
+        return details;
+    }
 
     private static async Task<IReadOnlyList<TvRankingItem>> GetRecommendationsAsync(CleanarrE2EHost host)
     {

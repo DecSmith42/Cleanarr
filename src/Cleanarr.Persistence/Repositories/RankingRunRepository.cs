@@ -61,6 +61,7 @@ public sealed class RankingRunRepository(CleanarrDbContext db) : IRankingRunStor
                 Source = f.Source,
                 ErrorMessage = f.ErrorMessage,
                 OccurredUtc = f.OccurredUtc,
+                Severity = f.Severity.ToString(),
             }));
 
         await db
@@ -90,6 +91,7 @@ public sealed class RankingRunRepository(CleanarrDbContext db) : IRankingRunStor
                 Source = f.Source,
                 ErrorMessage = f.ErrorMessage,
                 OccurredUtc = f.OccurredUtc,
+                Severity = f.Severity.ToString(),
             })
             .ToList();
 
@@ -153,6 +155,7 @@ public sealed class RankingRunRepository(CleanarrDbContext db) : IRankingRunStor
                     Source = f.Source,
                     ErrorMessage = f.ErrorMessage,
                     OccurredUtc = f.OccurredUtc,
+                    Severity = SourceFailureSeverities.Parse(f.Severity),
                 })
                 .ToList(),
         };

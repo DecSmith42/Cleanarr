@@ -11,8 +11,14 @@ public sealed record E2EHostOptions
 
     /// <summary>
     ///     Sets <c>ReverseProxy:TrustedProxies</c>. The test client connects from <c>127.0.0.1</c>, so that value
-    ///     simulates a proxy on the same machine. This is the only configuration a test can set, so no test can weaken
+    ///     simulates a proxy on the same machine. This is the only configuration value a test can set, so no test can weaken
     ///     <c>Auth</c> or <c>AllowedHosts</c>.
     /// </summary>
     public string? TrustedProxies { get; init; }
+
+    /// <summary>
+    ///     Receives every log entry at <see cref="LogLevel.Debug" /> and above, past the configured category filters, so a
+    ///     privacy test can inspect what the host logs. It only observes; it changes no other provider or setting.
+    /// </summary>
+    public ILoggerProvider? LoggerProvider { get; init; }
 }

@@ -9,7 +9,9 @@ namespace Cleanarr.Application.DependencyInjection;
 ///     surface. The host is responsible for registering the persistence layer, the integration clients
 ///     (Radarr, Sonarr, Tautulli, TMDb), an <see cref="IStorageMeasurementProvider" />, and for calling this method.
 ///     Seerr is optional: a host that registers it calls <c>AddSeerrClient</c> first, and otherwise
-///     <see cref="UnconfiguredSeerrClient" /> is registered, which fails closed. Nothing here reads Seerr yet.
+///     <see cref="UnconfiguredSeerrClient" /> is registered, which fails closed. Ranking and deletion revalidation read
+///     Seerr request history through <see cref="ISeerrRequestHistoryProvider" />, and requester names are kept only in
+///     the in-memory <see cref="ISeerrRequesterDirectory" />.
 /// </summary>
 public static class ApplicationServiceCollectionExtensions
 {
@@ -30,6 +32,9 @@ public static class ApplicationServiceCollectionExtensions
         services.TryAddSingleton<ITvStorageMeasurementProvider, NullTvStorageMeasurementProvider>();
         // The host's AddSeerrClient wins when it is called first.
         services.TryAddSingleton<ISeerrClient, UnconfiguredSeerrClient>();
+        services.AddScoped<ISeerrRequestHistoryProvider, SeerrRequestHistoryProvider>();
+        // A singleton, so the latest completed run's requester names are shared by every circuit until a restart.
+        services.TryAddSingleton<ISeerrRequesterDirectory, SeerrRequesterDirectory>();
         services.AddScoped<ISonarrInventoryProvider, SonarrInventoryProvider>();
         services.AddScoped<ITvMetadataProvider, TvMetadataProvider>();
         services.AddScoped<ITvWatchAggregator, TvWatchAggregator>();
@@ -86,6 +91,7 @@ public static class ApplicationServiceCollectionExtensions
             sp.GetRequiredService<IRadarrImportListProvider>(),
             sp.GetRequiredService<ITautulliWatchAggregator>(),
             sp.GetRequiredService<ITmdbMovieMetadataProvider>(),
+            sp.GetRequiredService<ISeerrRequestHistoryProvider>(),
             options.DebugItemLimit,
             sp.GetRequiredService<IRankingProgressReporter>()));
 

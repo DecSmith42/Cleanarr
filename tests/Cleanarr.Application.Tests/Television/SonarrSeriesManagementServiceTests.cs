@@ -1,3 +1,5 @@
+using Cleanarr.Seerr;
+using Cleanarr.Application.Tests.Requests;
 using Cleanarr.Application.Deletion;
 using Cleanarr.Application.Protection;
 using Cleanarr.Application.Ranking;
@@ -324,6 +326,176 @@ public sealed class SonarrSeriesManagementServiceTests
         Assert.Contains("identity-ambiguous", exception.Message);
     }
 
+    [Fact]
+    public async Task Seerr_ARequestMadeAfterTheRanking_RefusesDeletion()
+    {
+        var harness = SeerrHarness();
+        harness.Seerr.Requests.Add(FakeSeerrRequestHistoryProvider.Tv(1, 201, 101, Now.AddDays(-1)));
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(exception.Reasons,
+            reason => reason.StartsWith("recently-requested: Requested in Seerr on", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Seerr_RuleOnAndTheReadFails_Refuses()
+    {
+        var harness = SeerrHarness();
+        harness.Seerr.Failure = new InvalidDataException("Seerr request history was truncated.");
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(exception.Reasons, reason => reason.StartsWith("requests-unavailable:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Seerr_RuleOnAndSeerrNotConfigured_Refuses()
+    {
+        var harness = SeerrHarness();
+        harness.Seerr.IsConfigured = false;
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(exception.Reasons, reason => reason.StartsWith("requests-unavailable:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Seerr_RuleOffAndSeerrUnreachable_DeletesWithoutCallingSeerr()
+    {
+        var harness = new Harness();
+        harness.Seerr.IsConfigured = true;
+        harness.Seerr.Failure = new HttpRequestException("Seerr is unreachable.");
+
+        await harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow);
+
+        Assert.Equal(7, harness.Sonarr.DeletedSeriesId);
+        Assert.Empty(harness.Seerr.Calls);
+    }
+
+    [Fact]
+    public async Task Seerr_LatestRequestOutsideTheWindow_DeletesAfterAWindowedRead()
+    {
+        var harness = SeerrHarness();
+        harness.Seerr.Requests.Add(FakeSeerrRequestHistoryProvider.Tv(1, 201, 101, Now.AddDays(-91)));
+
+        await harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow);
+
+        Assert.Equal(7, harness.Sonarr.DeletedSeriesId);
+        Assert.Equal([Now - TimeSpan.FromDays(90)], harness.Seerr.Calls);
+    }
+
+    [Fact]
+    public async Task Seerr_CallerCancellationDuringTheRead_PropagatesAndIsAuditedAsCancelled()
+    {
+        var harness = SeerrHarness();
+        using var cancellation = new CancellationTokenSource();
+        harness.Seerr.OnRead = cancellation.Cancel;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow, cancellation.Token));
+
+        Assert.Null(harness.Sonarr.DeletedSeriesId);
+        var audit = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.Failed, audit.Outcome);
+        Assert.Equal(DeletionFailureCategory.Cancelled, audit.FailureCategory);
+        Assert.False(audit.DeleteRequestSent);
+    }
+
+    [Fact]
+    public async Task Seerr_IsReadBeforeTheFinalSonarrRead()
+    {
+        var harness = SeerrHarness();
+        var sonarrReadsBeforeSeerr = -1;
+        harness.Seerr.OnRead = () => sonarrReadsBeforeSeerr = harness.Sonarr.GetSeriesCalls;
+
+        await harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow);
+
+        Assert.Equal(0, sonarrReadsBeforeSeerr);
+        Assert.Equal(7, harness.Sonarr.DeletedSeriesId);
+    }
+
+    [Theory]
+    [InlineData(-1, true)]
+    [InlineData(-91, false)]
+    public async Task Seerr_AConflictingIdentity_RefusesOnlyInsideTheWindow(int requestedDaysAgo, bool refused)
+    {
+        var harness = SeerrHarness();
+        // TVDb 101 is this series, but the request's TMDb TV ID is another show's.
+        harness.Seerr.Requests.Add(FakeSeerrRequestHistoryProvider.Tv(1, 999, 101, Now.AddDays(requestedDaysAgo)));
+
+        if (refused)
+        {
+            var exception = await AssertRefusedAsync(harness);
+
+            Assert.Contains(exception.Reasons,
+                reason => reason.StartsWith("requests-identity-conflict:", StringComparison.Ordinal));
+        }
+        else
+        {
+            await harness
+                .CreateService()
+                .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow);
+
+            Assert.Equal(7, harness.Sonarr.DeletedSeriesId);
+        }
+    }
+
+    [Fact]
+    public async Task Seerr_AnUnverifiableSeries_Refuses()
+    {
+        var harness = SeerrHarness();
+        // TMDb TV is unavailable, so the series has no TMDb TV ID, and a request in the window has no TVDb ID.
+        harness.Sonarr.Series = [Series(tmdbId: null)];
+        harness.Tmdb.Failure = new HttpRequestException("TMDb is unreachable.");
+        harness.Seerr.Requests.Add(FakeSeerrRequestHistoryProvider.Tv(1, 555, null, Now.AddDays(-1)));
+
+        var exception = await Assert.ThrowsAsync<DeletionRefusedException>(() => harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 101, null, DeletionTrigger.SingleRow));
+
+        Assert.Contains(exception.Reasons, reason => reason.StartsWith("requests-unavailable:", StringComparison.Ordinal));
+        Assert.Null(harness.Sonarr.DeletedSeriesId);
+    }
+
+    [Fact]
+    public async Task Seerr_RefusalReasons_NeverNameTheRequester()
+    {
+        var harness = SeerrHarness();
+
+        harness.Seerr.Requests.Add(FakeSeerrRequestHistoryProvider.Tv(1, 201, 101, Now.AddDays(-1),
+            requesterId: 4242));
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.All(exception.Reasons,
+            reason =>
+            {
+                Assert.DoesNotContain("Synthetic Requester", reason, StringComparison.Ordinal);
+                Assert.DoesNotContain("4242", reason, StringComparison.Ordinal);
+            });
+    }
+
+    private static Harness SeerrHarness()
+    {
+        var harness = new Harness();
+        harness.Seerr.IsConfigured = true;
+
+        harness.Stores.Policy = harness.Stores.Policy with
+        {
+            ProtectRecentlyRequestedSeries = true,
+        };
+
+        return harness;
+    }
+
     private static async Task<DeletionRefusedException> AssertRefusedAsync(Harness harness)
     {
         var exception = await Assert.ThrowsAsync<DeletionRefusedException>(() => harness
@@ -424,6 +596,8 @@ public sealed class SonarrSeriesManagementServiceTests
 
         public MemoryDeletionAuditStore Audit { get; } = new();
 
+        public FakeSeerrRequestHistoryProvider Seerr { get; } = new();
+
         public SonarrSeriesManagementService CreateService() =>
             new(Sonarr,
                 new SonarrInventoryProvider(Sonarr),
@@ -431,6 +605,7 @@ public sealed class SonarrSeriesManagementServiceTests
                 Stores,
                 Stores,
                 Stores,
+                Seerr,
                 new FrozenClock(Now),
                 new DeletionAuditor(Audit,
                     new AllowingDeletionSessionGate(),

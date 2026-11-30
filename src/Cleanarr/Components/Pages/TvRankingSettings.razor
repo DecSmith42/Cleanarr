@@ -66,6 +66,29 @@
                     Disabling this veto permits continuing shows to be considered, but never bypasses recent episode,
                     missing-data, or explicit protections. Unknown lifecycle status remains a blocker.
                 </MudText>
+                <MudSwitch T="bool" @bind-Value="_model.ProtectRecentlyRequestedSeries" Color="Color.Primary"
+                           Label="Protect series requested in Seerr"
+                           data-testid="protect-recently-requested-series"/>
+                <MudText Typo="Typo.body2" Color="Color.Secondary">
+                    When enabled, a series whose latest Seerr request (declined requests do not count) falls inside the
+                    request window is a hard veto.
+                    If Seerr request history cannot be read, or a request's TVDb and TMDb TV identities disagree,
+                    affected series stay protected and their deletion is refused.
+                </MudText>
+                @if (!_seerrConfigured && _model.ProtectRecentlyRequestedSeries)
+                {
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-2"
+                              data-testid="tv-seerr-not-configured-warning">
+                        Every deletion will be refused until Seerr is configured.
+                    </MudAlert>
+                }
+                <MudGrid Class="mt-2 mb-4">
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="double" Label="Request window (days)"
+                                         @bind-Value="_model.RecentlyRequestedWindowDays" Min="1" Max="3650" Step="1"
+                                         Required="true"/>
+                    </MudItem>
+                </MudGrid>
                 <MudGrid>
                     <MudItem xs="12" sm="6" md="4">
                         <MudNumericField T="double" Label="Latest-airing grace period (days)"
@@ -256,6 +279,7 @@
     private RuleModel _rule = new();
     private IReadOnlyList<TvProtectionRule> _protections = [];
     private bool _loading = true;
+    private bool _seerrConfigured;
     private bool _savingPolicy;
     private bool _savingRule;
     private string? _error;
@@ -275,6 +299,7 @@
     {
         try
         {
+            _seerrConfigured = SettingsService.IsSeerrConfigured;
             ApplyPolicy(await SettingsService.GetPolicyAsync(_lifetime.Token));
             _protections = await SettingsService.GetActiveProtectionRulesAsync(_lifetime.Token);
         }
@@ -296,6 +321,8 @@
         _model = new()
         {
             ProtectContinuingSeries = policy.ProtectContinuingSeries,
+            ProtectRecentlyRequestedSeries = policy.ProtectRecentlyRequestedSeries,
+            RecentlyRequestedWindowDays = policy.RecentlyRequestedGracePeriod.TotalDays,
             LatestAiringGraceDays = policy.LatestAiringGracePeriod.TotalDays,
             RecentlyAddedGraceDays = policy.RecentlyAddedGracePeriod.TotalDays,
             WatchLookbackDays = policy.WatchLookbackWindow.TotalDays,
@@ -344,6 +371,8 @@
             var updated = _policy with
             {
                 ProtectContinuingSeries = _model.ProtectContinuingSeries,
+                ProtectRecentlyRequestedSeries = _model.ProtectRecentlyRequestedSeries,
+                RecentlyRequestedGracePeriod = TimeSpan.FromDays(_model.RecentlyRequestedWindowDays),
                 LatestAiringGracePeriod = TimeSpan.FromDays(_model.LatestAiringGraceDays),
                 RecentlyAddedGracePeriod = TimeSpan.FromDays(_model.RecentlyAddedGraceDays),
                 WatchLookbackWindow = TimeSpan.FromDays(_model.WatchLookbackDays),
@@ -485,6 +514,10 @@
     private sealed class PolicyModel
     {
         public bool ProtectContinuingSeries { get; set; }
+
+        public bool ProtectRecentlyRequestedSeries { get; set; }
+
+        public double RecentlyRequestedWindowDays { get; set; }
 
         public double LatestAiringGraceDays { get; set; }
 

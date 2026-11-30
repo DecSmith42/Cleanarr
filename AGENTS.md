@@ -13,8 +13,8 @@ files from the ranking pages, and records every deletion attempt in a persisted 
 Every route except a short anonymous allowlist requires one configured admin, through a cookie session. There are no
 other users, roles, or stores of users.
 
-Per-season/per-episode deletion, Sonarr import-list protection, Seerr request protection and requester context (only
-the read-only Seerr client and its `/status` card exist), and automated cleanup execution are not implemented.
+Per-season/per-episode deletion, Sonarr import-list protection, Seerr requester context (Seerr request protection is
+implemented; requester names are not shown yet), and automated cleanup execution are not implemented.
 `deploy/compose/` is a supported sample Compose deployment for a LAN host. Keep user-facing claims and tests explicit about that boundary.
 
 ## Repository layout
@@ -47,11 +47,12 @@ the read-only Seerr client and its `/status` card exist), and automated cleanup 
 - `global.json` - .NET SDK selection
 - `GitVersion.yml` - version and branch conventions
 
-`Cleanarr.Seerr` is a read-only client for Seerr's status and request history. It is optional, and nothing in
-ranking or deletion revalidation reads it yet. The request-protection model exists but is inert: both policies carry a
-flag (off) and a window (90 days), the evaluators honour them, and snapshots have request columns, but nothing gathers
-Seerr data and no settings control can turn the flag on. Request protection, requester context, the requester watch
-signal (stage 2), and clearing Seerr records after a deletion are not implemented.
+`Cleanarr.Seerr` is a read-only client for Seerr's status and request history. It is optional. Request protection is
+implemented: each library's versioned policy carries a flag (off by default) and a window (90 days by default), both
+editable on the settings pages, and ranking and deletion revalidation read Seerr through
+`ISeerrRequestHistoryProvider`. Requester context in ranking details (names are held in memory by
+`ISeerrRequesterDirectory` but not displayed), the requester watch signal (stage 2), and clearing Seerr records after a
+deletion are not implemented.
 
 ## Implemented application surfaces
 
@@ -85,7 +86,15 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   eligibility/protection findings, source timestamps, identity mappings, and the append-only deletion audit trail in
   SQLite. Snapshots may hold a Seerr request count, the latest request date, and the latest requester's opaque Seerr
   user ID (owner decision). They never hold a requester name or email, and `EntitySafetyTests` allows exactly that one
-  ID property on each snapshot entity.
+  ID property on each snapshot entity. Requester display names live only in the in-memory `ISeerrRequesterDirectory`,
+  replaced when a run completes and empty after a restart.
+- Every run source failure has an X3 severity (`SourceFailureSeverity`, persisted on `RankingRunSourceFailureEntity` and
+  `TvRunFailureEntity`). `Blocking` means the source's data was needed and is missing, stale, truncated or unverifiable
+  for a rule or recommendation in use; `Informational` means nothing in the run's active policy depended on it, or each
+  affected item already carries an explicit finding. `Blocking` is the default, and failures recorded before the
+  severity existed were migrated as `Blocking`. A new failure source must classify its failures deliberately, and
+  automation (design 08) will require zero `Blocking` failures, not zero failures. A Seerr read failure is `Blocking`
+  only while that library's request rule is on; the TV conflict-count failure is always `Informational`.
 - `Cleanarr` registers typed integration clients and application/persistence services. EF Core migrations run at startup.
 - Seerr is optional. `SeerrRegistration.AddCleanarrSeerr` registers the real client only when `Seerr:BaseUrl` or
   `Seerr:ApiKey` is set, and must run before `AddCleanarrApplication`, whose `TryAddSingleton` fallback registers
@@ -163,6 +172,10 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   says the DELETE was sent, and nothing clears that. `Cleanarr.Application` has no default implementation, so a host
   without one fails at dependency resolution. Accepted residual risk: a session that ends while the pending write waits
   for SQLite does not stop that one DELETE, which the admin confirmed while signed in; the next bulk item is refused.
+- While a library's request rule is on, its revalidator reads Seerr request history live for the request window
+  (`since = now - window`), never carried forward from the snapshot, and before the final Radarr or Sonarr read, so a
+  request made after the ranking refuses the deletion. Any Seerr failure, including an unconfigured Seerr, refuses it.
+  With the rule off, Seerr is never called at deletion.
 - Execution-time revalidation lives in `MovieDeletionRevalidator` and `SeriesDeletionRevalidator` (internal, behind
   `IMovieDeletionRevalidator` and `ISeriesDeletionRevalidator`); the management services only delegate to them. New
   revalidation checks go in the revalidators, not the services, and any new deletion path calls the same revalidator
@@ -300,7 +313,10 @@ with no cookie, and `GotoStaticAsync` for static pages such as `/login`, which n
 revoke sessions use `IsolatedHostFixture`, because logout ends every session on that host, and they call
 `ExpectStatusCode(401)` for the hub and disconnect requests that follow. Login attempts are rate limited per host, so
 HTTP-level tests start a host per test. `E2EHostOptions.TrustedProxies` is the only configuration a test can set; with
-`127.0.0.1` it simulates a proxy on the same machine. Host tests assert the raw `Location` header.
+`127.0.0.1` it simulates a proxy on the same machine. Host tests assert the raw `Location` header. `E2EHostOptions.LoggerProvider` only
+observes the host's logs, for privacy tests. The host clock is `ScenarioClock`, fixed at the scenario instant until a
+test advances it; advance it before running movie ranking a second time, because movie runs are ordered by start time
+alone and two runs at one instant tie.
 
 ## Configuration and security
 
@@ -417,6 +433,12 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
 - Keep rules independently configurable and testable.
 - Record every weighted contribution so the UI can explain the total.
 - Missing, stale, unresolved, or ambiguous data must produce an explicit finding or failure; never treat it as favorable.
+- Seerr request protection: every request except a declined one counts, including 4K and automatic requests, and an
+  item is protected while its latest counted request is inside the window. Movies match TMDb movie IDs only; a series
+  matches TMDb TV or TVDb IDs, and a request for any of its seasons protects the whole series. A TV request whose TVDb
+  and TMDb TV IDs name different series is an identity conflict (`requests-identity-conflict`), and a series with no
+  TMDb TV ID is unverifiable while a request has no TVDb ID. Both checks consider only requests inside the window, at
+  ranking and at deletion alike. With the rule on, unavailable Seerr data protects every item and refuses deletions.
 - Keep eligibility, protection, scoring, ranking, and storage selection as separate stages.
 - Protection rules for movies, people/roles, production companies, Radarr tags, and manual entries are hard vetoes.
 - Saving settings creates a new immutable policy version; do not mutate historical runs or snapshots.

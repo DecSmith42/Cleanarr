@@ -1,3 +1,5 @@
+using Cleanarr.Application.Requests;
+using Cleanarr.Application.Tests.Requests;
 using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Storage;
 using Cleanarr.Application.Television;
@@ -86,9 +88,17 @@ public sealed class TvWorkflowTests
                 Options.Create(new TautulliOptions()),
                 Options.Create(new SonarrOptions())),
             progress,
-            new());
+            new(),
+            new FakeSeerrRequestHistoryProvider());
 
-        var workflow = new TvRankingWorkflow(stores, stores, gatherer, stores, progress, clock, storage);
+        var workflow = new TvRankingWorkflow(stores,
+            stores,
+            gatherer,
+            stores,
+            progress,
+            clock,
+            storage,
+            new SeerrRequesterDirectory());
         await workflow.RunAsync();
         var run = Assert.Single(stores.Runs);
         Assert.Equal(RankingRunStatus.Completed, run.Status);
@@ -119,7 +129,8 @@ public sealed class TvWorkflowTests
             stores,
             new TvRankingProgressTracker(),
             clock,
-            storage);
+            storage,
+            new SeerrRequesterDirectory());
 
         await workflow.RunAsync();
 
@@ -410,7 +421,7 @@ public sealed class TvWorkflowTests
         });
 
         Assert.False((await storage.RecommendAsync([TvTestData.Item()], new())).IsAvailable);
-        var settings = new TvRankingSettingsService(stores, stores);
+        var settings = new TvRankingSettingsService(stores, stores, new FakeSeerrRequestHistoryProvider());
 
         await Assert.ThrowsAsync<ArgumentException>(() => settings.SavePolicyAsync(new()
         {
@@ -488,7 +499,14 @@ public sealed class TvWorkflowTests
         TvMemoryStores stores,
         Gatherer gatherer,
         TvRankingProgressTracker progress) =>
-        new(stores, stores, gatherer, stores, progress, new FrozenClock(TvTestData.Now), Storage(stores));
+        new(stores,
+            stores,
+            gatherer,
+            stores,
+            progress,
+            new FrozenClock(TvTestData.Now),
+            Storage(stores),
+            new SeerrRequesterDirectory());
 
     private sealed class Gatherer : ITvRankingInputGatherer
     {

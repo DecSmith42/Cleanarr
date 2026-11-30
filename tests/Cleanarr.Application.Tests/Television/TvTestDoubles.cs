@@ -245,10 +245,16 @@ internal sealed class TvSonarrClient : ISonarrClient
 
     public int? DeletedSeriesId { get; private set; }
 
-    public Task<IReadOnlyList<SonarrSeries>> GetSeriesAsync(CancellationToken cancellationToken = default) =>
-        Failure is null
+    public int GetSeriesCalls { get; private set; }
+
+    public Task<IReadOnlyList<SonarrSeries>> GetSeriesAsync(CancellationToken cancellationToken = default)
+    {
+        GetSeriesCalls++;
+
+        return Failure is null
             ? Task.FromResult(Series)
             : Task.FromException<IReadOnlyList<SonarrSeries>>(Failure);
+    }
 
     public Task<IReadOnlyList<SonarrEpisode>> GetEpisodesAsync(
         int seriesId,
@@ -357,10 +363,15 @@ internal sealed class TvTmdbClient : ITmdbClient
         CancellationToken cancellationToken = default) =>
         Task.FromResult(Credits);
 
+    /// <summary>When set, every TV lookup by TVDb ID fails with it.</summary>
+    public Exception? Failure { get; set; }
+
     public Task<IReadOnlyList<TmdbTvSearchItem>> FindTvByTvdbIdAsync(
         int tvdbId,
         CancellationToken cancellationToken = default) =>
-        Task.FromResult(Results);
+        Failure is null
+            ? Task.FromResult(Results)
+            : Task.FromException<IReadOnlyList<TmdbTvSearchItem>>(Failure);
 
     public Task<TmdbMovieSearchResult> SearchMoviesAsync(
         string query,

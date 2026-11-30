@@ -1,3 +1,8 @@
+using Cleanarr.Seerr;
+using Cleanarr.Seerr.Models;
+using Cleanarr.Application.Requests;
+using Cleanarr.Domain.Requests;
+using Cleanarr.Application.Tests.Requests;
 using System.Net;
 using Cleanarr.Application.DependencyInjection;
 using Cleanarr.Application.Radarr;
@@ -25,6 +30,7 @@ public sealed class RankingInputGathererTests
             new FakeImportListProvider(new HashSet<int>()),
             new FakeWatchAggregator(),
             metadata,
+            new FakeSeerrRequestHistoryProvider(),
             2);
 
         var result = await gatherer.GatherAsync(Policy(), DateTimeOffset.UtcNow);
@@ -94,7 +100,8 @@ public sealed class RankingInputGathererTests
         var gatherer = new RankingInputGatherer(new FakeInventory([Movie(1, 101), Movie(2, 102), Movie(3, 103)]),
             new FakeImportListProvider(new HashSet<int>()),
             new FakeWatchAggregator(),
-            metadata);
+            metadata,
+            new FakeSeerrRequestHistoryProvider());
 
         var result = await gatherer.GatherAsync(Policy(), DateTimeOffset.UtcNow);
 
@@ -316,10 +323,177 @@ public sealed class RankingInputGathererTests
             options.TmdbMetadataCacheFreshnessThreshold = TimeSpan.FromDays(-1));
     }
 
+    private static readonly DateTimeOffset SeerrNow = new(2026, 8, 3, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task Seerr_UnconfiguredWithTheRuleOff_RecordsNothingAndAddsNoTimestamp()
+    {
+        var seerr = new FakeSeerrRequestHistoryProvider();
+
+        var result = await CreateGatherer([Movie(1, 101)], seerr).GatherAsync(Policy(), SeerrNow);
+
+        Assert.Empty(result.Failures);
+        Assert.Empty(seerr.Calls);
+        var candidate = Assert.Single(result.Candidates);
+        Assert.Null(candidate.Input!.Requests);
+        Assert.False(candidate.SourceDataTimestamps.ContainsKey(RankingInputGatherer.SourceNames.Seerr));
+
+        var protection = new ProtectionEvaluator().Evaluate(candidate.Input,
+            Policy(),
+            new ProtectionPolicy(),
+            SeerrNow);
+
+        Assert.DoesNotContain(protection.Findings, finding => finding.Reason == ProtectionReason.MissingRequiredData);
+    }
+
+    [Fact]
+    public async Task Seerr_UnconfiguredWithTheRuleOn_RecordsABlockingFailureAndLeavesRequestsNull()
+    {
+        var seerr = new FakeSeerrRequestHistoryProvider();
+
+        var result = await CreateGatherer([Movie(1, 101), Movie(2, 102)], seerr).GatherAsync(RuleOn(), SeerrNow);
+
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal("Seerr", failure.Source);
+        Assert.Equal(SourceFailureSeverity.Blocking, failure.Severity);
+        Assert.Equal("Seerr is not configured, so request protection cannot be verified.", failure.ErrorMessage);
+        Assert.Empty(seerr.Calls);
+
+        Assert.All(result.Candidates,
+            candidate =>
+            {
+                Assert.Null(candidate.Input!.Requests);
+                Assert.Null(candidate.SourceDataTimestamps[failure.Source]);
+            });
+    }
+
+    public static TheoryData<Exception> SeerrFailures() =>
+    [
+        new HttpRequestException("Seerr request failed with HTTP 503."),
+        new InvalidDataException("Seerr request history changed while paging."),
+        new SeerrRateLimitExceededException(null),
+    ];
+
+    [Theory]
+    [MemberData(nameof(SeerrFailures))]
+    public async Task Seerr_ReadFailure_IsRecordedAndTheRunContinues(Exception exception)
+    {
+        var seerr = FakeSeerrRequestHistoryProvider.Healthy();
+        seerr.Failure = exception;
+
+        var result = await CreateGatherer([Movie(1, 101)], seerr).GatherAsync(RuleOn(), SeerrNow);
+
+        Assert.True(result.InventoryAvailable);
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal(RankingInputGatherer.SourceNames.Seerr, failure.Source);
+        Assert.Equal(exception.Message, failure.ErrorMessage);
+        var candidate = Assert.Single(result.Candidates);
+        Assert.Null(candidate.Input!.Requests);
+
+        // The failure source is the timestamp key, so the ranking page can list the affected movies.
+        Assert.True(candidate.SourceDataTimestamps.TryGetValue(failure.Source, out var timestamp));
+        Assert.Null(timestamp);
+    }
+
+    [Theory]
+    [InlineData(true, SourceFailureSeverity.Blocking)]
+    [InlineData(false, SourceFailureSeverity.Informational)]
+    public async Task Seerr_ReadFailureSeverity_FollowsTheRule(bool ruleOn, SourceFailureSeverity expected)
+    {
+        var seerr = FakeSeerrRequestHistoryProvider.Healthy();
+        seerr.Failure = new HttpRequestException("Seerr is unreachable.");
+
+        var result = await CreateGatherer([Movie(1, 101)], seerr)
+            .GatherAsync(ruleOn
+                    ? RuleOn()
+                    : Policy(),
+                SeerrNow);
+
+        Assert.Equal(expected, Assert.Single(result.Failures).Severity);
+    }
+
+    [Fact]
+    public async Task Seerr_UnexpectedExceptionText_NeverReachesTheFailure()
+    {
+        var seerr = FakeSeerrRequestHistoryProvider.Healthy();
+        seerr.Failure = new ArgumentException("Synthetic Requester A leaked into a message.");
+
+        var result = await CreateGatherer([Movie(1, 101)], seerr).GatherAsync(RuleOn(), SeerrNow);
+
+        Assert.Equal("Seerr request history could not be read.", Assert.Single(result.Failures).ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Seerr_CallerCancellation_Propagates()
+    {
+        using var cts = new CancellationTokenSource();
+        var seerr = FakeSeerrRequestHistoryProvider.Healthy();
+        seerr.OnRead = cts.Cancel;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CreateGatherer([Movie(1, 101)], seerr).GatherAsync(RuleOn(), SeerrNow, cts.Token));
+    }
+
+    [Fact]
+    public async Task Seerr_Configured_ReadsTheFullHistoryEvenWithTheRuleOff()
+    {
+        var seerr = FakeSeerrRequestHistoryProvider.Healthy(
+            FakeSeerrRequestHistoryProvider.Movie(1, 101, SeerrNow.AddDays(-400), requesterId: 3),
+            FakeSeerrRequestHistoryProvider.Movie(2, 101, SeerrNow.AddDays(-10), requesterId: 4),
+            FakeSeerrRequestHistoryProvider.Movie(3, 102, SeerrNow.AddDays(-5), SeerrRequestState.Declined));
+
+        seerr.RetrievedUtc = SeerrNow.AddMinutes(3);
+
+        var result = await CreateGatherer([Movie(1, 101), Movie(2, 102)], seerr).GatherAsync(Policy(), SeerrNow);
+
+        Assert.Empty(result.Failures);
+        Assert.Equal([null], seerr.Calls);
+        var requested = result.Candidates.Single(c => c.Input!.Identity.TmdbId == 101);
+        Assert.Equal(new RequestHistorySummary(2, SeerrNow.AddDays(-10), SeerrNow), requested.Input!.Requests);
+        Assert.Equal(4, requested.LatestRequester!.Id);
+        Assert.Equal(SeerrNow, requested.SourceDataTimestamps[RankingInputGatherer.SourceNames.Seerr]);
+        var declinedOnly = result.Candidates.Single(c => c.Input!.Identity.TmdbId == 102);
+        Assert.Equal(0, declinedOnly.Input!.Requests!.RequestCount);
+        Assert.Null(declinedOnly.LatestRequester);
+    }
+
+    [Fact]
+    public async Task Seerr_FailureMessages_NeverNameARequester()
+    {
+        var seerr = FakeSeerrRequestHistoryProvider.Healthy(
+            FakeSeerrRequestHistoryProvider.Movie(1, 101, SeerrNow.AddDays(-1)));
+
+        var healthy = await CreateGatherer([Movie(1, 101)], seerr).GatherAsync(RuleOn(), SeerrNow);
+        seerr.Failure = new HttpRequestException("Seerr request failed with HTTP 500.");
+        var failed = await CreateGatherer([Movie(1, 101)], seerr).GatherAsync(RuleOn(), SeerrNow);
+
+        Assert.All(healthy.Failures.Concat(failed.Failures),
+            failure => Assert.DoesNotContain("Synthetic Requester", failure.ErrorMessage, StringComparison.Ordinal));
+    }
+
+    private static ScoringPolicyContext RuleOn() =>
+        Policy() with
+        {
+            ProtectRecentlyRequestedMovies = true,
+        };
+
+    private static RankingInputGatherer CreateGatherer(
+        IReadOnlyList<RadarrMovie> movies,
+        FakeSeerrRequestHistoryProvider seerr) =>
+        new(new FakeInventory(movies),
+            new FakeImportListProvider(new HashSet<int>()),
+            new FakeWatchAggregator(),
+            new FakeMetadataProvider(),
+            seerr);
+
     private static RankingInputGatherer CreateGatherer(
         IReadOnlyList<RadarrMovie> movies,
         IRadarrImportListProvider importLists) =>
-        new(new FakeInventory(movies), importLists, new FakeWatchAggregator(), new FakeMetadataProvider());
+        new(new FakeInventory(movies),
+            importLists,
+            new FakeWatchAggregator(),
+            new FakeMetadataProvider(),
+            new FakeSeerrRequestHistoryProvider());
 
     private static RankingInputGatherer CreateGatherer(
         IReadOnlyList<RadarrMovie> movies,
@@ -327,7 +501,8 @@ public sealed class RankingInputGathererTests
         new(new FakeInventory(movies),
             new FakeImportListProvider(new HashSet<int>()),
             watch,
-            new FakeMetadataProvider());
+            new FakeMetadataProvider(),
+            new FakeSeerrRequestHistoryProvider());
 
     private static RadarrMovie Movie(
         int id,

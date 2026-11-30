@@ -94,15 +94,15 @@ public sealed class SeerrRegistrationTests
     }
 
     [Fact]
-    public async Task E2EHost_RankingDoesNotReadSeerr()
+    public async Task E2EHost_RankingReadsTheFullSeerrHistoryOncePerLibrary()
     {
-        // The Populated scenario runs the real movie ranking workflow during seeding. No Seerr data reaches ranking
-        // yet, so its fake sees no history call.
+        // The Populated scenario runs the real movie and TV ranking workflows during seeding. Each reads the full
+        // history (no since) once, even with its request rule off.
         await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
 
         var seerr = Assert.IsType<FakeSeerrClient>(host.Services.GetRequiredService<ISeerrClient>());
 
-        Assert.Empty(seerr.HistoryCalls);
+        Assert.Equal([null, null], seerr.HistoryCalls);
     }
 
     private static ServiceProvider Build(Dictionary<string, string?> values)

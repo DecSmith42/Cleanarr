@@ -2,9 +2,14 @@ using Cleanarr.Domain.Television;
 
 namespace Cleanarr.Application.Television;
 
-public sealed class TvRankingSettingsService(ITvPolicyStore policies, ITvProtectionStore protections)
-    : ITvRankingSettingsService
+public sealed class TvRankingSettingsService(
+    ITvPolicyStore policies,
+    ITvProtectionStore protections,
+    ISeerrRequestHistoryProvider requests
+) : ITvRankingSettingsService
 {
+    public bool IsSeerrConfigured => requests.IsConfigured;
+
     public Task<TvPolicySettings> GetPolicyAsync(CancellationToken cancellationToken = default) =>
         policies.GetCurrentAsync(cancellationToken);
 

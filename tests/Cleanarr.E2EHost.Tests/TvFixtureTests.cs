@@ -91,4 +91,28 @@ public sealed class TvFixtureTests
         Assert.Null(await definition.TvStorageMeasurementProvider.GetCurrentAsync());
         Assert.IsType<FakeSonarrClient>(definition.SonarrClient);
     }
+
+    [Fact]
+    public async Task SeerrConflictFixture_IsDeterministicAndNamesTwoSeries()
+    {
+        var first = ScenarioCatalog.Create(E2EScenario.Populated);
+        var second = ScenarioCatalog.Create(E2EScenario.Populated);
+        var seerr = Assert.IsType<FakeSeerrClient>(first.SeerrClient);
+
+        Assert.Equal(seerr.Requests, Assert.IsType<FakeSeerrClient>(second.SeerrClient).Requests);
+
+        var conflict = Assert.Single(seerr.Requests,
+            request => request.Kind == Cleanarr.Seerr.Models.SeerrMediaKind.Tv &&
+                       request.TmdbId == SeerrFixture.ConflictTmdbSeriesId);
+
+        var catalog = await first.SonarrClient.GetSeriesAsync();
+        var byTmdb = Assert.Single(catalog, series => series.TmdbId == conflict.TmdbId);
+        var byTvdb = Assert.Single(catalog, series => series.TvdbId == conflict.TvdbId);
+        Assert.NotEqual(byTmdb.Id, byTvdb.Id);
+
+        // The fake filters at or after since and returns newest first, as the real client does.
+        var history = await seerr.GetRequestHistoryAsync(first.UtcNow - SeerrFixture.RequestedSeriesAge);
+        Assert.Equal([conflict.RequestId, 1, 3], history.Requests.Select(request => request.RequestId));
+        Assert.All(history.Requests, request => Assert.DoesNotContain('@', request.RequesterDisplayName ?? ""));
+    }
 }

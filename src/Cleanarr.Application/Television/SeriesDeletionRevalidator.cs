@@ -20,8 +20,10 @@ internal interface ISeriesDeletionRevalidator
 ///     episodes, and files plus TMDb TV metadata, and evaluates it with the ranking run's <see cref="SeriesEvaluator" />
 ///     against the current TV policy and active TV protection rules. Episode watch activity comes from the latest
 ///     completed TV ranking: its watch findings are carried forward, and missing or stale watch data refuses deletion.
-///     Ambiguity is checked against the identifiers Sonarr reports for the rest of the catalog. Current Sonarr state is
-///     read last to keep the gap before the DELETE short.
+///     Ambiguity is checked against the identifiers Sonarr reports for the rest of the catalog. While the TV policy
+///     protects recently requested series, Seerr request history for the request window is read live and correlated
+///     against the current catalog, never carried forward from the snapshot. Current Sonarr state is read last to keep
+///     the gap before the DELETE short.
 /// </summary>
 internal sealed class SeriesDeletionRevalidator(
     ISonarrInventoryProvider inventory,
@@ -29,6 +31,7 @@ internal sealed class SeriesDeletionRevalidator(
     ITvPolicyStore policies,
     ITvProtectionStore protections,
     ITvRankingStore rankings,
+    ISeerrRequestHistoryProvider requests,
     IClock clock
 ) : ISeriesDeletionRevalidator
 {
@@ -66,6 +69,9 @@ internal sealed class SeriesDeletionRevalidator(
             audit.Ranking = ToAuditRanking(snapshot.RunId, snapshot.Item);
         }
 
+        var requestRead = await TryGetRequestHistoryAsync(policy, cancellationToken)
+            .ConfigureAwait(false);
+
         var catalog = await inventory
             .GetSeriesAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -86,6 +92,7 @@ internal sealed class SeriesDeletionRevalidator(
                 ranked?.Item,
                 policy,
                 rules,
+                requestRead,
                 cancellationToken)
             .ConfigureAwait(false);
 
@@ -137,6 +144,7 @@ internal sealed class SeriesDeletionRevalidator(
         TvRankingItem? ranked,
         SeriesPolicy policy,
         IReadOnlyList<SeriesProtectionRule> rules,
+        RequestRead? requestRead,
         CancellationToken cancellationToken)
     {
         if (ranked is null)
@@ -181,6 +189,9 @@ internal sealed class SeriesDeletionRevalidator(
                                   (identity.TmdbId is > 0 && other.TmdbId == identity.TmdbId))))
             input = TvInputEnrichment.AsAmbiguous(input);
 
+        if (requestRead is not null)
+            input = WithRequests(input, catalog, requestRead);
+
         input = TvInputEnrichment.WithRankedWatch(input, ranked);
 
         var evaluation = new SeriesEvaluator().Evaluate(input, policy, rules, now);
@@ -199,6 +210,75 @@ internal sealed class SeriesDeletionRevalidator(
         return vetoes;
     }
 
+    /// <summary>
+    ///     Reads Seerr request history for the request window, live, only while the TV policy protects recently
+    ///     requested series. Null means the rule is off. A failed read, Seerr unconfigured included, is a read with no
+    ///     history, so the series' requests are unavailable and the evaluator refuses. Only the caller's cancellation
+    ///     propagates.
+    /// </summary>
+    private async Task<RequestRead?> TryGetRequestHistoryAsync(SeriesPolicy policy, CancellationToken cancellationToken)
+    {
+        if (!policy.ProtectRecentlyRequestedSeries)
+            return null;
+
+        var now = clock.UtcNow;
+        var since = now - policy.RecentlyRequestedGracePeriod;
+
+        try
+        {
+            var history = await requests
+                .GetHistoryAsync(since, cancellationToken)
+                .ConfigureAwait(false);
+
+            return new(history, since, now);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return new(null, since, now);
+        }
+    }
+
+    /// <summary>
+    ///     Correlates the windowed history against the current Sonarr catalog, with the target series under its
+    ///     metadata-resolved identity. The window start is the fetch's <c>since</c>, which ranking also uses as the start
+    ///     of its conflict and unverifiable checks, so the two judge those on the same requests. The snapshot's
+    ///     <c>requests-*</c> findings are never carried forward; this recomputes them.
+    /// </summary>
+    private static SeriesScoringInput WithRequests(
+        SeriesScoringInput input,
+        IReadOnlyList<SonarrSeries> catalog,
+        RequestRead requestRead)
+    {
+        if (requestRead.History is not { } history)
+            return input with
+            {
+                Requests = null,
+            };
+
+        var identities = catalog
+            .Select(other => other.Id == input.Identity.SonarrId
+                ? input.Identity
+                : new SeriesIdentity(other.Id, other.TvdbId, other.TmdbId, other.ImdbId))
+            .ToArray();
+
+        var match = MediaRequestIndex
+            .Build(history, RequestCountingOptions.Default, requestRead.WindowStartUtc, requestRead.AsOfUtc)
+            .ForSeries(input.Identity, identities);
+
+        return input with
+        {
+            Requests = match.Summary,
+            RequestIdentityConflict = match.Conflict,
+        };
+    }
+
     private static DeletionIdentityChangedException IdentityChanged() =>
         new("The Sonarr series identity changed; refresh ranking before deleting.");
+
+    /// <summary>One live request read: the history, or null when the read failed, and the instants it used.</summary>
+    private sealed record RequestRead(SeerrRequestHistory? History, DateTimeOffset WindowStartUtc, DateTimeOffset AsOfUtc);
 }

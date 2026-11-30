@@ -1,3 +1,6 @@
+using Cleanarr.Seerr;
+using Cleanarr.Seerr.Models;
+using Cleanarr.Application.Tests.Requests;
 using Cleanarr.Application.Deletion;
 using Cleanarr.Application.Protection;
 using Cleanarr.Application.Radarr;
@@ -474,6 +477,147 @@ public sealed class RadarrMovieManagementServiceTests
         Assert.True(entry.DeleteRequestSent);
     }
 
+    [Fact]
+    public async Task Seerr_ARequestMadeAfterTheRanking_RefusesDeletion()
+    {
+        // The ranking saw no requests (the snapshot carries none); a request arrives one day before the delete.
+        var harness = SeerrHarness();
+        harness.Seerr.Requests.Add(FakeSeerrRequestHistoryProvider.Movie(1, 603, Now.AddDays(-1)));
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(exception.Reasons,
+            reason => reason.StartsWith($"{ProtectionReason.RecentlyRequested}: Requested in Seerr on 2025-12-31",
+                StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [MemberData(nameof(SeerrReadFailures))]
+    public async Task Seerr_RuleOnAndTheReadFails_Refuses(Exception failure)
+    {
+        var harness = SeerrHarness();
+        harness.Seerr.Failure = failure;
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(exception.Reasons,
+            reason => reason.StartsWith($"{ProtectionReason.MissingRequiredData}: Seerr request history is unavailable",
+                StringComparison.Ordinal));
+    }
+
+    public static TheoryData<Exception> SeerrReadFailures() =>
+    [
+        new HttpRequestException("Seerr is unreachable."),
+        new InvalidDataException("Seerr request history was truncated."),
+        new InvalidDataException("The Seerr API key cannot view every request."),
+        new TaskCanceledException("The request timed out."),
+    ];
+
+    [Fact]
+    public async Task Seerr_RuleOnAndSeerrNotConfigured_Refuses()
+    {
+        var harness = SeerrHarness();
+        harness.Seerr.IsConfigured = false;
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(exception.Reasons,
+            reason => reason.StartsWith($"{ProtectionReason.MissingRequiredData}:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Seerr_RuleOffAndSeerrUnreachable_DeletesWithoutCallingSeerr()
+    {
+        var harness = new Harness();
+        harness.Seerr.IsConfigured = true;
+        harness.Seerr.Failure = new HttpRequestException("Seerr is unreachable.");
+
+        await harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
+
+        Assert.Equal([42], harness.Client.DeletedMovieIds);
+        Assert.Empty(harness.Seerr.Calls);
+    }
+
+    [Fact]
+    public async Task Seerr_LatestRequestOutsideTheWindow_DeletesAfterAWindowedRead()
+    {
+        var harness = SeerrHarness();
+        harness.Seerr.Requests.Add(FakeSeerrRequestHistoryProvider.Movie(1, 603, Now.AddDays(-91)));
+        harness.Seerr.Requests.Add(FakeSeerrRequestHistoryProvider.Movie(2, 603, Now.AddDays(-2),
+            SeerrRequestState.Declined));
+
+        await harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
+
+        Assert.Equal([42], harness.Client.DeletedMovieIds);
+        Assert.Equal([Now - TimeSpan.FromDays(90)], harness.Seerr.Calls);
+    }
+
+    [Fact]
+    public async Task Seerr_CallerCancellationDuringTheRead_PropagatesAndIsAuditedAsCancelled()
+    {
+        var harness = SeerrHarness();
+        using var cancellation = new CancellationTokenSource();
+        harness.Seerr.OnRead = cancellation.Cancel;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow, cancellation.Token));
+
+        Assert.Empty(harness.Client.DeletedMovieIds);
+        var audit = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.Failed, audit.Outcome);
+        Assert.Equal(DeletionFailureCategory.Cancelled, audit.FailureCategory);
+        Assert.False(audit.DeleteRequestSent);
+    }
+
+    [Fact]
+    public async Task Seerr_IsReadBeforeTheFinalRadarrRead()
+    {
+        var harness = SeerrHarness();
+        var radarrReadsBeforeSeerr = -1;
+        harness.Seerr.OnRead = () => radarrReadsBeforeSeerr = harness.Client.GetMoviesCalls;
+
+        await harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
+
+        Assert.Equal(0, radarrReadsBeforeSeerr);
+        Assert.Equal(1, harness.Client.GetMoviesCalls);
+    }
+
+    [Fact]
+    public async Task Seerr_RefusalReasons_NeverNameTheRequester()
+    {
+        var harness = SeerrHarness();
+        harness.Seerr.Requests.Add(FakeSeerrRequestHistoryProvider.Movie(1, 603, Now.AddDays(-1), requesterId: 4242));
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.All(exception.Reasons,
+            reason =>
+            {
+                Assert.DoesNotContain("Synthetic Requester", reason, StringComparison.Ordinal);
+                Assert.DoesNotContain("4242", reason, StringComparison.Ordinal);
+            });
+    }
+
+    private static Harness SeerrHarness()
+    {
+        var harness = new Harness();
+        harness.Seerr.IsConfigured = true;
+
+        harness.Policy = harness.Policy with
+        {
+            ProtectRecentlyRequestedMovies = true,
+        };
+
+        return harness;
+    }
+
     private static async Task<DeletionRefusedException> AssertRefusedAsync(Harness harness)
     {
         var exception = await Assert.ThrowsAsync<DeletionRefusedException>(() => harness
@@ -632,6 +776,8 @@ public sealed class RadarrMovieManagementServiceTests
         /// <summary>Shared by every service this harness creates, as the singleton is in the application.</summary>
         public DeletionTargetLocks Locks { get; } = new();
 
+        public FakeSeerrRequestHistoryProvider Seerr { get; } = new();
+
         public RadarrMovieManagementService CreateService() =>
             new(Client,
                 new FakeSnapshotStore(Snapshots),
@@ -641,6 +787,7 @@ public sealed class RadarrMovieManagementServiceTests
                 Metadata,
                 new EligibilityEvaluator(),
                 new MovieProtectionEvaluator(new ProtectionEvaluator()),
+                Seerr,
                 new FrozenClock(Now),
                 new DeletionAuditor(Audit,
                     new AllowingDeletionSessionGate(),
@@ -668,8 +815,14 @@ public sealed class RadarrMovieManagementServiceTests
         public Task<RadarrSystemStatus> GetSystemStatusAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public Task<RadarrMovie[]> GetMoviesAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(Movies.ToArray());
+        public int GetMoviesCalls { get; private set; }
+
+        public Task<RadarrMovie[]> GetMoviesAsync(CancellationToken cancellationToken = default)
+        {
+            GetMoviesCalls++;
+
+            return Task.FromResult(Movies.ToArray());
+        }
 
         public Task<RadarrImportListMovie[]> GetImportListMoviesAsync(CancellationToken cancellationToken = default) =>
             ImportListFailure is null

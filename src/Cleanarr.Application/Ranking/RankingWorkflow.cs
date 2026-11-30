@@ -22,7 +22,8 @@ public sealed class RankingWorkflow(
     IStorageRecommendationSelector recommendationSelector,
     IRankingSnapshotStore snapshotStore,
     IRankingRunStore runStore,
-    IRankingProgressReporter progress
+    IRankingProgressReporter progress,
+    ISeerrRequesterDirectory requesterDirectory
 ) : IRankingWorkflow
 {
     public async Task<IReadOnlyList<RankingSnapshot>> RunAsync(CancellationToken cancellationToken = default)
@@ -120,6 +121,19 @@ public sealed class RankingWorkflow(
                     cancellationToken)
                 .ConfigureAwait(false);
 
+            // Only a completed run replaces the requester names, so a failed run never shows mismatched ones.
+            requesterDirectory.Replace(SeerrRequestLibrary.Movies,
+                runId,
+                gathered
+                    .Candidates
+                    .Where(candidate => candidate.Input?.Requests is { RequestCount: > 0 })
+                    .Select(candidate => new SeerrRequestDisplay(SeerrRequestLibrary.Movies,
+                        candidate.Input!.Identity.TmdbId,
+                        candidate.Input.Requests!.LatestRequestedUtc!.Value,
+                        candidate.Input.Requests.RequestCount,
+                        candidate.LatestRequester?.DisplayName,
+                        candidate.LatestRequester?.Id)));
+
             activity?.SetStatus(ActivityStatusCode.Ok);
 
             return snapshots;
@@ -189,6 +203,10 @@ public sealed class RankingWorkflow(
                 ? input.File.FileSizeBytes
                 : null,
             LastWatchedUtc = input.Watch?.LastWatchedUtc,
+            Requests = input.Requests,
+            SeerrLatestRequesterId = input.Requests is { RequestCount: > 0 }
+                ? candidate.LatestRequester?.Id
+                : null,
             DistinctViewersInLookback = input.Watch?.DistinctViewersInLookback,
             SourceDataTimestamps = candidate.SourceDataTimestamps,
             PolicyVersion = policy.PolicyVersion,
