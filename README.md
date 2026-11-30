@@ -11,7 +11,8 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 
 > [!WARNING]
 > Cleanarr requires a single-admin login, and it still must not be exposed to the internet. It can delete media, and on
-> plain HTTP, including on a LAN, the password and session cookie travel in clear.
+> plain HTTP, including on a LAN, the password and session cookie travel in clear. A TLS reverse proxy encrypts the
+> browser's side of that on the LAN; the proxy's own hop to Cleanarr stays HTTP. It does not make internet exposure safe.
 
 ## Current capabilities
 
@@ -241,7 +242,8 @@ Docker port mapping needs no entry. Matching is case-insensitive. Your value rep
 #### Behind a reverse proxy
 
 One TLS-terminating proxy on your LAN is supported, with Cleanarr at the root of a dedicated host name, not a sub-path
-such as `/cleanarr`. This does not make internet exposure safe.
+such as `/cleanarr`. This does not make internet exposure safe. [Run behind a TLS reverse proxy](#run-behind-a-tls-reverse-proxy)
+has sample Caddy, nginx and Compose configurations and troubleshooting; these are the settings it relies on.
 
 - The proxy must pass the `Host` header exactly as the browser sent it, including any non-default port, set
   `X-Forwarded-Proto`, and pass WebSocket upgrades through. Otherwise requests get a `400` response, or the live
@@ -302,6 +304,7 @@ The application reads these configuration sections:
 | `Ranking:TvDebugItemLimit` | Independent Development-only limit on the first Sonarr series ranked; unset by default |
 | `Storage:Path` | Existing movie media directory; free space is measured on the volume that holds it |
 | `Storage:TvPath` | Separate TV media directory; unset by default, withholding TV storage previews until configured |
+| `Storage:Volumes`, `Storage:PathMappings`, `Storage:MeasurementTimeout` | Several storage volumes, not usable yet: they are validated at startup, but every storage preview is withheld (see below) |
 | `Auth`, `AllowedHosts` | Admin login and allowed host names; see [First run](#first-run-set-up-the-admin-login) |
 | `ConnectionStrings:Cleanarr` | SQLite connection string; defaults to `Data Source=cleanarr.db` |
 | `Telemetry:Enabled` | Optional OpenTelemetry export switch; export is also enabled when an OTLP endpoint is configured |
@@ -345,7 +348,11 @@ When a library's storage path is blank, missing, unmounted, or cannot be measure
 recommendations are withheld. A movie ranking run records the failed measurement as a `Storage` source failure.
 Set `Storage:TvPath` explicitly; it does not fall back to the movie path. The two paths may point to the same volume, but
 their previews must not be added together. Each library currently uses one configured measurement volume; automatic
-multi-volume allocation is not supported. EF Core migrations are applied automatically at startup.
+multi-volume allocation is not supported. The `Storage:Volumes` and `Storage:PathMappings` settings for several volumes
+are accepted and checked at startup, and cannot be combined with `Storage:Path` or `Storage:TvPath`. While they are
+set, both ranking pages withhold every storage recommendation with "Per-volume storage recommendations are not
+available in this version.", so keep using the single paths for now. EF Core migrations are applied automatically at
+startup.
 
 In the Development environment, set `Ranking:DebugItemLimit` to a positive integer to rank only that many movies while
 testing. The limit is applied before TMDb enrichment and is ignored in other environments.
@@ -428,7 +435,7 @@ image. For a supported, hardened setup, use the Compose sample below.
 
 [`deploy/compose/`](deploy/compose) holds a sample Compose definition for a Linux x64 Docker host on your LAN. It needs
 Docker Compose 2.24 or later. The sample is plain HTTP: never expose it to the internet. For HTTPS, put it behind a TLS
-reverse proxy on the LAN, as described in [Behind a reverse proxy](#behind-a-reverse-proxy).
+reverse proxy on the LAN, as described in [Run behind a TLS reverse proxy](#run-behind-a-tls-reverse-proxy).
 
 The sample's two environment files do different jobs:
 
@@ -495,6 +502,157 @@ Operations and limitations:
 - The images are x64 only.
 - Environment variables, including the password hash and API keys, are visible to anyone who can run `docker inspect`.
   Docker access is already root-equivalent on the host. Keep `cleanarr.env` at mode 600, owned by the deploying user.
+
+### Run behind a TLS reverse proxy
+
+To use HTTPS on your LAN, put one TLS-terminating reverse proxy in front of Cleanarr. It does not make internet exposure
+safe: never publish Cleanarr or its proxy to the internet.
+
+TLS covers only the connection from the browser to the proxy. The hop from the proxy to Cleanarr is still plain HTTP,
+carrying the password and session cookie in clear. Keep that hop off the shared network: run the proxy on the same
+machine as Cleanarr, or on the same Compose network as in the sample below. If the proxy must run on another machine,
+the HTTP hop crosses your LAN, so restrict it to the proxy as described below and treat that link as trusted.
+
+Supported setup:
+
+- One proxy hop, on your LAN. Chains of proxies are not supported.
+- Cleanarr at the root of a dedicated host name, such as `cleanarr.home.example`. Sub-paths such as `/cleanarr` are not
+  supported, and HSTS (below) applies to the whole host name.
+
+The proxy must:
+
+- pass the `Host` header exactly as the browser sent it, including any non-default port;
+- set `X-Forwarded-Proto`, overwriting anything the client sent;
+- pass WebSocket upgrades through, because the live connection is a WebSocket;
+- allow long idle connections, an hour or more, so open pages are not dropped.
+
+Cleanarr settings, in `cleanarr.env` or your configuration provider:
+
+```text
+AllowedHosts=cleanarr.home.example
+ReverseProxy__TrustedProxies=192.0.2.20
+Auth__RequireSecureCookie=true
+```
+
+- `AllowedHosts` lists the name in the browser's address bar.
+- `ReverseProxy__TrustedProxies` is the proxy's own address, as Cleanarr sees the connection. The details are in
+  [Behind a reverse proxy](#behind-a-reverse-proxy).
+- `Auth__RequireSecureCookie=true` keeps the cookies `Secure` even if the proxy stops sending `X-Forwarded-Proto`.
+
+Close the direct path, so plain HTTP from other devices cannot bypass the proxy:
+
+- **Proxy on the same machine or Compose network:** stop publishing Cleanarr's own port, or bind it to loopback.
+- **Proxy on another machine:** Cleanarr's port must stay reachable from the proxy, so publish it on the Cleanarr host's
+  LAN address and allow only the proxy's address to connect, with a firewall rule on that host. Docker-published ports
+  bypass ufw and firewalld rules, so for a container put the rule in Docker's `DOCKER-USER` chain, or in your router or
+  switch.
+
+With `RequireSecureCookie` on, signing in over a direct HTTP path loops back to the sign-in page anyway.
+
+#### Caddy
+
+Caddy passes `Host` through, sets `X-Forwarded-Proto`, proxies WebSockets, and redirects HTTP to HTTPS, all by default.
+
+```caddyfile
+cleanarr.home.example {
+	# Certificates from Caddy's local certificate authority. Install its root certificate on your devices,
+	# or use your own internal CA or a DNS-01 certificate.
+	tls internal
+	reverse_proxy 192.0.2.50:8080
+}
+```
+
+With Caddy on `192.0.2.20` and Cleanarr on `192.0.2.50`, set `ReverseProxy__TrustedProxies=192.0.2.20`.
+
+#### nginx
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    # LAN only: bind 80 and 443 to the proxy's LAN address (listen 192.0.2.20:80); never expose them to the internet.
+    listen 80;
+    server_name cleanarr.home.example;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name cleanarr.home.example;
+
+    ssl_certificate     /etc/nginx/tls/cleanarr.crt;
+    ssl_certificate_key /etc/nginx/tls/cleanarr.key;
+
+    location / {
+        proxy_pass http://192.0.2.50:8080;
+        proxy_http_version 1.1;
+
+        # Host exactly as the browser sent it, port included. $host would drop a non-default port
+        # and the live connection would get a 403.
+        proxy_set_header Host $http_host;
+
+        # Overwrites anything the client sent. Cleanarr ignores X-Forwarded-For and X-Forwarded-Host.
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # Blazor's live connection is a WebSocket.
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+    }
+}
+```
+
+Other proxies need the same four things. HAProxy, for example, needs
+`http-request set-header X-Forwarded-Proto https if { ssl_fc }`.
+
+#### Same machine, no containers
+
+Bind Cleanarr to loopback only, for example `ASPNETCORE_URLS=http://127.0.0.1:5000`, and proxy to it. Set
+`ReverseProxy__TrustedProxies=127.0.0.1;::1`, because a proxy that resolves `localhost` may connect over `::1`. This
+closes the direct path by construction.
+
+#### With the Compose sample
+
+[`deploy/compose/compose.proxy.yaml`](deploy/compose/compose.proxy.yaml) adds a Caddy proxy to the Compose sample:
+
+1. Copy `Caddyfile.example` to `Caddyfile` and put your host name in it.
+2. In `cleanarr.env`, set `AllowedHosts` to that host name, `ReverseProxy__TrustedProxies=172.30.0.10`, and
+   `Auth__RequireSecureCookie=true`.
+3. Set `CLEANARR_BIND_ADDRESS` in `.env` to this host's LAN address. The proxy publishes ports 80 and 443 there.
+4. Run `docker compose -f compose.yaml -f compose.proxy.yaml up -d`.
+
+The override puts both services on a network with a fixed subnet and gives the proxy the fixed address `172.30.0.10`,
+so Cleanarr trusts exactly that one address. It also stops publishing Cleanarr's own port (`ports: !reset []`), so the
+proxy is the only way in. Caddy keeps its certificates in the `caddy-data` volume. Install Caddy's root certificate on
+your devices: `docker compose -f compose.yaml -f compose.proxy.yaml exec proxy cat /data/caddy/pki/authorities/local/root.crt`.
+
+#### Troubleshooting
+
+- **`400 Bad Request`:** the host name is not in `AllowedHosts`, or the proxy changed the `Host` header.
+- **The page loads but stays disconnected, and the browser shows a `403` for `/_blazor`:** the proxy dropped or added a
+  port in `Host`. With nginx, use `proxy_set_header Host $http_host;`, not `$host`. A proxy that adds `:443` causes it
+  too.
+- **Signing in returns to the sign-in page with no error:** the browser is on plain HTTP while `RequireSecureCookie` is
+  on, or the proxy is not sending `X-Forwarded-Proto` and `ReverseProxy__TrustedProxies` does not match the address it
+  connects from.
+- **Open pages drop their connection after a minute or so:** the proxy does not pass WebSocket upgrades, or its idle
+  timeout is too short.
+- **Cleanarr refuses to start and names `ForwardedHeaders_Enabled`:** remove `ASPNETCORE_FORWARDEDHEADERS_ENABLED` or
+  `DOTNET_FORWARDEDHEADERS_ENABLED` and use `ReverseProxy__TrustedProxies`.
+
+#### Check your setup
+
+1. Sign in over `https://`. In the browser's developer tools, the `.Cleanarr.Session` cookie shows `Secure`.
+2. The live connection is `wss://` with status `101`, and the ranking pages update interactively.
+3. While signed in, open `/login`: you land on `/` over `https://`, never `http://`.
+4. After five wrong passwords within a minute, the next attempt shows "Too many attempts". Another device through the
+   same proxy is throttled too: behind a proxy every device shares the proxy's address.
+5. Sign out on one device. Another device returns to the sign-in page within about 30 seconds.
 
 ## Browser E2E tests
 

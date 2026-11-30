@@ -17,22 +17,7 @@ Every roadmap item must keep these existing guarantees:
 - Movies and TV keep independent policies, protections, identities, and storage previews.
 - New cleanup behavior defaults to preview only.
 
-## Near term: deployment and data
-
-### 2. Running behind a TLS reverse proxy
-
-**Today:** `ReverseProxy:TrustedProxies` trusts `X-Forwarded-Proto`, and nothing else, from the listed proxy addresses,
-so secure cookies and the scheme are correct behind a TLS proxy. Login throttling stays keyed on the connection address.
-The README covers the settings briefly; full LAN proxy documentation with sample configurations is still planned.
-Cleanarr must not be exposed to the internet.
-
-**Planned:**
-
-- Documentation for a LAN deployment behind a TLS proxy, with sample Caddy and nginx configurations, extending the
-  Compose sample in `deploy/compose/` with an optional proxy service on a shared network.
-
-**Not planned:** internet exposure. The single-admin login is not designed for an untrusted network, and this item does
-not change that.
+## Near term: data
 
 ### 3. Seerr request history
 
@@ -126,8 +111,8 @@ same volume.
 ## Not planned
 
 - **Additional users, roles, or viewer accounts.** Cleanarr has one admin login by design.
-- **Internet exposure.** The single-admin login is not designed for an untrusted network; see the warning in
-  [`README.md`](README.md) and "Running behind a TLS reverse proxy" above.
+- **Internet exposure.** The single-admin login is not designed for an untrusted network, and a TLS reverse proxy on
+  the LAN does not change that. See the warning in [`README.md`](README.md).
 
 ## Changing this roadmap
 

@@ -27,7 +27,11 @@ public sealed record StorageRecommendationOutcome
 
     public StorageRecommendationSet? Recommendations { get; private init; }
 
-    /// <summary>Why recommendations were withheld for an outdated ranking; null for every other status.</summary>
+    /// <summary>
+    ///     Why recommendations were withheld: always set for an outdated ranking, set for
+    ///     <see cref="StorageMeasurementStatus.Unavailable" /> only when a reason was given, and null for every other
+    ///     status.
+    /// </summary>
     public string? WithheldReason { get; private init; }
 
     public static StorageRecommendationOutcome RankingOutdated(string reason) =>
@@ -52,6 +56,17 @@ public sealed record StorageRecommendationOutcome
         {
             MeasurementStatus = StorageMeasurementStatus.Unavailable,
             Recommendations = null,
+        };
+
+    /// <summary>Unavailable for a stated reason, such as a storage layout this version cannot recommend from.</summary>
+    public static StorageRecommendationOutcome Unavailable(string reason) =>
+        new()
+        {
+            MeasurementStatus = StorageMeasurementStatus.Unavailable,
+            Recommendations = null,
+            WithheldReason = !string.IsNullOrWhiteSpace(reason)
+                ? reason
+                : throw new ArgumentException("A reason is required to withhold recommendations.", nameof(reason)),
         };
 
     public static StorageRecommendationOutcome Stale() =>

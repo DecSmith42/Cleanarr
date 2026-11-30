@@ -108,14 +108,25 @@ public interface ITvStorageRecommendationWorkflow
 public sealed class TvStorageRecommendationWorkflow(
     ITvStorageMeasurementProvider storage,
     ITvProtectionStore protections,
-    IClock clock
+    IClock clock,
+    StorageLayout storageLayout
 ) : ITvStorageRecommendationWorkflow
 {
+    /// <summary>A workflow for the legacy single-path layout.</summary>
+    public TvStorageRecommendationWorkflow(
+        ITvStorageMeasurementProvider storage,
+        ITvProtectionStore protections,
+        IClock clock) : this(storage, protections, clock, StorageLayout.Empty) { }
+
     public async Task<TvStorageRecommendation> RecommendAsync(
         IReadOnlyList<TvRankingItem> snapshots,
         TvPolicySettings policy,
         CancellationToken cancellationToken = default)
     {
+        // Fail closed: volume mode has no single figure to recommend against until per-volume recommendations exist.
+        if (!storageLayout.IsLegacy)
+            return Unavailable(StorageVolumeMode.RecommendationsUnavailableReason);
+
         StorageMeasurement? measurement;
 
         try

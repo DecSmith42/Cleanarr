@@ -1,0 +1,47 @@
+# Optional override: put Cleanarr behind a Caddy TLS reverse proxy on your LAN. Use it on top of compose.yaml:
+#
+#   docker compose -f compose.yaml -f compose.proxy.yaml up -d
+#
+# Read the README section "Run behind a TLS reverse proxy" first. In short:
+#   - Copy Caddyfile.example to Caddyfile and set your host name in it.
+#   - In cleanarr.env, set AllowedHosts to that host name, ReverseProxy__TrustedProxies=172.30.0.10 (the proxy's fixed
+#     address below), and Auth__RequireSecureCookie=true.
+#   - Set CLEANARR_BIND_ADDRESS in .env to this host's LAN address so other machines can reach the proxy.
+#   - TLS does not change the rule: never expose Cleanarr, or this proxy, to the internet.
+
+services:
+  cleanarr:
+    # Stop publishing Cleanarr's own port, so plain HTTP can never bypass the proxy. Needs Compose 2.24 or later.
+    ports: !reset []
+    networks: [proxy]
+
+  proxy:
+    image: caddy:2.10
+    restart: unless-stopped
+    ports:
+      # LAN only. Docker-published ports bypass host firewalls such as ufw, so do not use 0.0.0.0 on a host with a
+      # public address. Never expose this to the internet.
+      - "${CLEANARR_BIND_ADDRESS:-127.0.0.1}:80:80"
+      - "${CLEANARR_BIND_ADDRESS:-127.0.0.1}:443:443"
+    volumes:
+      - type: bind
+        source: ./Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind:
+          create_host_path: false
+      - caddy-data:/data
+    networks:
+      proxy:
+        # Fixed, so ReverseProxy__TrustedProxies can trust this one address rather than the whole network.
+        ipv4_address: 172.30.0.10
+
+networks:
+  proxy:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  # Caddy's certificates and its local certificate authority. Keep it, or browsers see a new authority on every start.
+  caddy-data:

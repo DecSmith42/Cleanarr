@@ -1,7 +1,7 @@
 # Design: running behind a TLS reverse proxy (roadmap item 2)
 
-Status: PR 1 and PR 2 shipped; PR 3 (the full proxy documentation) is not done yet. This is an implementation design for
-[`ROADMAP.md`](../../ROADMAP.md) item 2. It describes the code, tests, and documentation changes. It is not user
+Status: shipped. PRs 1-3 are implemented; kept as an architecture record. This was the implementation design for
+[`ROADMAP.md`](../../ROADMAP.md) item 2, now removed from the roadmap. It describes the code, tests, and documentation changes. It is not user
 documentation. Section 2 describes the code as it was before these PRs.
 
 ## 1. Goal and scope
