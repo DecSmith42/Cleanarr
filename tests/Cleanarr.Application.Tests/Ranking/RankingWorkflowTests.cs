@@ -1,3 +1,6 @@
+using Cleanarr.Application.Correlation;
+using Cleanarr.Domain.Movies;
+using Cleanarr.Domain.Requests;
 using Cleanarr.Application.Requests;
 using Cleanarr.Application.Protection;
 using Cleanarr.Application.Ranking;
@@ -127,14 +130,105 @@ public sealed class RankingWorkflowTests
         Assert.False(runStore.CompleteRunCalled);
     }
 
+    [Fact]
+    public async Task RunAsync_CopiesSeerrRequestsToSnapshotsAndFillsTheDirectoryOnCompletion()
+    {
+        var snapshotStore = new RecordingSnapshotStore();
+        var directory = new SeerrRequesterDirectory();
+
+        var workflow = CreateWorkflow(new FakeMeasurementProvider(null),
+            snapshotStore,
+            new RecordingRunStore(),
+            new FakeInputGatherer([
+                Candidate(603, new(2, Now.AddDays(-3), Now), new(9, "Synthetic Requester A")),
+                Candidate(604, new(0, null, Now), null),
+                Candidate(605, null, null),
+            ]),
+            directory);
+
+        var snapshots = await workflow.RunAsync();
+
+        Assert.Equal(new RequestHistorySummary(2, Now.AddDays(-3), Now), snapshots[0].Requests);
+        Assert.Equal(9, snapshots[0].SeerrLatestRequesterId);
+        Assert.Equal(0, snapshots[1].Requests!.RequestCount);
+        Assert.Null(snapshots[1].SeerrLatestRequesterId);
+        Assert.Null(snapshots[2].Requests);
+        Assert.Same(snapshots, snapshotStore.Snapshots);
+
+        var runId = snapshots[0].RunId;
+
+        Assert.Equal(new SeerrRequestDisplay(SeerrRequestLibrary.Movies, 603, Now.AddDays(-3), 2, "Synthetic Requester A", 9),
+            directory.Find(SeerrRequestLibrary.Movies, runId, 603));
+
+        Assert.Null(directory.Find(SeerrRequestLibrary.Movies, runId, 604));
+        Assert.Null(directory.Find(SeerrRequestLibrary.Tv, runId, 603));
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenTheRunFails_LeavesTheDirectoryUnchanged()
+    {
+        var directory = new SeerrRequesterDirectory();
+        var previousRun = Guid.NewGuid();
+        directory.Replace(SeerrRequestLibrary.Movies, previousRun, [new(SeerrRequestLibrary.Movies, 603, Now, 1, null, 1)]);
+
+        var workflow = CreateWorkflow(new FakeMeasurementProvider(null),
+            new RecordingSnapshotStore(),
+            new RecordingRunStore
+            {
+                ThrowOnComplete = true,
+            },
+            new FakeInputGatherer([Candidate(603, new(1, Now.AddDays(-1), Now), new(2, null))]),
+            directory);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => workflow.RunAsync());
+
+        Assert.NotNull(directory.Find(SeerrRequestLibrary.Movies, previousRun, 603));
+    }
+
+    private static RankingCandidate Candidate(int tmdbId, RequestHistorySummary? requests, SeerrRequester? requester)
+    {
+        var identity = new MovieIdentity
+        {
+            TmdbId = tmdbId,
+        };
+
+        return new()
+        {
+            Correlation = MovieIdentityCorrelation.Resolved(new()
+                {
+                    Source = MovieSource.Radarr,
+                    SourceId = tmdbId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                },
+                identity,
+                CorrelationConfidence.Confirmed,
+                Now),
+            MovieTitle = "Synthetic movie",
+            ReleaseYear = 2000,
+            Input = new()
+            {
+                Identity = identity,
+                Release = new(),
+                File = new()
+                {
+                    HasFile = false,
+                },
+                Requests = requests,
+            },
+            SourceDataTimestamps = new Dictionary<string, DateTimeOffset?>(),
+            LatestRequester = requester,
+        };
+    }
+
     private static RankingWorkflow CreateWorkflow(
         IStorageMeasurementProvider measurementProvider,
         IRankingSnapshotStore snapshotStore,
-        IRankingRunStore runStore) =>
+        IRankingRunStore runStore,
+        IRankingInputGatherer? gatherer = null,
+        ISeerrRequesterDirectory? directory = null) =>
         new(new FrozenClock(Now),
             new FakePolicyStore(),
             new FakeProtectionRuleStore(),
-            new FakeInputGatherer(),
+            gatherer ?? new FakeInputGatherer(),
             new EligibilityEvaluator(),
             new MovieProtectionEvaluator(new ProtectionEvaluator()),
             new ScoreAggregator([]),
@@ -143,7 +237,7 @@ public sealed class RankingWorkflowTests
             snapshotStore,
             runStore,
             new RankingProgressTracker(),
-            new SeerrRequesterDirectory());
+            directory ?? new SeerrRequesterDirectory());
 
     private sealed class FakePolicyStore : IScoringPolicyStore
     {
@@ -185,7 +279,7 @@ public sealed class RankingWorkflowTests
             throw new NotSupportedException();
     }
 
-    private sealed class FakeInputGatherer : IRankingInputGatherer
+    private sealed class FakeInputGatherer(IReadOnlyList<RankingCandidate>? candidates = null) : IRankingInputGatherer
     {
         public Task<RankingInputGatheringResult> GatherAsync(
             ScoringPolicyContext policy,
@@ -194,7 +288,7 @@ public sealed class RankingWorkflowTests
             Task.FromResult(new RankingInputGatheringResult
             {
                 InventoryAvailable = true,
-                Candidates = [],
+                Candidates = candidates ?? [],
                 Failures = [TautulliFailure],
             });
     }
@@ -215,12 +309,15 @@ public sealed class RankingWorkflowTests
     {
         public bool Saved { get; private set; }
 
+        public IReadOnlyList<RankingSnapshot> Snapshots { get; private set; } = [];
+
         public Task SaveAsync(
             Guid runId,
             IReadOnlyList<RankingSnapshot> snapshots,
             CancellationToken cancellationToken = default)
         {
             Saved = true;
+            Snapshots = snapshots;
 
             return Task.CompletedTask;
         }
@@ -237,6 +334,8 @@ public sealed class RankingWorkflowTests
     private sealed class RecordingRunStore : IRankingRunStore
     {
         public bool CompleteRunCalled { get; private set; }
+
+        public bool ThrowOnComplete { get; init; }
 
         public bool FailRunCalled { get; private set; }
 
@@ -267,6 +366,9 @@ public sealed class RankingWorkflowTests
             IReadOnlyList<RankingRunSourceFailure>? failures = null,
             CancellationToken cancellationToken = default)
         {
+            if (ThrowOnComplete)
+                throw new InvalidOperationException("Synthetic run-store failure.");
+
             CompleteRunCalled = true;
             StorageFreeBytes = storageFreeBytes;
             StorageTotalBytes = storageTotalBytes;
