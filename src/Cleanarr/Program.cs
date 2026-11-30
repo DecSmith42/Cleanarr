@@ -83,8 +83,12 @@ builder.Services.AddCleanarrApplication(options =>
 var app = builder.Build();
 
 app.EnsureCleanarrHostFiltering();
+app.EnsureCleanarrForwardedHeaders();
 
 await app.Services.MigrateDatabaseAsync();
+
+// First, so HSTS, HTTPS redirection, cookies and re-executed error pages all see the forwarded scheme.
+app.UseCleanarrForwardedHeaders();
 
 if (!app.Environment.IsDevelopment())
 {

@@ -57,6 +57,9 @@ public static class CleanarrE2EHostFactory
         builder.Configuration[CleanarrAuthConfiguration.PasswordHashKey] = AdminPasswordHash.Hash(adminPassword);
         builder.Configuration[CleanarrAuthConfiguration.AllowedHostsKey] = "127.0.0.1";
 
+        if (options.TrustedProxies is not null)
+            builder.Configuration[CleanarrReverseProxyConfiguration.TrustedProxiesKey] = options.TrustedProxies;
+
         if (options.TimeProvider is not null)
             builder.Services.AddSingleton(options.TimeProvider);
 
@@ -100,12 +103,14 @@ public static class CleanarrE2EHostFactory
         var app = builder.Build();
 
         app.EnsureCleanarrHostFiltering();
+        app.EnsureCleanarrForwardedHeaders();
 
         await app
             .Services
             .MigrateDatabaseAsync(cancellationToken)
             .ConfigureAwait(false);
 
+        app.UseCleanarrForwardedHeaders();
         app.UseExceptionHandler("/Error", true);
         app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
         app.UseCleanarrAuthentication();

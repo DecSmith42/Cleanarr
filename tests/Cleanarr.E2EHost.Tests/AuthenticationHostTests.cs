@@ -808,11 +808,13 @@ public sealed partial class AuthenticationHostTests
         CleanarrE2EHost host,
         CookieContainer cookies,
         string connectionToken,
-        string? origin)
+        string? origin,
+        Action<ClientWebSocketOptions>? configure = null)
     {
         using var socket = new ClientWebSocket();
         socket.Options.CollectHttpResponseDetails = true;
         socket.Options.Cookies = cookies;
+        configure?.Invoke(socket.Options);
 
         if (origin is not null)
             socket.Options.SetRequestHeader("Origin", origin);
@@ -838,17 +840,27 @@ public sealed partial class AuthenticationHostTests
     [GeneratedRegex("<input[^>]*name=\"__RequestVerificationToken\"[^>]*value=\"(?<token>[^\"]+)\"")]
     private static partial Regex AntiforgeryField();
 
-    /// <summary>A cookie-keeping client that never follows redirects.</summary>
+    /// <summary>
+    ///     A cookie-keeping client that never follows redirects. With <c>forwardedHttps</c>, it acts as the
+    ///     browser behind a TLS proxy: every request carries <c>X-Forwarded-Proto: https</c>, and cookies are kept by
+    ///     <see cref="ForwardedCookies" />, because <see cref="CookieContainer" /> never sends a <c>Secure</c> cookie
+    ///     back over <c>http://</c>.
+    /// </summary>
     private sealed class TestClient : IDisposable
     {
-        public TestClient(CleanarrE2EHost host)
+        public TestClient(CleanarrE2EHost host, bool forwardedHttps = false)
         {
-            Http = new(new SocketsHttpHandler
+            var transport = new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
                 CookieContainer = Cookies,
-                UseCookies = true,
-            })
+                UseCookies = !forwardedHttps,
+            };
+
+            if (forwardedHttps)
+                ForwardedCookies = new(transport);
+
+            Http = new(ForwardedCookies ?? (HttpMessageHandler)transport)
             {
                 BaseAddress = host.BaseAddress,
             };
@@ -856,14 +868,17 @@ public sealed partial class AuthenticationHostTests
 
         public CookieContainer Cookies { get; } = new();
 
+        /// <summary>The hand-kept cookies of a forwarded client; null for a direct one.</summary>
+        public ForwardedCookieHandler? ForwardedCookies { get; }
+
         public HttpClient Http { get; }
 
         public void Dispose() =>
             Http.Dispose();
 
-        public static async Task<TestClient> SignedInAsync(CleanarrE2EHost host)
+        public static async Task<TestClient> SignedInAsync(CleanarrE2EHost host, bool forwardedHttps = false)
         {
-            var client = new TestClient(host);
+            var client = new TestClient(host, forwardedHttps);
 
             using var response = await client.PostLoginAsync(host.AdminUsername, host.AdminPassword);
 

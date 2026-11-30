@@ -20,8 +20,8 @@ These exist today and are independent of any roadmap item:
 
 1. Setting `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` (or `DOTNET_FORWARDEDHEADERS_ENABLED`, or the
    `ForwardedHeaders_Enabled` config key) makes ASP.NET Core trust `X-Forwarded-For` from any client, which rekeys
-   `LoginRateLimiter` per forged address. Nothing refuses it. Fixed by design 02 PR 2; could be split out earlier as a
-   startup refusal.
+   `LoginRateLimiter` per forged address. Fixed by design 02 PR 2: `CleanarrReverseProxyConfiguration.Validate` refuses
+   all three forms at startup.
 2. Fixed by design 02 PR 1: a signed-in user opening `/login` got an absolute `Location` from `Login.razor`
    (`NavigateTo` during static rendering), and `AuthenticationHostTests.Location()` hid it by folding same-host absolute
    URLs into paths. `SignedInLoginRedirectMiddleware` now redirects with a relative path, and `Location()` fails on any
@@ -160,7 +160,7 @@ and 06 both follow this.
 2. Done: 02 PR 1, relative login redirect.
 3. Done: 04 PR 0, list-tag guidance and the item-4 "closed for now" wording (docs only).
 4. Done: 08 PR 1, extract shared revalidators and add `DeletionTargetLocks` and `ILiveDeletionAttempts` (X1, X4, X5).
-5. 02 PR 2: trusted-proxy scheme and the forwarded-headers refusal.
+5. Done: 02 PR 2, trusted-proxy scheme and the forwarded-headers refusal.
 6. 01 PR 2 smoke test, then 01 PR 3 container root-mount guard.
 7. 01 PR 4 Compose sample (ships item 1), then 02 PR 3 proxy docs.
 8. 03 PRs 1-4 (Seerr). 04 PRs 1-3 are dropped while item 4 is closed (see Owner decisions); if they return, they run
