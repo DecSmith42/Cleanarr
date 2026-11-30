@@ -113,14 +113,19 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
 - `StorageRecommendationWorkflow` withholds recommendations when storage data is missing or stale, or when the volume
   cannot be measured. It never turns missing data into permission to clean up. A measurement failure is recorded on the
   movie ranking run as a `Storage` source failure; it does not fail the run or break the ranking page.
-- `FileSystemStorageMeasurementProvider` measures the volume that holds the configured path through
-  `IStorageVolumeSource`. Windows measures the directory itself with `GetDiskFreeSpaceEx`, which covers UNC shares and
+- `StorageVolumeMeasurer` measures the volume that holds a configured path through `IStorageVolumeSource`;
+  `FileSystemStorageMeasurementProvider` and the TV provider call it for their one path. Windows measures the directory itself with `GetDiskFreeSpaceEx`, which covers UNC shares and
   mounted folders. Other hosts resolve symbolic links and pick the longest whole-segment mount-point prefix. Never
   measure the path's root, because on Linux and in containers that is always `/`. When
   `IStorageVolumeSource.RefusesRootMount` is true, a path whose longest matching mount point is `/` throws instead of
   being measured. `HostStorageVolumeSource` sets it when not on Windows and `DOTNET_RUNNING_IN_CONTAINER` is `true`
   (read once, at construction), because a container's root is never the media volume. It has no configuration switch;
-  bare-metal Linux still measures `/`. The TV provider inherits the refusal.
+  bare-metal Linux still measures `/`. The refusal sits in the measurer, so it applies to every path it measures.
+  `IStorageVolumeSource.GetVolumeIdentity` names the filesystem behind a measured target: `win-guid:` from the volume
+  GUID on Windows (`win-unc:` serial and size for network volumes only), `dev:major:minor` from
+  `/proc/self/mountinfo` through `MountInfoParser` on Linux, and null elsewhere. Identity is opaque, never persisted,
+  and only requested by `StorageVolumeMeasurer.Measure`; the single-path providers use `MeasureWithoutIdentity`, so an
+  identity failure cannot fail them. Nothing groups volumes by identity yet.
 - Recommendations remain preview-only. The Radarr and Sonarr management services revalidate stable identities and then,
   immediately before each explicitly confirmed deletion request, re-run the ranking eligibility and protection evaluators
   against current manager data, current rules and policy, and TMDb metadata. Watch activity is not re-aggregated: the

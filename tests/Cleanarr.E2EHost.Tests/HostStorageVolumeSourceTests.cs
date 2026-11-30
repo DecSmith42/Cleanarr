@@ -59,12 +59,100 @@ public sealed class HostStorageVolumeSourceTests
         Assert.Empty(volumes.MeasuredPaths);
     }
 
+    [LinuxFact]
+    public void Measure_OnLinux_TellsTheSharedMemoryMountApartFromTheRootAndMatchesDirectoriesOnIt()
+    {
+        var first = Directory.CreateDirectory(Path.Join(SharedMemoryMount, $"cleanarr-{Guid.NewGuid():N}"));
+        var second = Directory.CreateDirectory(Path.Join(SharedMemoryMount, $"cleanarr-{Guid.NewGuid():N}"));
+
+        try
+        {
+            var volumes = new HostStorageVolumeSource(false);
+            var measurer = new StorageVolumeMeasurer(volumes, new FrozenClock(DateTimeOffset.UnixEpoch));
+
+            var firstIdentity = measurer.Measure(first.FullName).Identity;
+            var rootIdentity = volumes.GetVolumeIdentity("/");
+
+            Assert.NotNull(firstIdentity);
+            Assert.StartsWith("dev:", firstIdentity, StringComparison.Ordinal);
+            Assert.Equal(firstIdentity, measurer.Measure(second.FullName).Identity);
+            Assert.Equal(firstIdentity, volumes.GetVolumeIdentity(SharedMemoryMount));
+            Assert.NotNull(rootIdentity);
+            Assert.NotEqual(rootIdentity, firstIdentity);
+        }
+        finally
+        {
+            first.Delete();
+            second.Delete();
+        }
+    }
+
+    [WindowsFact]
+    public void Measure_OnWindows_GivesTwoDirectoriesOfTheSystemDriveOneVolumeGuidIdentity()
+    {
+        var measurer = new StorageVolumeMeasurer(new HostStorageVolumeSource(),
+            new FrozenClock(DateTimeOffset.UnixEpoch));
+
+        // Both live on the system drive; a temporary directory might not.
+        var system = measurer.Measure(Environment.SystemDirectory).Identity;
+        var windows = measurer.Measure(Environment.GetFolderPath(Environment.SpecialFolder.Windows)).Identity;
+
+        Assert.NotNull(system);
+        Assert.StartsWith("win-guid:", system, StringComparison.Ordinal);
+        Assert.Equal(system, windows);
+    }
+
+    [WindowsFact]
+    public void GetVolumeIdentity_OnWindows_IdentifiesTheVolumeAJunctionPointsAt()
+    {
+        // The test output usually sits on another drive from the system directory, as on a GitHub-hosted runner, which
+        // is what makes following the junction matter.
+        var link = Path.Join(AppContext.BaseDirectory, $"cleanarr-{Guid.NewGuid():N}");
+        var target = Environment.SystemDirectory;
+
+        // A junction needs no elevation, unlike a directory symbolic link.
+        using (var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe")
+               {
+                   ArgumentList = { "/c", "mklink", "/J", link, target },
+                   RedirectStandardOutput = true,
+                   UseShellExecute = false,
+               }))
+        {
+            Assert.NotNull(mklink);
+            mklink.WaitForExit();
+            Assert.Equal(0, mklink.ExitCode);
+        }
+
+        try
+        {
+            var volumes = new HostStorageVolumeSource();
+
+            Assert.Equal(volumes.GetVolumeIdentity(target), volumes.GetVolumeIdentity(link));
+
+            if (!string.Equals(Path.GetPathRoot(link), Path.GetPathRoot(target), StringComparison.OrdinalIgnoreCase))
+                Assert.NotEqual(volumes.GetVolumeIdentity(target), volumes.GetVolumeIdentity(AppContext.BaseDirectory));
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
+    }
+
     private sealed class LinuxFactAttribute : FactAttribute
     {
         public LinuxFactAttribute()
         {
             if (!OperatingSystem.IsLinux())
                 Skip = "Reads the Linux mount table.";
+        }
+    }
+
+    private sealed class WindowsFactAttribute : FactAttribute
+    {
+        public WindowsFactAttribute()
+        {
+            if (!OperatingSystem.IsWindows())
+                Skip = "Reads Windows volume names.";
         }
     }
 
@@ -88,5 +176,7 @@ public sealed class HostStorageVolumeSourceTests
 
             return inner.Measure(path);
         }
+
+        public string? GetVolumeIdentity(string measuredTarget) => inner.GetVolumeIdentity(measuredTarget);
     }
 }
