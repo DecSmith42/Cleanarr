@@ -8,6 +8,7 @@ using Cleanarr.Domain.Protection;
 using Cleanarr.Domain.Ranking;
 using Cleanarr.Domain.Recommendations;
 using Cleanarr.Domain.Scoring;
+using Cleanarr.Domain.Storage;
 using Cleanarr.Domain.Time;
 
 namespace Cleanarr.Application.Tests.Storage;
@@ -425,6 +426,75 @@ public sealed class StorageRecommendationWorkflowTests
         var outcome = await workflow.RecommendAsync();
 
         Assert.Equal(StorageMeasurementStatus.Available, outcome.MeasurementStatus);
+    }
+
+    [Fact]
+    public async Task RecommendAsync_InVolumeMode_IsUnavailableWithoutMeasuringOrSelecting()
+    {
+        var selector = new RecordingSelector();
+
+        // A fresh measurement and snapshots that would otherwise produce a set: volume mode must still withhold.
+        var workflow = new StorageRecommendationWorkflow(
+            new ThrowingMeasurementProvider(new InvalidOperationException("Volume mode must not measure.")),
+            new FakeSnapshotStoreThatThrowsIfCalled(),
+            new FakePolicyProvider(CreatePolicy()),
+            new FakeProtectionRuleStore([]),
+            selector,
+            new FrozenClock(Now),
+            VolumeLayout());
+
+        var latest = await workflow.RecommendAsync();
+        var given = await workflow.RecommendAsync([CreateSnapshot()]);
+
+        foreach (var outcome in new[] { latest, given })
+        {
+            Assert.Equal(StorageMeasurementStatus.Unavailable, outcome.MeasurementStatus);
+            Assert.Null(outcome.Recommendations);
+            Assert.Equal("Per-volume storage recommendations are not available in this version.",
+                outcome.WithheldReason);
+        }
+
+        Assert.Null(selector.ReceivedCandidates);
+    }
+
+    [Fact]
+    public async Task RecommendAsync_WithAnExplicitLegacyLayout_BehavesAsBefore()
+    {
+        var selector = new RecordingSelector();
+
+        var workflow = new StorageRecommendationWorkflow(new FakeMeasurementProvider(FreshMeasurement()),
+            new FakeSnapshotStore([CreateSnapshot()]),
+            new FakePolicyProvider(CreatePolicy()),
+            new FakeProtectionRuleStore([]),
+            selector,
+            new FrozenClock(Now),
+            StorageLayout.Empty);
+
+        var outcome = await workflow.RecommendAsync();
+
+        Assert.Equal(StorageMeasurementStatus.Available, outcome.MeasurementStatus);
+        Assert.Null(outcome.WithheldReason);
+        Assert.NotNull(selector.ReceivedCandidates);
+    }
+
+    [Fact]
+    public void Unavailable_WithoutAReason_HasNoWithheldReason() =>
+        Assert.Null(StorageRecommendationOutcome.Unavailable().WithheldReason);
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void Unavailable_RefusesABlankReason(string reason) =>
+        Assert.Throws<ArgumentException>(() => StorageRecommendationOutcome.Unavailable(reason));
+
+    internal static StorageLayout VolumeLayout()
+    {
+        Assert.True(RemotePathPrefix.TryParse("/remote/movies", out var movies));
+        Assert.True(RemotePathPrefix.TryParse("/remote/tv", out var tv));
+        var disk = StorageVolumeName.Create("disk_a");
+
+        return new([new StorageVolume(disk, "/media/disk_a")],
+            [new StoragePathMapping(StorageSource.Radarr, movies!, disk), new StoragePathMapping(StorageSource.Sonarr, tv!, disk)]);
     }
 
     private static StorageRecommendationWorkflow CreateWorkflow(

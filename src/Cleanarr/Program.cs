@@ -45,23 +45,9 @@ builder.Services.AddCleanarrSeerr(builder.Configuration);
 var connectionString = builder.Configuration.GetConnectionString("Cleanarr") ?? "Data Source=cleanarr.db";
 builder.Services.AddCleanarrPersistence(connectionString);
 
-builder.Services.AddSingleton<IStorageVolumeSource, HostStorageVolumeSource>();
-
-var storagePath = builder.Configuration["Storage:Path"];
-
-if (!string.IsNullOrWhiteSpace(storagePath))
-    builder.Services.AddSingleton<IStorageMeasurementProvider>(services =>
-        new FileSystemStorageMeasurementProvider(storagePath,
-            services.GetRequiredService<IStorageVolumeSource>(),
-            services.GetRequiredService<IClock>()));
-
-var tvStoragePath = builder.Configuration["Storage:TvPath"];
-
-if (!string.IsNullOrWhiteSpace(tvStoragePath))
-    builder.Services.AddSingleton<ITvStorageMeasurementProvider>(services =>
-        new FileSystemTvStorageMeasurementProvider(tvStoragePath,
-            services.GetRequiredService<IStorageVolumeSource>(),
-            services.GetRequiredService<IClock>()));
+// Validates the Storage section and stops startup on a structural error. Must come before AddCleanarrApplication,
+// whose fallback registers a legacy layout.
+var storageWarnings = builder.Services.AddCleanarrStorage(builder.Configuration);
 
 builder.Services.AddCleanarrApplication(options =>
 {
@@ -84,6 +70,9 @@ builder.Services.AddCleanarrApplication(options =>
 });
 
 var app = builder.Build();
+
+foreach (var warning in storageWarnings)
+    app.Logger.LogWarning("Storage configuration: {Warning}", warning);
 
 app.EnsureCleanarrHostFiltering();
 app.EnsureCleanarrForwardedHeaders();

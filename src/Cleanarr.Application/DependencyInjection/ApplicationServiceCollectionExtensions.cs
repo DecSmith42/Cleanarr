@@ -23,6 +23,8 @@ public static class ApplicationServiceCollectionExtensions
         configure?.Invoke(options);
 
         services.TryAddSingleton<IClock, SystemClock>();
+        // A host that registers no layout, such as a test host, is in legacy single-path mode.
+        services.TryAddSingleton(StorageLayout.Empty);
         services.TryAddSingleton<IRankingProgressReporter, RankingProgressTracker>();
         services.TryAddSingleton<ITvRankingProgressReporter, TvRankingProgressTracker>();
         services.TryAddSingleton<ITvStorageMeasurementProvider, NullTvStorageMeasurementProvider>();
