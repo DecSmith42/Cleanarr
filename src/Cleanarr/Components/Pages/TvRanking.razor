@@ -461,7 +461,8 @@
     /// </summary>
     private async Task LoadOverviewAsync()
     {
-        // A copy, because the service reads it off the circuit context while a delete may add to the original.
+        // A defensive copy: the service enumerates the set after its awaits, on a thread-pool thread, while a delete on
+        // the circuit may add to the original.
         var overview = await RankingService.GetOverviewAsync(_deletedSonarrIds.ToHashSet(), _lifetime.Token);
         var protections = await SettingsService.GetActiveProtectionRulesAsync(_lifetime.Token);
 
