@@ -80,6 +80,11 @@ public sealed class EmptyScenarioTests(EmptyScenarioFixture fixture) : ScenarioT
                 await Expect(page.GetByTestId("ranking-latest-run"))
                     .ToContainTextAsync("Completed");
 
+                // Seerr is not configured and the movie request rule is off, so no Seerr failure is recorded.
+                await Expect(page.GetByTestId("ranking-latest-run"))
+                    .Not
+                    .ToContainTextAsync("Seerr");
+
                 var table = page.GetByTestId("ranking-snapshot-table");
 
                 await Expect(table)

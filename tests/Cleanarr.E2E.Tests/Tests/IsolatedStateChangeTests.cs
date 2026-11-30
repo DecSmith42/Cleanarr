@@ -3,6 +3,10 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Cleanarr.E2E.Tests.Infrastructure;
 using Cleanarr.E2EHost;
+using Cleanarr.E2EHost.Fakes;
+using Cleanarr.Radarr;
+using Cleanarr.Seerr;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
 
@@ -435,6 +439,171 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
             });
 
     /// <summary>
+    ///     Design 03 section 6.7: turning the request rule on is a new policy version, recommendations are withheld until
+    ///     the next run, and that run protects the movie requested 10 days earlier, with a dated finding and no requester,
+    ///     while the movie requested 400 days earlier stays rankable and recommended.
+    /// </summary>
+    [Fact]
+    public Task RequestRule_WithholdsRecommendationsUntilTheNextRunThenProtectsTheRecentRequest() =>
+        RunIsolatedWithHostAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.RankingSettings,
+            async (session, host) =>
+            {
+                var page = session.Page;
+
+                await Expect(page.GetByLabel("Request window (days)"))
+                    .ToHaveValueAsync("90");
+
+                var policyVersion = await EnableMovieRequestRuleAsync(page);
+
+                // Seerr is configured on this host, so there is nothing to warn about.
+                await Expect(page.GetByTestId("seerr-not-configured-warning"))
+                    .ToHaveCountAsync(0);
+
+                await session.GotoAsync(AppRoutes.RankingSettings);
+
+                await Expect(page.GetByLabel("Protect movies requested in Seerr"))
+                    .ToBeCheckedAsync();
+
+                await session.GotoAsync(AppRoutes.Ranking);
+
+                await Expect(page.GetByTestId("ranking-recommendations-withheld"))
+                    .ToContainTextAsync("The movie scoring policy changed after the latest ranking.");
+
+                await RunMovieRankingFromThePageAsync(page, host, policyVersion);
+
+                await Expect(page.GetByTestId("ranking-recommendations-withheld"))
+                    .ToHaveCountAsync(0);
+
+                var requested = await Ui.ExpandRankingRowAsync(page, 100_001);
+
+                await Expect(requested)
+                    .ToContainTextAsync("RecentlyRequested: Requested in Seerr on 2024-06-05; protected until " +
+                                        "2024-09-03 (90-day request window).");
+
+                await Expect(requested)
+                    .Not
+                    .ToContainTextAsync("Synthetic Requester");
+
+                var table = page.GetByTestId("ranking-snapshot-table");
+
+                var longAgo = table
+                    .Locator("tr")
+                    .Filter(new()
+                    {
+                        Has = Ui.RankingRowToggle(page, 100_002),
+                    });
+
+                await Expect(Ui.CellsFor(longAgo, "Status"))
+                    .ToHaveTextAsync("Rankable");
+
+                await Expect(Ui.CellsFor(longAgo, "Recommended"))
+                    .ToContainTextAsync("#1");
+            });
+
+    /// <summary>
+    ///     With the rule on and Seerr failing, the next run protects every candidate for missing data, and a confirmed
+    ///     delete is refused and audited as refused.
+    /// </summary>
+    [Fact]
+    public Task RequestRule_WithSeerrFailing_ProtectsEveryCandidateAndRefusesDeletion() =>
+        RunIsolatedWithHostAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.RankingSettings,
+            async (session, host) =>
+            {
+                var page = session.Page;
+
+                Assert
+                    .IsType<FakeSeerrClient>(host.Services.GetRequiredService<ISeerrClient>())
+                    .SetHistoryException(new HttpRequestException("Synthetic E2E failure: Seerr is unreachable."));
+
+                var policyVersion = await EnableMovieRequestRuleAsync(page);
+
+                await session.GotoAsync(AppRoutes.Ranking);
+                await RunMovieRankingFromThePageAsync(page, host, policyVersion);
+
+                await Expect(page.GetByTestId("ranking-latest-run"))
+                    .ToContainTextAsync("Seerr: Synthetic E2E failure: Seerr is unreachable.");
+
+                var table = page.GetByTestId("ranking-snapshot-table");
+
+                await Expect(Ui.CellsFor(table, "Movie"))
+                    .ToHaveCountAsync(7);
+
+                var statuses = await Ui.ReadCellTextsAsync(Ui.CellsFor(table, "Status"));
+                Assert.All(statuses, status => Assert.Contains(status, new[] { "Protected", "Ineligible" }));
+
+                var details = await Ui.ExpandRankingRowAsync(page, 100_002);
+
+                await Expect(details)
+                    .ToContainTextAsync("MissingRequiredData: Seerr request history is unavailable or incomplete");
+
+                page.Dialog += async (_, dialog) => await dialog.AcceptAsync();
+
+                await page
+                    .GetByRole(AriaRole.Button,
+                        new()
+                        {
+                            Name = "Delete Silent Foundry (2020) from Radarr and delete its files",
+                            Exact = true,
+                        })
+                    .ClickAsync();
+
+                await Expect(page.GetByText("Unable to delete Silent Foundry (2020)"))
+                    .ToBeVisibleAsync();
+
+                await Expect(table)
+                    .ToContainTextAsync("Silent Foundry");
+
+                Assert.Empty(Assert
+                    .IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>())
+                    .DeletedMovieIds);
+
+                await session.GotoAsync(AppRoutes.DeletionHistory);
+                var history = page.GetByTestId("deletion-audit-table");
+
+                await Expect(Ui.CellsFor(history, "Outcome"))
+                    .ToHaveCountAsync(1);
+
+                await Expect(Ui.CellsFor(history, "Outcome"))
+                    .ToContainTextAsync("Refused");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task RequestRule_WithoutSeerr_WarnsThatEveryDeletionWillBeRefused(Viewport viewport) =>
+        RunIsolatedAsync(E2EScenario.Empty,
+            viewport,
+            AppRoutes.RankingSettings,
+            async session =>
+            {
+                var page = session.Page;
+                var warning = page.GetByTestId("seerr-not-configured-warning");
+                var rule = page.GetByLabel("Protect movies requested in Seerr");
+
+                await Expect(rule)
+                    .Not
+                    .ToBeCheckedAsync();
+
+                await Expect(warning)
+                    .ToHaveCountAsync(0);
+
+                // The warning follows the switch before anything is saved.
+                await rule.CheckAsync();
+
+                await Expect(warning)
+                    .ToHaveTextAsync("Every deletion will be refused until Seerr is configured.");
+
+                await rule.UncheckAsync();
+
+                await Expect(warning)
+                    .ToHaveCountAsync(0);
+            });
+
+    /// <summary>
     ///     Drives a real ranking run end to end. Desktop only: the run is viewport-independent and takes
     ///     roughly a minute against the intentionally slow scenario clients, so running it twice would only
     ///     add wall-clock time.
@@ -534,6 +703,57 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
             .ToContainTextAsync("Deleted");
     }
 
+    /// <summary>
+    ///     Clicks "Run ranking now" and waits for the completed run. Movie runs are ordered by start time alone, so the
+    ///     host clock moves past the seeded run's frozen instant first; otherwise the two runs tie.
+    /// </summary>
+    private static async Task RunMovieRankingFromThePageAsync(IPage page, CleanarrE2EHost host, int policyVersion)
+    {
+        Assert
+            .IsType<ScenarioClock>(host.Services.GetRequiredService<Cleanarr.Domain.Time.IClock>())
+            .Advance(TimeSpan.FromMinutes(1));
+
+        var latestRun = page.GetByTestId("ranking-latest-run");
+        var runButton = Ui.Button(page, "Run ranking now");
+
+        await Expect(runButton)
+            .ToBeEnabledAsync();
+
+        await runButton.ClickAsync();
+
+        // The seeded run used the previous policy version, so this text appears only for the new run.
+        await Expect(latestRun)
+            .ToContainTextAsync($"v{policyVersion}");
+
+        await Expect(runButton)
+            .ToBeEnabledAsync();
+
+        await Expect(latestRun)
+            .ToContainTextAsync("Completed");
+    }
+
+    /// <summary>Turns the movie request rule on from the settings page and returns the new policy version.</summary>
+    private static async Task<int> EnableMovieRequestRuleAsync(IPage page)
+    {
+        var originalVersion = await ReadPolicyVersionAsync(page);
+        var rule = page.GetByLabel("Protect movies requested in Seerr");
+
+        await Expect(rule)
+            .Not
+            .ToBeCheckedAsync();
+
+        await rule.CheckAsync();
+
+        await Ui
+            .Button(page, "Save policy")
+            .ClickAsync();
+
+        await Expect(PolicyVersionChip(page))
+            .ToContainTextAsync($"Current version: v{originalVersion + 1}");
+
+        return originalVersion + 1;
+    }
+
     private async Task RunIsolatedAsync(
         E2EScenario scenario,
         Viewport viewport,
@@ -543,5 +763,16 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
     {
         await using var host = await fixture.StartHostAsync(scenario);
         await RunAsync(fixture.Browser, host.Host, viewport, route, body, testName);
+    }
+
+    private async Task RunIsolatedWithHostAsync(
+        E2EScenario scenario,
+        Viewport viewport,
+        string route,
+        Func<PageSession, CleanarrE2EHost, Task> body,
+        [CallerMemberName] string testName = "")
+    {
+        await using var host = await fixture.StartHostAsync(scenario);
+        await RunAsync(fixture.Browser, host.Host, viewport, route, session => body(session, host.Host), testName);
     }
 }

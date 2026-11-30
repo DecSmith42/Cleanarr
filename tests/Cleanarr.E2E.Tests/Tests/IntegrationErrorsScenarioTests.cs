@@ -100,4 +100,34 @@ public sealed class IntegrationErrorsScenarioTests(IntegrationErrorsScenarioFixt
                 var statuses = await Ui.ReadCellTextsAsync(Ui.CellsFor(table, "Status"));
                 Assert.All(statuses, status => Assert.Equal("Protected", status));
             });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task Ranking_ListsTheMoviesASeerrFailureAffected(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var page = session.Page;
+
+                // The request rule is off, so the failure is informational and protects nothing on its own.
+                var seerr = page
+                    .GetByTestId("ranking-run-warning")
+                    .Filter(new()
+                    {
+                        HasText = "Seerr: Synthetic E2E failure: Seerr request history unavailable.",
+                    });
+
+                await Expect(seerr)
+                    .ToHaveCountAsync(1);
+
+                await seerr
+                    .GetByText("Seerr: Synthetic E2E failure")
+                    .ClickAsync();
+
+                foreach (var movie in new[] { "Salt Line Echo (2019)", "Threadbare Compass (2020)", "Vellum District (2021)" })
+                    await Expect(seerr)
+                        .ToContainTextAsync(movie);
+            });
 }
