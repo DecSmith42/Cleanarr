@@ -538,10 +538,20 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
             using var document = JsonDocument.Parse(json);
             var service = document.RootElement.GetProperty("services").GetProperty("cleanarr");
 
-            var ports = service.GetProperty("ports").EnumerateArray().ToList();
+            var ports = service.TryGetProperty("ports", out var portsElement)
+                ? portsElement.EnumerateArray().ToList()
+                : [];
 
-            if (ports.Count != 1 || ports[0].GetProperty("host_ip").GetString() != "127.0.0.1")
-                Fail("The Compose sample does not publish exactly one port on 127.0.0.1.");
+            if (ports.Count != 1)
+                Fail($"The Compose sample publishes {ports.Count} ports, not exactly one.");
+
+            // host_ip is how the Compose JSON output reports the published address. If a Compose release renames it,
+            // say so rather than failing with a missing-key exception.
+            if (!ports[0].TryGetProperty("host_ip", out var hostIp))
+                Fail("docker compose config did not report host_ip for the published port; the JSON format may have changed.");
+
+            if (hostIp.GetString() != "127.0.0.1")
+                Fail("The Compose sample does not publish its port on 127.0.0.1 by default.");
 
             var volumes = service.GetProperty("volumes").EnumerateArray().ToList();
 
@@ -559,13 +569,19 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
                 Fail("The Compose sample does not set read_only: true.");
 
             if (!service.TryGetProperty("cap_drop", out var capDrop) ||
-                !capDrop.EnumerateArray().Any(capability => capability.GetString() == "ALL"))
+                !capDrop.EnumerateArray().Any(capability =>
+                    string.Equals(capability.GetString(), "ALL", StringComparison.OrdinalIgnoreCase)))
                 Fail("The Compose sample does not drop all capabilities.");
 
             var allowedHosts = service.TryGetProperty("environment", out var environment) &&
                                environment.TryGetProperty("AllowedHosts", out var hosts)
                 ? hosts.GetString() ?? ""
                 : "";
+
+            // The synthetic cleanarr.env sets a restrictive list, so an empty value here means env_file stopped reaching
+            // the container and the wildcard check below would prove nothing.
+            if (allowedHosts.Length == 0)
+                Fail("The resolved Compose configuration has no AllowedHosts.");
 
             if (allowedHosts.Split(';').Any(host => host is "*" or "[::]" or "0.0.0.0"))
                 Fail("The Compose configuration has an AllowedHosts wildcard.");
