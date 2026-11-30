@@ -229,8 +229,15 @@ public sealed class TvRankingQueryService(
     IRankingScheduler scheduler
 ) : ITvRankingQueryService
 {
-    public async Task<TvRankingOverview> GetOverviewAsync(CancellationToken cancellationToken = default)
+    public Task<TvRankingOverview> GetOverviewAsync(CancellationToken cancellationToken = default) =>
+        GetOverviewAsync(new HashSet<int>(), cancellationToken);
+
+    public async Task<TvRankingOverview> GetOverviewAsync(
+        IReadOnlySet<int> excludedSonarrIds,
+        CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(excludedSonarrIds);
+
         var latest = await rankings
             .GetLatestRunAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -244,6 +251,11 @@ public sealed class TvRankingQueryService(
             : await rankings
                 .GetSnapshotsAsync(completed.RunId, cancellationToken)
                 .ConfigureAwait(false);
+
+        if (excludedSonarrIds.Count > 0)
+            snapshots = snapshots
+                .Where(snapshot => !excludedSonarrIds.Contains(snapshot.SonarrId))
+                .ToList();
 
         var policy = await policies
             .GetCurrentAsync(cancellationToken)

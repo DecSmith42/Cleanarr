@@ -242,7 +242,7 @@ another volume cannot be detected without file visibility (section 17).
 - `src/Cleanarr/Components/Pages/TvRanking.razor:117-160` renders the TV card with the text "This is a separate preview,
   not additional savings to add to a movie preview on the same volume." Ranks are kept in `_ranks[SonarrId]` (455,
   539). **`DeleteThroughRankAsync` (713 onward) does not reload the overview before confirming**, unlike the movie page.
-  This is existing defect 5 in the design README.
+  This was defect 5 in the design README, since fixed by the standalone `fix/tv-bulk-delete-reload` PR.
 - Run failure details differ between the pages. `Ranking.razor` `GetFailureDetails` (619) lists snapshots whose
   `SourceDataTimestamps[source]` is present and null, so a source with no timestamp key lists nothing.
   `TvRanking.razor` `GetFailureDetails` (622) calls `FailureAffects` (635-640), which matches the hard-coded names
@@ -289,7 +289,8 @@ Nothing stores a path or volume.
 - **X6 automation.** Design 08 v1 refuses every automation policy except Off when volume mode is configured, at save and
   at run time. 07 only exposes the mode (`StorageLayout.IsLegacy`). The refusal belongs to design 08. Per-volume-group
   automation targets are a later design, which could build on 07's per-group allocation and measurement.
-- **Defect 5 (TV bulk delete without reload).** Fixed in PR 5 for both modes. Design 08 PR 4 depends on the fix.
+- **Defect 5 (TV bulk delete without reload).** Fixed by the standalone `fix/tv-bulk-delete-reload` PR in legacy
+  mode. PR 5 adds the per-group checks in volume mode. Design 08 PR 4 depended on the fix.
 - **X8 conventions.** 07's TV failure sources extend `FailureAffects` (section 12.2), and shared README and AGENTS.md
   sentences are rewritten by whichever PR lands second (section 16).
 
@@ -322,7 +323,7 @@ Invariants. Each one gets a test in section 14.
    previews available (D15).
 6. Legacy mode produces exactly today's recommendation outcome objects, given the same inputs. This covers the
    recommendation outcomes only: PR 4 deliberately replaces the legacy movie `Storage` failure text with fixed text
-   (section 6.8), and PR 5 deliberately makes the legacy TV bulk delete reload before confirming (defect 5).
+   (section 6.8). The legacy TV bulk delete already reloads before confirming (defect 5, fixed by a standalone PR).
 7. Historical rows are never updated. A run made before this feature reads back with no allocation and no fingerprint.
 
 ## 5. Configuration
@@ -960,11 +961,11 @@ decision 2. The recommendation is not to add one in v1.
 ### 12.2 TV ranking page (`TvRanking.razor`)
 
 - The same layout as 12.1, using `_ranks` keyed by `SonarrId -> (Group, Rank)`.
-- `DeleteThroughRankAsync` (713) gains the overview reload and availability check that the movie page already has, in
-  both modes. That closes the gap in section 3.7 (README defect 5). Design 08 PR 4 depends on this fix, and design 08
-  v1 runs only in legacy mode (X6), so the fix has a legacy-mode test as well as the `MultiVolume` one. It could also
-  ship earlier as a standalone fix (for example `fix/tv-bulk-delete-reload`) with that legacy test, in which case PR 5
-  keeps only the per-group checks.
+- Shipped: the standalone `fix/tv-bulk-delete-reload` PR gave `DeleteThroughRankAsync` the overview reload and
+  availability check that the movie page already has, with its legacy-mode tests in `TvIsolatedStateChangeTests`.
+  That closes the gap in section 3.7 (README defect 5), which design 08 PR 4 depends on. PR 5 keeps only the per-group
+  checks: in volume mode, the reloaded group must still be available with the same members, with the `MultiVolume`
+  test.
 - Design 06's "Whole series" / "Seasons" toggle stays. In volume mode, "Seasons" shows the withheld reason from section
   8.6 and offers no bulk delete. Single-row season deletion is unchanged.
 - In volume mode, each group's preview shows the counts of series that the 06-D17 exclusion removed from that group,
@@ -1148,15 +1149,16 @@ Synthetic Radarr and Sonarr paths are under `/remote/...`, with "Sample Film" ti
 
 Existing scenarios stay in legacy mode and must pass unchanged. In a legacy scenario, a TV bulk delete after the
 preview changed (a seeded newer completed run) confirms against the reloaded ranks, and refuses with no request sent
-when the reloaded preview is unavailable. This is the defect 5 test that design 08 PR 4 depends on. PR 5 adds
+when the reloaded preview is unavailable. This is the defect 5 test that design 08 PR 4 depends on, and it shipped
+with the standalone fix. PR 5 adds
 `MultiVolume` to AGENTS.md's `--pw-scenario` list, in the same PR as the scenario.
 
 ## 15. PR breakdown
 
 Each PR runs `dotnet build Cleanarr.slnx` and `dotnet test Cleanarr.slnx`. UI PRs also run `atom UiTestHeadless`. Each PR
-leaves legacy recommendation outcomes unchanged and volume mode fail-closed. Two legacy changes are deliberate: PR 4
-persists the legacy movie `Storage` failure as fixed text (section 6.8), and PR 5 makes the legacy TV bulk delete
-reload before confirming (defect 5). Documentation for volume mode ships in PR 6. Until then, volume configuration is
+leaves legacy recommendation outcomes unchanged and volume mode fail-closed. One legacy change is deliberate: PR 4
+persists the legacy movie `Storage` failure as fixed text (section 6.8). The legacy TV bulk delete reload (defect 5)
+shipped earlier as a standalone fix. Documentation for volume mode ships in PR 6. Until then, volume configuration is
 accepted but undocumented. PR 5 updates the AGENTS.md text that its own changes affect (section 16).
 
 ### PR 1: `feature/storage-volume-identity`
@@ -1223,17 +1225,17 @@ accepted but undocumented. PR 5 updates the AGENTS.md text that its own changes 
 
 ### PR 5: `feature/per-volume-ranking-ui`
 
-- Ranking and TV ranking per-volume cards, the Volume column, per-volume delete-through-rank, the TV reload fix
-  (defect 5) in both modes, the TV `FailureAffects` cases for 07's sources, the season toggle's withheld state, run
+- Ranking and TV ranking per-volume cards, the Volume column, per-volume delete-through-rank with its per-group
+  checks, the TV `FailureAffects` cases for 07's sources, the season toggle's withheld state, run
   summary tables, and the `MultiVolume` E2E scenario.
-- AGENTS.md, in this PR: add `MultiVolume` to the Browser E2E `--pw-scenario` list, and state the legacy TV behaviour
-  change in the architecture bullet that contains "Delete actions on each ranking page run one at a time"
-  (`AGENTS.md:115`): both ranking pages reload the overview before a bulk delete and refuse unless the preview is available.
-- Design 08 PR 4 depends on the TV reload fix. It could also ship earlier as a standalone fix with its legacy-mode test
-  (section 12.2). This PR then keeps only the per-group checks, and the standalone fix carries that AGENTS.md sentence.
+- AGENTS.md, in this PR: add `MultiVolume` to the Browser E2E `--pw-scenario` list, and extend the architecture
+  bullet that contains "Delete actions on each ranking page run one at a time" with the per-group checks.
+- The TV reload fix (defect 5) has shipped as a standalone fix with its legacy-mode tests (section 12.2), and it
+  carried the AGENTS.md sentence that both ranking pages reload the overview before a bulk delete and refuse unless the
+  preview is available. This PR keeps only the per-group checks.
 - Acceptance:
   - E2E `MultiVolume` and all existing scenarios pass;
-  - the legacy-mode TV bulk delete reloads before confirming;
+  - the legacy-mode TV bulk delete still reloads before confirming (its tests from the standalone fix pass);
   - a bulk delete affects only the selected group;
   - a stale fingerprint or a withheld group refuses with no request sent;
   - TV run warnings for `Storage` and `StorageAllocation` list no series.
