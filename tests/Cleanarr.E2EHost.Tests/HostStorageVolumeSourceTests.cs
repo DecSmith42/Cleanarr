@@ -59,12 +59,64 @@ public sealed class HostStorageVolumeSourceTests
         Assert.Empty(volumes.MeasuredPaths);
     }
 
+    [LinuxFact]
+    public void Measure_OnLinux_TellsTheSharedMemoryMountApartFromTheRootAndMatchesDirectoriesOnIt()
+    {
+        var first = Directory.CreateDirectory(Path.Join(SharedMemoryMount, $"cleanarr-{Guid.NewGuid():N}"));
+        var second = Directory.CreateDirectory(Path.Join(SharedMemoryMount, $"cleanarr-{Guid.NewGuid():N}"));
+
+        try
+        {
+            var volumes = new HostStorageVolumeSource(false);
+            var measurer = new StorageVolumeMeasurer(volumes, new FrozenClock(DateTimeOffset.UnixEpoch));
+
+            var firstIdentity = measurer.Measure(first.FullName).Identity;
+            var rootIdentity = volumes.GetVolumeIdentity("/");
+
+            Assert.NotNull(firstIdentity);
+            Assert.StartsWith("dev:", firstIdentity, StringComparison.Ordinal);
+            Assert.Equal(firstIdentity, measurer.Measure(second.FullName).Identity);
+            Assert.Equal(firstIdentity, volumes.GetVolumeIdentity(SharedMemoryMount));
+            Assert.NotNull(rootIdentity);
+            Assert.NotEqual(rootIdentity, firstIdentity);
+        }
+        finally
+        {
+            first.Delete();
+            second.Delete();
+        }
+    }
+
+    [WindowsFact]
+    public void Measure_OnWindows_GivesTwoDirectoriesOfTheSystemDriveOneVolumeGuidIdentity()
+    {
+        var measurer = new StorageVolumeMeasurer(new HostStorageVolumeSource(),
+            new FrozenClock(DateTimeOffset.UnixEpoch));
+
+        // Both live on the system drive; a temporary directory might not.
+        var system = measurer.Measure(Environment.SystemDirectory).Identity;
+        var windows = measurer.Measure(Environment.GetFolderPath(Environment.SpecialFolder.Windows)).Identity;
+
+        Assert.NotNull(system);
+        Assert.StartsWith("win-guid:", system, StringComparison.Ordinal);
+        Assert.Equal(system, windows);
+    }
+
     private sealed class LinuxFactAttribute : FactAttribute
     {
         public LinuxFactAttribute()
         {
             if (!OperatingSystem.IsLinux())
                 Skip = "Reads the Linux mount table.";
+        }
+    }
+
+    private sealed class WindowsFactAttribute : FactAttribute
+    {
+        public WindowsFactAttribute()
+        {
+            if (!OperatingSystem.IsWindows())
+                Skip = "Reads Windows volume names.";
         }
     }
 
@@ -88,5 +140,7 @@ public sealed class HostStorageVolumeSourceTests
 
             return inner.Measure(path);
         }
+
+        public string? GetVolumeIdentity(string measuredTarget) => inner.GetVolumeIdentity(measuredTarget);
     }
 }
