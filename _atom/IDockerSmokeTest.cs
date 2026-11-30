@@ -239,8 +239,8 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
         public async Task CheckContentAsync(CancellationToken cancellationToken)
         {
             var name = NextContainerName();
-            await DockerOrFailAsync(["create", "--name", name, image], CommandTimeout, cancellationToken);
             containers.Add(name);
+            await DockerOrFailAsync(["create", "--name", name, image], CommandTimeout, cancellationToken);
 
             var exportPath = FileSystem.Path.Combine(workDirectory, "image.tar");
             await DockerOrFailAsync(["export", "--output", exportPath, name], CommandTimeout, cancellationToken);
