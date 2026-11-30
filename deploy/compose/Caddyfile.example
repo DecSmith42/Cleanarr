@@ -1,0 +1,15 @@
+# Caddy configuration for compose.proxy.yaml. Copy to Caddyfile and replace the host name with the one you type in the
+# browser. It must also be in AllowedHosts in cleanarr.env.
+#
+# Caddy passes the Host header through unchanged, sets X-Forwarded-Proto, proxies WebSockets, and redirects HTTP to HTTPS,
+# all by default.
+
+cleanarr.home.example {
+	# Certificates from Caddy's own local certificate authority. Install its root certificate on your devices
+	# (docker compose exec proxy cat /data/caddy/pki/authorities/local/root.crt), or use your own internal CA or a
+	# DNS-01 certificate instead.
+	tls internal
+
+	# The Cleanarr service on the shared Compose network.
+	reverse_proxy cleanarr:8080
+}

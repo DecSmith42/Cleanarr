@@ -410,3 +410,4 @@ atom-publish
 deploy/compose/.env
 deploy/compose/cleanarr.env
 deploy/compose/data/
+deploy/compose/Caddyfile
