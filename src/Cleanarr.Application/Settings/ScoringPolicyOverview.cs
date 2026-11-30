@@ -48,6 +48,18 @@ public sealed record ScoringPolicyUpdate
 {
     public required bool ProtectRadarrListMovies { get; init; }
 
+    /// <summary>
+    ///     Whether a recent counted Seerr request is a hard veto. Null keeps the current version's value, so a caller
+    ///     that does not edit request protection never resets it.
+    /// </summary>
+    public bool? ProtectRecentlyRequestedMovies { get; init; }
+
+    /// <summary>
+    ///     How long after the latest counted Seerr request a movie stays protected, from 1 to 3650 days. Null keeps the
+    ///     current version's value.
+    /// </summary>
+    public TimeSpan? RecentlyRequestedGracePeriod { get; init; }
+
     /// <summary>How long after release a movie is protected from cleanup regardless of score.</summary>
     public required TimeSpan PostReleaseGracePeriod
     {

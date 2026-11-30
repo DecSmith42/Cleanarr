@@ -7,6 +7,7 @@ global using Cleanarr.Domain.Eligibility;
 global using Cleanarr.Domain.Movies;
 global using Cleanarr.Domain.Protection;
 global using Cleanarr.Domain.Ranking;
+global using Cleanarr.Domain.Requests;
 global using Cleanarr.Domain.Scoring;
 global using Cleanarr.Domain.Scoring.Rules;
 global using Cleanarr.Domain.Time;

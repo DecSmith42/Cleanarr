@@ -22,6 +22,11 @@ public sealed class ScoringPolicyEntity
 
     public bool ProtectRadarrListMovies { get; set; } = true;
 
+    public bool ProtectRecentlyRequestedMovies { get; set; }
+
+    public long RecentlyRequestedGracePeriodTicks { get; set; } = TimeSpan.FromDays(90)
+        .Ticks;
+
     public DateTimeOffset CreatedUtc { get; set; }
 
     public List<ScoringRuleWeightEntity> RuleWeights { get; set; } = [];

@@ -53,6 +53,8 @@ public sealed class ScoringPolicyRepository(CleanarrDbContext db, IClock clock)
             RecentlyAddedGracePeriodTicks = policy.RecentlyAddedGracePeriod.Ticks,
             FreeSpaceBufferBytes = policy.FreeSpaceBufferBytes,
             ProtectRadarrListMovies = policy.ProtectRadarrListMovies,
+            ProtectRecentlyRequestedMovies = policy.ProtectRecentlyRequestedMovies,
+            RecentlyRequestedGracePeriodTicks = policy.RecentlyRequestedGracePeriod.Ticks,
             CreatedUtc = clock.UtcNow,
             RuleWeights = ruleSettings
                 .Select(s => new ScoringRuleWeightEntity
@@ -86,6 +88,9 @@ public sealed class ScoringPolicyRepository(CleanarrDbContext db, IClock clock)
                 .Ticks,
             FreeSpaceBufferBytes = 0,
             ProtectRadarrListMovies = true,
+            ProtectRecentlyRequestedMovies = false,
+            RecentlyRequestedGracePeriodTicks = TimeSpan.FromDays(90)
+                .Ticks,
             CreatedUtc = createdUtc,
             RuleWeights =
             [
@@ -119,6 +124,8 @@ public sealed class ScoringPolicyRepository(CleanarrDbContext db, IClock clock)
                 RecentlyAddedGracePeriod = TimeSpan.FromTicks(entity.RecentlyAddedGracePeriodTicks),
                 FreeSpaceBufferBytes = entity.FreeSpaceBufferBytes,
                 ProtectRadarrListMovies = entity.ProtectRadarrListMovies,
+                ProtectRecentlyRequestedMovies = entity.ProtectRecentlyRequestedMovies,
+                RecentlyRequestedGracePeriod = TimeSpan.FromTicks(entity.RecentlyRequestedGracePeriodTicks),
             },
             RuleSettings = entity
                 .RuleWeights

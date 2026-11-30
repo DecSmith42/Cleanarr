@@ -9,6 +9,8 @@ public static class TvMapping
         {
             PolicyVersion = settings.PolicyVersion,
             ProtectContinuingSeries = settings.ProtectContinuingSeries,
+            ProtectRecentlyRequestedSeries = settings.ProtectRecentlyRequestedSeries,
+            RecentlyRequestedGracePeriod = settings.RecentlyRequestedGracePeriod,
             LatestAiringGracePeriod = settings.LatestAiringGracePeriod,
             RecentlyAddedGracePeriod = settings.RecentlyAddedGracePeriod,
             WatchLookbackWindow = settings.WatchLookbackWindow,
@@ -70,6 +72,9 @@ public static class TvMapping
             MetadataAsOfUtc = input.MetadataAsOfUtc,
             WatchAsOfUtc = input.Watch?.AsOfUtc,
             WatchWindowStartUtc = input.Watch?.WindowStartUtc,
+            SeerrRequestCount = input.Requests?.RequestCount,
+            SeerrLatestRequestedUtc = input.Requests?.LatestRequestedUtc,
+            SeerrAsOfUtc = input.Requests?.AsOfUtc,
             IsEligible = evaluation.IsEligible,
             IsProtected = evaluation.IsProtected,
             TotalScore = evaluation.TotalScore,

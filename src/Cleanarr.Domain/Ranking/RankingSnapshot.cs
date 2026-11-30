@@ -66,6 +66,18 @@ public sealed record RankingSnapshot
                     "Distinct viewers cannot be negative.");
     }
 
+    /// <summary>
+    ///     The movie's aggregate Seerr request history at ranking time, for display. Null means it was unavailable or
+    ///     not gathered. Its <see cref="RequestHistorySummary.AsOfUtc" /> is the <c>"Seerr"</c> source timestamp.
+    /// </summary>
+    public RequestHistorySummary? Requests { get; init; }
+
+    /// <summary>
+    ///     The Seerr user ID of the latest counted request's requester. It is user activity data: never put it in a
+    ///     finding, refusal reason, failure message, log, or telemetry. Null when there is no request or no ID.
+    /// </summary>
+    public int? SeerrLatestRequesterId { get; init; }
+
     /// <summary>Per-source instant the underlying data used for this snapshot was retrieved.</summary>
     public required IReadOnlyDictionary<string, DateTimeOffset?> SourceDataTimestamps { get; init; }
 

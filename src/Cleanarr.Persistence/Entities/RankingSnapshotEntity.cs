@@ -3,8 +3,8 @@ namespace Cleanarr.Persistence.Entities;
 /// <summary>
 ///     EF Core entity for a single movie's ranking snapshot within a run: its eligibility/protection
 ///     state and score-breakdown metadata. Findings, source-data timestamps, and score contributions are
-///     stored in their own child tables. Carries no individual user activity: only aggregate identity and
-///     scoring inputs/outputs.
+///     stored in their own child tables. Carries no individual user activity beyond one opaque Seerr user ID for the
+///     latest request: only aggregate identity and scoring inputs/outputs. No requester name or email is stored.
 /// </summary>
 public sealed class RankingSnapshotEntity
 {
@@ -37,6 +37,14 @@ public sealed class RankingSnapshotEntity
     public DateTimeOffset? LastWatchedUtc { get; set; }
 
     public int? DistinctViewersInLookback { get; set; }
+
+    /// <summary>Counted Seerr requests. Null when request history was unavailable or not gathered.</summary>
+    public int? SeerrRequestCount { get; set; }
+
+    public DateTimeOffset? SeerrLatestRequestedUtc { get; set; }
+
+    /// <summary>The latest requester's opaque Seerr user ID. User activity data; never logged or put in text.</summary>
+    public int? SeerrLatestRequesterId { get; set; }
 
     public int PolicyVersion { get; set; }
 

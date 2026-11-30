@@ -108,7 +108,13 @@ public sealed class RankingSettingsService : IRankingSettingsService
             RecentlyAddedGracePeriod = update.RecentlyAddedGracePeriod,
             FreeSpaceBufferBytes = update.FreeSpaceBufferBytes,
             ProtectRadarrListMovies = update.ProtectRadarrListMovies,
+            ProtectRecentlyRequestedMovies =
+                update.ProtectRecentlyRequestedMovies ?? current.Policy.ProtectRecentlyRequestedMovies,
+            RecentlyRequestedGracePeriod =
+                update.RecentlyRequestedGracePeriod ?? current.Policy.RecentlyRequestedGracePeriod,
         };
+
+        RecentlyRequestedWindowLimits.Validate(updatedPolicy.RecentlyRequestedGracePeriod, nameof(update));
 
         var saved = await _policyStore
             .SaveNewVersionAsync(updatedPolicy, update.RuleSettings, cancellationToken)

@@ -105,4 +105,25 @@ public sealed class EntitySafetyTests
 
         Assert.Empty(offendingProperties);
     }
+
+    /// <summary>
+    ///     Locks in the owner decision for Seerr requester data: a snapshot may store the latest requester's opaque
+    ///     Seerr user ID and nothing else about the requester. Widening this needs a deliberate decision.
+    /// </summary>
+    [Theory]
+    [InlineData(typeof(RankingSnapshotEntity))]
+    [InlineData(typeof(TvSnapshotEntity))]
+    public void SnapshotEntities_StoreOnlyTheOpaqueSeerrRequesterId(Type entityType)
+    {
+        var forbidden = new[] { "requester", "user", "displayname", "email" };
+
+        var offending = entityType
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => forbidden.Any(f => p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        var property = Assert.Single(offending);
+        Assert.Equal("SeerrLatestRequesterId", property.Name);
+        Assert.Equal(typeof(int?), property.PropertyType);
+    }
 }

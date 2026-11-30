@@ -47,8 +47,10 @@ implemented. Keep user-facing claims and tests explicit about that boundary.
 - `GitVersion.yml` - version and branch conventions
 
 `Cleanarr.Seerr` is a read-only client for Seerr's status and request history. It is optional, and nothing in
-ranking, deletion revalidation, or persistence reads it yet. Request protection, requester context, the requester
-watch signal (stage 2), and clearing Seerr records after a deletion are not implemented.
+ranking or deletion revalidation reads it yet. The request-protection model exists but is inert: both policies carry a
+flag (off) and a window (90 days), the evaluators honour them, and snapshots have request columns, but nothing gathers
+Seerr data and no settings control can turn the flag on. Request protection, requester context, the requester watch
+signal (stage 2), and clearing Seerr records after a deletion are not implemented.
 
 ## Implemented application surfaces
 
@@ -80,7 +82,9 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   application-owned models.
 - `Cleanarr.Persistence` stores immutable policy versions, ranking runs, source failures, snapshots, score contributions,
   eligibility/protection findings, source timestamps, identity mappings, and the append-only deletion audit trail in
-  SQLite.
+  SQLite. Snapshots may hold a Seerr request count, the latest request date, and the latest requester's opaque Seerr
+  user ID (owner decision). They never hold a requester name or email, and `EntitySafetyTests` allows exactly that one
+  ID property on each snapshot entity.
 - `Cleanarr` registers typed integration clients and application/persistence services. EF Core migrations run at startup.
 - Seerr is optional. `SeerrRegistration.AddCleanarrSeerr` registers the real client only when `Seerr:BaseUrl` or
   `Seerr:ApiKey` is set, and must run before `AddCleanarrApplication`, whose `TryAddSingleton` fallback registers

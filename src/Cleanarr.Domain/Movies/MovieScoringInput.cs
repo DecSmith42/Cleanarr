@@ -32,4 +32,10 @@ public sealed record MovieScoringInput
     ///     could not be determined and must be handled conservatively when list protection is enabled.
     /// </summary>
     public bool? IsOnRadarrImportList { get; init; } = false;
+
+    /// <summary>
+    ///     The movie's aggregate Seerr request history. Null means it was unavailable, incomplete, or not gathered,
+    ///     and must be handled conservatively when request protection is enabled.
+    /// </summary>
+    public RequestHistorySummary? Requests { get; init; }
 }

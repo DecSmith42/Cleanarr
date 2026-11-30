@@ -296,6 +296,9 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
             PolicyVersion = item.PolicyVersion,
             EvaluatedUtc = item.EvaluatedUtc,
             WatchWindowStartUtc = item.WatchWindowStartUtc,
+            SeerrRequestCount = item.SeerrRequestCount,
+            SeerrLatestRequestedUtc = item.SeerrLatestRequestedUtc,
+            SeerrLatestRequesterId = item.SeerrLatestRequesterId,
             IsEligible = item.IsEligible,
             IsProtected = item.IsProtected,
             TotalScore = item.TotalScore,
@@ -334,6 +337,7 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
         AddTimestamp("Sonarr", item.InventoryAsOfUtc);
         AddTimestamp("Tmdb", item.MetadataAsOfUtc);
         AddTimestamp("Tautulli", item.WatchAsOfUtc);
+        AddTimestamp("Seerr", item.SeerrAsOfUtc);
 
         return entity;
 
@@ -392,6 +396,11 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
                 ?.AsOfUtc,
             WatchAsOfUtc = entity.SourceTimestamps.SingleOrDefault(t => t.Source == "Tautulli")
                 ?.AsOfUtc,
+            SeerrAsOfUtc = entity.SourceTimestamps.SingleOrDefault(t => t.Source == "Seerr")
+                ?.AsOfUtc,
+            SeerrRequestCount = entity.SeerrRequestCount,
+            SeerrLatestRequestedUtc = entity.SeerrLatestRequestedUtc,
+            SeerrLatestRequesterId = entity.SeerrLatestRequesterId,
             WatchWindowStartUtc = entity.WatchWindowStartUtc,
             IsEligible = entity.IsEligible,
             IsProtected = entity.IsProtected,

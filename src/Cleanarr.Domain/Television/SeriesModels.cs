@@ -109,6 +109,18 @@ public sealed record SeriesScoringInput
 
     public IReadOnlyList<SeriesFinding> SourceFindings { get; init; } = [];
 
+    /// <summary>
+    ///     The series' aggregate Seerr request history. Null means it was unavailable, incomplete, not gathered, or
+    ///     unverifiable for this series, and must be handled conservatively when request protection is enabled.
+    /// </summary>
+    public RequestHistorySummary? Requests { get; init; }
+
+    /// <summary>
+    ///     Whether a Seerr request inside the request window has TVDb and TMDb TV identities that point at different
+    ///     series, one of which is this one.
+    /// </summary>
+    public bool RequestIdentityConflict { get; init; }
+
     public long StoredBytes =>
         Files
             .DistinctBy(f => f.FileId)
