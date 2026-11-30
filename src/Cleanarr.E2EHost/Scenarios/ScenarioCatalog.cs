@@ -136,7 +136,9 @@ internal static class ScenarioCatalog
             TautulliClient =
                 new FakeTautulliClient(SyntheticServices.HealthyTautulliInfo(), history, metadataByRatingKey),
             TmdbClient = new FakeTmdbClient(credits, details),
-            SeerrClient = new FakeSeerrClient(utcNow, SyntheticServices.HealthySeerrStatus()),
+            SeerrClient = new FakeSeerrClient(utcNow,
+                SyntheticServices.HealthySeerrStatus(),
+                requests: SeerrFixture.Populated(utcNow)),
             StorageMeasurementProvider = new FakeStorageMeasurementProvider(new()
             {
                 FreeBytes = 100_000_000_000,

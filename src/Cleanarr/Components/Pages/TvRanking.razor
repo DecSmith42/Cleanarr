@@ -645,12 +645,21 @@
             .ToList();
     }
 
+    /// <summary>
+    ///     Whether a run failure from <paramref name="source" /> touched <paramref name="item" />. Source keys match
+    ///     case-insensitively. A Seerr failure is either an outage (the series has no Seerr timestamp) or the
+    ///     conflict count (the series carries the conflict finding), so both list their series.
+    /// </summary>
     private static bool FailureAffects(string source, TvRankingItem item) =>
-        source.Equals("TMDb", StringComparison.OrdinalIgnoreCase)
-            ? item.MetadataAsOfUtc is null
-            : source.Equals("Tautulli", StringComparison.OrdinalIgnoreCase)
-                ? item.WatchAsOfUtc is null
-                : source.Equals("Sonarr", StringComparison.OrdinalIgnoreCase) && !item.InventoryComplete;
+        source.ToUpperInvariant() switch
+        {
+            "TMDB" => item.MetadataAsOfUtc is null,
+            "TAUTULLI" => item.WatchAsOfUtc is null,
+            "SONARR" => !item.InventoryComplete,
+            "SEERR" => item.SeerrAsOfUtc is null ||
+                       item.EligibilityFindings.Any(finding => finding.Code == "requests-identity-conflict"),
+            _ => false,
+        };
 
     private static string SeriesLabel(TvRankingItem item) =>
         item.Year > 0

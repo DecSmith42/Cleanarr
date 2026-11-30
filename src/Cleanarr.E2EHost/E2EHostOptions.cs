@@ -15,4 +15,10 @@ public sealed record E2EHostOptions
     ///     <c>Auth</c> or <c>AllowedHosts</c>.
     /// </summary>
     public string? TrustedProxies { get; init; }
+
+    /// <summary>
+    ///     Receives every log entry at <see cref="LogLevel.Debug" /> and above, past the configured category filters, so a
+    ///     privacy test can inspect what the host logs. It only observes; it changes no other provider or setting.
+    /// </summary>
+    public ILoggerProvider? LoggerProvider { get; init; }
 }

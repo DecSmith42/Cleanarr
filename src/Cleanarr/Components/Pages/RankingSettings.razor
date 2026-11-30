@@ -98,6 +98,30 @@
             protected rather than being treated as safe cleanup candidates.
         </MudText>
 
+        <MudSwitch T="bool"
+                   Class="mt-4"
+                   Label="Protect movies requested in Seerr"
+                   Color="Color.Primary"
+                   @bind-Value="_policyModel.ProtectRecentlyRequestedMovies"
+                   data-testid="protect-recently-requested-movies"/>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            When enabled, a movie whose latest Seerr request falls inside the request window is a hard veto. If Seerr
+            request history cannot be read, every movie stays protected and every deletion is refused.
+        </MudText>
+        @if (!_seerrConfigured && _policyModel.ProtectRecentlyRequestedMovies)
+        {
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-2"
+                      data-testid="seerr-not-configured-warning">
+                Every deletion will be refused until Seerr is configured.
+            </MudAlert>
+        }
+        <MudGrid Class="mt-2">
+            <MudItem xs="12" sm="6" md="4">
+                <MudNumericField T="double" Label="Request window (days)"
+                                 @bind-Value="_policyModel.RecentlyRequestedWindowDays" Min="1" Max="3650" Step="1"/>
+            </MudItem>
+        </MudGrid>
+
         <MudText Typo="Typo.h6" Class="mt-6 mb-2">Scoring rules</MudText>
         <MudTable Items="_policyModel.Rules" Hover="true" Dense="true" aria-label="Scoring rules"
                   data-testid="scoring-rules-table">
@@ -236,6 +260,7 @@
     private string? _error;
     private string? _ruleError;
     private int _policyVersion;
+    private bool _seerrConfigured;
     private PolicyEditModel _policyModel = new();
     private IReadOnlyList<ProtectionRuleDefinition> _protectionRules = [];
     private RuleFormModel _ruleForm = new();
@@ -269,6 +294,7 @@
     private void ApplyPolicy(ScoringPolicyOverview overview)
     {
         _policyVersion = overview.Policy.PolicyVersion;
+        _seerrConfigured = overview.SeerrConfigured;
 
         _policyModel = new()
         {
@@ -278,6 +304,8 @@
             RecentlyAddedGracePeriodDays = overview.Policy.RecentlyAddedGracePeriod.TotalDays,
             FreeSpaceBufferGb = overview.Policy.FreeSpaceBufferBytes / BytesPerGigabyte,
             ProtectRadarrListMovies = overview.Policy.ProtectRadarrListMovies,
+            ProtectRecentlyRequestedMovies = overview.Policy.ProtectRecentlyRequestedMovies,
+            RecentlyRequestedWindowDays = overview.Policy.RecentlyRequestedGracePeriod.TotalDays,
             Rules = overview
                 .RuleCatalog
                 .Zip(overview.RuleSettings,
@@ -308,6 +336,8 @@
                 RecentlyAddedGracePeriod = TimeSpan.FromDays(_policyModel.RecentlyAddedGracePeriodDays),
                 FreeSpaceBufferBytes = (long)Math.Round(_policyModel.FreeSpaceBufferGb * BytesPerGigabyte),
                 ProtectRadarrListMovies = _policyModel.ProtectRadarrListMovies,
+                ProtectRecentlyRequestedMovies = _policyModel.ProtectRecentlyRequestedMovies,
+                RecentlyRequestedGracePeriod = TimeSpan.FromDays(_policyModel.RecentlyRequestedWindowDays),
                 RuleSettings = _policyModel
                     .Rules
                     .Select(r => new ScoringRuleSetting
@@ -433,6 +463,10 @@
         public double FreeSpaceBufferGb { get; set; }
 
         public bool ProtectRadarrListMovies { get; set; } = true;
+
+        public bool ProtectRecentlyRequestedMovies { get; set; }
+
+        public double RecentlyRequestedWindowDays { get; set; } = 90;
 
         public List<RuleEditRow> Rules { get; set; } = [];
     }
