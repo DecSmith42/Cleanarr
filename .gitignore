@@ -406,3 +406,7 @@ atom-publish
 *.db
 *.db-shm
 *.db-wal
+# Filled-in copies of the Compose sample files
+deploy/compose/.env
+deploy/compose/cleanarr.env
+deploy/compose/data/

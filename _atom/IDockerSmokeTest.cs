@@ -37,6 +37,9 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan StopGracePeriod = TimeSpan.FromSeconds(30);
 
+    /// <summary>The stop_grace_period in the Compose sample.</summary>
+    private static readonly TimeSpan ComposeStopGracePeriod = TimeSpan.FromSeconds(45);
+
     [ParamDefinition("docker-image", "The Docker image name to build.")]
     string DockerImageName => GetParam(() => DockerImageName, "cleanarr");
 
@@ -88,9 +91,21 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
 
             Logger.LogInformation("Checking whether the default database path is writable.");
             await smoke.CheckDefaultDatabaseAsync(hash, cancellationToken);
+
+            Logger.LogInformation("Checking and starting the Compose sample.");
+            await smoke.CheckComposeSampleAsync(
+                fileSystem.Path.Combine(RootedFileSystem.AtomRootDirectory, "deploy", "compose", "compose.yaml"),
+                hash,
+                password,
+                cancellationToken);
         }
         finally
         {
+            foreach (var project in smoke.ComposeProjects)
+                await smoke.DockerAsync([..project, "down", "--volumes", "--remove-orphans"],
+                    CommandTimeout,
+                    CancellationToken.None);
+
             foreach (var container in containers)
                 await smoke.DockerAsync(["rm", "--force", container], CommandTimeout, CancellationToken.None);
 
@@ -195,6 +210,9 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
         List<string> secrets)
     {
         private int _containerCount;
+
+        /// <summary>The <c>docker compose</c> arguments that select each project this run started, for cleanup.</summary>
+        public List<string[]> ComposeProjects { get; } = [];
 
         private System.IO.Abstractions.IFileSystem FileSystem =>
             build.RootedFileSystem.FileSystem;
@@ -351,6 +369,21 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
 
             var name = await StartAsync(settings, port, dataDirectory, cancellationToken);
 
+            await CheckSignInAsync(name, port, dataDirectory, password, cancellationToken);
+            await CheckGracefulStopAsync(name, cancellationToken);
+        }
+
+        /// <summary>
+        ///     The HTTP checks on a started container: <c>/login</c> renders with an antiforgery field, anonymous <c>/</c>
+        ///     redirects to it, an unlisted host gets 400, the synthetic admin signs in, and the database is on the mount.
+        /// </summary>
+        private async Task CheckSignInAsync(
+            string name,
+            int port,
+            string dataDirectory,
+            string password,
+            CancellationToken cancellationToken)
+        {
             var cookies = new CookieContainer();
             using var http = HttpClientFor(port, cookies);
 
@@ -404,8 +437,138 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
 
             if (!FileSystem.File.Exists(FileSystem.Path.Combine(dataDirectory, "cleanarr.db")))
                 Fail("The data directory has no cleanarr.db, so migrations did not run on the mount.");
+        }
 
-            await CheckGracefulStopAsync(name, cancellationToken);
+        /// <summary>
+        ///     Steps 7-9 of design 01 section 8.2: the real <c>compose.yaml</c> with synthetic <c>.env</c> and
+        ///     <c>cleanarr.env</c> files. It checks the resolved configuration, starts the sample, runs the sign-in
+        ///     checks, confirms the user, and stops it within the sample's grace period.
+        /// </summary>
+        public async Task CheckComposeSampleAsync(
+            string sampleComposeFile,
+            string hash,
+            string password,
+            CancellationToken cancellationToken)
+        {
+            var directory = FileSystem.Path.Combine(workDirectory, "compose");
+            FileSystem.Directory.CreateDirectory(directory);
+
+            var composeFile = FileSystem.Path.Combine(directory, "compose.yaml");
+            FileSystem.File.Copy(sampleComposeFile, composeFile);
+
+            var dataDirectory = CreateDataDirectory(FileSystem.Path.Combine("compose", "data"));
+            var moviesDirectory = FileSystem.Path.Combine(directory, "movies");
+            var tvDirectory = FileSystem.Path.Combine(directory, "tv");
+            FileSystem.Directory.CreateDirectory(moviesDirectory);
+            FileSystem.Directory.CreateDirectory(tvDirectory);
+
+            var port = FreeLoopbackPort();
+
+            await FileSystem.File.WriteAllLinesAsync(FileSystem.Path.Combine(directory, ".env"),
+            [
+                $"CLEANARR_IMAGE={image}",
+                "CLEANARR_PULL_POLICY=never",
+                "CLEANARR_BIND_ADDRESS=127.0.0.1",
+                $"CLEANARR_HOST_PORT={port}",
+                $"CLEANARR_DATA_DIR={dataDirectory}",
+                $"CLEANARR_MOVIES_DIR={moviesDirectory}",
+                $"CLEANARR_TV_DIR={tvDirectory}",
+            ], cancellationToken);
+
+            var settings = new Dictionary<string, string>(SyntheticIntegrations(runId))
+            {
+                ["Auth__Username"] = Username,
+                ["Auth__PasswordHash"] = hash,
+            };
+
+            await FileSystem.File.WriteAllLinesAsync(FileSystem.Path.Combine(directory, "cleanarr.env"),
+                settings.Select(setting => $"{setting.Key}={setting.Value}"),
+                cancellationToken);
+
+            string[] project =
+            [
+                "compose",
+                "--project-name", $"cleanarr-smoke-{runId}",
+                "--project-directory", directory,
+                "--file", composeFile,
+            ];
+
+            await DockerOrFailAsync([..project, "config", "--quiet"], CommandTimeout, cancellationToken);
+
+            var config = await DockerOrFailAsync([..project, "config", "--format", "json"],
+                CommandTimeout,
+                cancellationToken);
+
+            CheckComposeConfig(config.Output);
+
+            ComposeProjects.Add(project);
+            await DockerOrFailAsync([..project, "up", "--detach"], CommandTimeout, cancellationToken);
+
+            var ps = await DockerOrFailAsync([..project, "ps", "--all", "--quiet", "cleanarr"],
+                CommandTimeout,
+                cancellationToken);
+
+            var container = ps.Output.Trim();
+
+            if (container.Length == 0 || container.Contains('\n'))
+                Fail("docker compose did not report one cleanarr container.");
+
+            await CheckSignInAsync(container, port, dataDirectory, password, cancellationToken);
+
+            // The image may not ship id. Step 2 already checked the configured user, so this only adds to it.
+            var id = await DockerAsync([..project, "exec", "-T", "cleanarr", "id", "-u"], CommandTimeout, cancellationToken);
+
+            if (id.Succeeded && id.Output.Trim() != AppUserId)
+                Fail($"The Compose container runs as UID {id.Output.Trim()}, not {AppUserId}.");
+
+            var stopwatch = Stopwatch.StartNew();
+            await DockerOrFailAsync([..project, "stop"], CommandTimeout, cancellationToken);
+            stopwatch.Stop();
+
+            var exitCode = await ExitCodeAsync(container, cancellationToken);
+
+            if (stopwatch.Elapsed >= ComposeStopGracePeriod || exitCode != 0)
+                Fail($"The Compose container did not stop gracefully: exit code {exitCode} after {stopwatch.Elapsed.TotalSeconds:F1} seconds.",
+                    await LogsAsync(container));
+        }
+
+        /// <summary>The resolved sample: loopback publishing, read-only media, hardening, and no host wildcard.</summary>
+        private void CheckComposeConfig(string json)
+        {
+            using var document = JsonDocument.Parse(json);
+            var service = document.RootElement.GetProperty("services").GetProperty("cleanarr");
+
+            var ports = service.GetProperty("ports").EnumerateArray().ToList();
+
+            if (ports.Count != 1 || ports[0].GetProperty("host_ip").GetString() != "127.0.0.1")
+                Fail("The Compose sample does not publish exactly one port on 127.0.0.1.");
+
+            var volumes = service.GetProperty("volumes").EnumerateArray().ToList();
+
+            foreach (var target in new[] { "/media/movies", "/media/tv" })
+            {
+                var mount = volumes.FirstOrDefault(volume => volume.GetProperty("target").GetString() == target);
+
+                if (mount.ValueKind != JsonValueKind.Object ||
+                    !mount.TryGetProperty("read_only", out var readOnly) ||
+                    !readOnly.GetBoolean())
+                    Fail($"The Compose sample does not mount {target} read-only.");
+            }
+
+            if (!service.TryGetProperty("read_only", out var rootReadOnly) || !rootReadOnly.GetBoolean())
+                Fail("The Compose sample does not set read_only: true.");
+
+            if (!service.TryGetProperty("cap_drop", out var capDrop) ||
+                !capDrop.EnumerateArray().Any(capability => capability.GetString() == "ALL"))
+                Fail("The Compose sample does not drop all capabilities.");
+
+            var allowedHosts = service.TryGetProperty("environment", out var environment) &&
+                               environment.TryGetProperty("AllowedHosts", out var hosts)
+                ? hosts.GetString() ?? ""
+                : "";
+
+            if (allowedHosts.Split(';').Any(host => host is "*" or "[::]" or "0.0.0.0"))
+                Fail("The Compose configuration has an AllowedHosts wildcard.");
         }
 
         public async Task CheckDefaultDatabaseAsync(string hash, CancellationToken cancellationToken)
