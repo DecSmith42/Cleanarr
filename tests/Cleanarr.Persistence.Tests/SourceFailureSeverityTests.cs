@@ -153,6 +153,9 @@ public sealed class SourceFailureSeverityTests : IDisposable
     [InlineData("informational", SourceFailureSeverity.Blocking)]
     [InlineData("", SourceFailureSeverity.Blocking)]
     [InlineData("7", SourceFailureSeverity.Blocking)]
+    [InlineData("1", SourceFailureSeverity.Blocking)]
+    [InlineData("Blocking, Informational", SourceFailureSeverity.Blocking)]
+    [InlineData(" Informational", SourceFailureSeverity.Blocking)]
     public async Task AStoredSeverityThatIsNotAKnownName_ReadsAsBlocking(string stored, SourceFailureSeverity expected)
     {
         var repository = new RankingRunRepository(_fixture.CreateContext());
