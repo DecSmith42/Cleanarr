@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [ main, feature/**, patch/** ]
+    branches: [ main ]
   release:
     types: [ released ]
   workflow_dispatch:
