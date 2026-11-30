@@ -39,6 +39,8 @@ internal static class ScenarioSeeder
             WatchLookbackWindow = current.Policy.WatchLookbackWindow,
             FreeSpaceBufferBytes = freeSpaceBufferBytes,
             ProtectRadarrListMovies = current.Policy.ProtectRadarrListMovies,
+            ProtectRecentlyRequestedMovies = current.Policy.ProtectRecentlyRequestedMovies,
+            RecentlyRequestedGracePeriod = current.Policy.RecentlyRequestedGracePeriod,
             RuleSettings = current.RuleSettings,
         };
 

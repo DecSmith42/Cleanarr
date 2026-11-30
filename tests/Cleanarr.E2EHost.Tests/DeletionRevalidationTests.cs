@@ -6,9 +6,11 @@ using Cleanarr.Application.Settings;
 using Cleanarr.Application.Television;
 using Cleanarr.Authentication;
 using Cleanarr.Domain.Movies;
+using Cleanarr.Domain.Time;
 using Cleanarr.E2EHost.Fakes;
 using Cleanarr.E2EHost.Scenarios;
 using Cleanarr.Radarr;
+using Cleanarr.Seerr;
 using Cleanarr.Sonarr;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server;
@@ -291,6 +293,309 @@ public sealed class DeletionRevalidationTests
         var audit = Assert.Single(await GetAuditTrailAsync(scope));
         Assert.Equal(DeletionAuditOutcome.Refused, audit.Outcome);
         Assert.False(audit.DeleteRequestSent);
+    }
+
+    // Design 03 section 8.3, case 1: the key acceptance test for reading Seerr live at deletion.
+    [Fact]
+    public async Task MovieRequestedAfterTheRanking_IsRefusedAsRecentlyRequested()
+    {
+        await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
+        var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
+        var seerr = Assert.IsType<FakeSeerrClient>(host.Services.GetRequiredService<ISeerrClient>());
+        await using var scope = CreateSignedInScope(host);
+
+        await EnableMovieRequestRuleAsync(scope);
+        await RunMovieRankingAsync(scope);
+
+        var query = scope.ServiceProvider.GetRequiredService<IRankingQueryService>();
+        var target = Assert.Single(await GetRecommendedMoviesAsync(query));
+        Assert.Equal(SeerrFixture.LongAgoRequestedMovieId, target.TmdbId);
+
+        seerr.AddRequest(SeerrFixture.MovieRequest(100,
+            target.TmdbId,
+            ScenarioCatalog.FixedUtcNow.AddDays(-1),
+            SeerrFixture.RequesterBId,
+            SeerrFixture.RequesterBName));
+
+        var refused = await Assert.ThrowsAsync<DeletionRefusedException>(() => DeleteMovieAsync(scope, target));
+
+        var reason = Assert.Single(refused.Reasons);
+        Assert.StartsWith($"{ProtectionReason.RecentlyRequested}: Requested in Seerr on 2024-06-14", reason);
+        Assert.Empty(radarr.DeletedMovieIds);
+        AssertNoRequesterText(refused.Reasons);
+
+        var audit = Assert.Single(await GetAuditTrailAsync(scope));
+        Assert.Equal(DeletionAuditOutcome.Refused, audit.Outcome);
+        Assert.False(audit.DeleteRequestSent);
+        Assert.Equal(refused.Reasons, audit.RefusalReasons);
+    }
+
+    // Cases 2 and 4: an unreachable Seerr, and a truncated or permission-limited history.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MovieDeletion_WithTheRuleOnAndSeerrFailing_IsRefusedForMissingData(bool incomplete)
+    {
+        await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
+        var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
+        var seerr = Assert.IsType<FakeSeerrClient>(host.Services.GetRequiredService<ISeerrClient>());
+        await using var scope = CreateSignedInScope(host);
+
+        await EnableMovieRequestRuleAsync(scope);
+        await RunMovieRankingAsync(scope);
+        var target = Assert.Single(await GetRecommendedMoviesAsync(scope.ServiceProvider.GetRequiredService<IRankingQueryService>()));
+
+        seerr.SetHistoryException(incomplete
+            ? new InvalidDataException("Synthetic E2E failure: Seerr history is incomplete.")
+            : new HttpRequestException("Synthetic E2E failure: Seerr is unreachable."));
+
+        var refused = await Assert.ThrowsAsync<DeletionRefusedException>(() => DeleteMovieAsync(scope, target));
+
+        Assert.Equal($"{ProtectionReason.MissingRequiredData}: Seerr request history is unavailable or incomplete, " +
+                     "so request protection cannot be verified.",
+            Assert.Single(refused.Reasons));
+
+        Assert.Empty(radarr.DeletedMovieIds);
+
+        var audit = Assert.Single(await GetAuditTrailAsync(scope));
+        Assert.Equal(DeletionAuditOutcome.Refused, audit.Outcome);
+        Assert.False(audit.DeleteRequestSent);
+    }
+
+    // Case 3.
+    [Fact]
+    public async Task MovieDeletion_WithTheRuleOnAndSeerrNotConfigured_IsRefused()
+    {
+        await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
+        var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
+        var seerr = Assert.IsType<FakeSeerrClient>(host.Services.GetRequiredService<ISeerrClient>());
+        await using var scope = CreateSignedInScope(host);
+
+        await EnableMovieRequestRuleAsync(scope);
+        await RunMovieRankingAsync(scope);
+        var target = Assert.Single(await GetRecommendedMoviesAsync(scope.ServiceProvider.GetRequiredService<IRankingQueryService>()));
+
+        seerr.SetConfigured(false);
+
+        var refused = await Assert.ThrowsAsync<DeletionRefusedException>(() => DeleteMovieAsync(scope, target));
+
+        Assert.StartsWith($"{ProtectionReason.MissingRequiredData}: Seerr request history",
+            Assert.Single(refused.Reasons));
+
+        Assert.Empty(radarr.DeletedMovieIds);
+
+        Assert.Equal(DeletionAuditOutcome.Refused,
+            Assert.Single(await GetAuditTrailAsync(scope))
+                .Outcome);
+    }
+
+    // Case 5: with the rule off, a Seerr outage changes nothing and Seerr is never called at deletion.
+    [Fact]
+    public async Task MovieDeletion_WithTheRuleOffAndSeerrFailing_ProceedsWithoutCallingSeerr()
+    {
+        await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
+        var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
+        var seerr = Assert.IsType<FakeSeerrClient>(host.Services.GetRequiredService<ISeerrClient>());
+        await using var scope = CreateSignedInScope(host);
+        var target = Assert.Single(await GetRecommendedMoviesAsync(scope.ServiceProvider.GetRequiredService<IRankingQueryService>()));
+
+        seerr.SetHistoryException(new HttpRequestException("Synthetic E2E failure: Seerr is unreachable."));
+        var callsBefore = seerr.HistoryCalls.Count;
+
+        await DeleteMovieAsync(scope, target);
+
+        Assert.Equal([target.RadarrId!.Value], radarr.DeletedMovieIds);
+        Assert.Equal(callsBefore, seerr.HistoryCalls.Count);
+
+        Assert.Equal(DeletionAuditOutcome.Deleted,
+            Assert.Single(await GetAuditTrailAsync(scope))
+                .Outcome);
+    }
+
+    // Case 6: a request older than the window does not protect, and the live read covers exactly the window.
+    [Fact]
+    public async Task MovieDeletion_WithTheLatestRequestOutsideTheWindow_ProceedsAndReadsOnlyTheWindow()
+    {
+        await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
+        var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
+        var seerr = Assert.IsType<FakeSeerrClient>(host.Services.GetRequiredService<ISeerrClient>());
+        await using var scope = CreateSignedInScope(host);
+        var window = TimeSpan.FromDays(30);
+
+        await EnableMovieRequestRuleAsync(scope, window);
+        await RunMovieRankingAsync(scope);
+        var target = Assert.Single(await GetRecommendedMoviesAsync(scope.ServiceProvider.GetRequiredService<IRankingQueryService>()));
+        Assert.Equal(SeerrFixture.LongAgoRequestedMovieId, target.TmdbId);
+        var callsBefore = seerr.HistoryCalls.Count;
+
+        await DeleteMovieAsync(scope, target);
+
+        Assert.Equal([target.RadarrId!.Value], radarr.DeletedMovieIds);
+        var now = host.Services.GetRequiredService<IClock>().UtcNow;
+        Assert.Equal([now - window], seerr.HistoryCalls.Skip(callsBefore));
+    }
+
+    // Case 9: a TV request whose identities name two series refuses both while it is inside the window.
+    [Fact]
+    public async Task TvDeletion_WithAConflictingRequestInTheWindow_IsRefused()
+    {
+        await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
+        var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
+        await using var scope = CreateSignedInScope(host);
+
+        await EnableTvRequestRuleAsync(scope);
+        await RunTvRankingAsync(scope);
+
+        var target = Assert.Single(await GetTvSnapshotsAsync(scope),
+            snapshot => snapshot.SonarrId == SeerrFixture.ConflictTmdbSeriesId);
+
+        Assert.Contains(target.EligibilityFindings, finding => finding.Code == "requests-identity-conflict");
+
+        var refused = await Assert.ThrowsAsync<DeletionRefusedException>(() => DeleteSeriesAsync(scope, target));
+
+        Assert.StartsWith("requests-identity-conflict:", Assert.Single(refused.Reasons));
+        Assert.Empty(sonarr.DeletedSeriesIds);
+        AssertNoRequesterText(refused.Reasons);
+
+        var audit = Assert.Single(await GetAuditTrailAsync(scope));
+        Assert.Equal(DeletionAuditOutcome.Refused, audit.Outcome);
+        Assert.False(audit.DeleteRequestSent);
+        Assert.Equal(refused.Reasons, audit.RefusalReasons);
+    }
+
+    // Case 9, second half: the same conflict older than the window refuses nothing, as at ranking.
+    [Fact]
+    public async Task TvDeletion_WithAConflictingRequestOlderThanTheWindow_Proceeds()
+    {
+        await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
+        var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
+        await using var scope = CreateSignedInScope(host);
+
+        await EnableTvRequestRuleAsync(scope, SeerrFixture.ConflictRequestAge - TimeSpan.FromDays(2));
+        await RunTvRankingAsync(scope);
+
+        var target = Assert.Single(await GetTvSnapshotsAsync(scope),
+            snapshot => snapshot.SonarrId == SeerrFixture.ConflictTmdbSeriesId);
+
+        Assert.DoesNotContain(target.EligibilityFindings, finding => finding.Code.StartsWith("requests-"));
+
+        await DeleteSeriesAsync(scope, target);
+
+        Assert.Equal(SeerrFixture.ConflictTmdbSeriesId, Assert.Single(sonarr.DeletedSeriesIds));
+    }
+
+    [Fact]
+    public async Task TvDeletion_WithTheRuleOnAndSeerrNotConfigured_IsRefused()
+    {
+        await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
+        var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
+        var seerr = Assert.IsType<FakeSeerrClient>(host.Services.GetRequiredService<ISeerrClient>());
+        await using var scope = CreateSignedInScope(host);
+
+        // The window ends before the conflicting request, so only the outage can refuse.
+        await EnableTvRequestRuleAsync(scope, TimeSpan.FromDays(1));
+        await RunTvRankingAsync(scope);
+
+        var target = Assert.Single(await GetTvSnapshotsAsync(scope),
+            snapshot => snapshot.SonarrId == SeerrFixture.ConflictTmdbSeriesId);
+
+        seerr.SetConfigured(false);
+
+        var refused = await Assert.ThrowsAsync<DeletionRefusedException>(() => DeleteSeriesAsync(scope, target));
+
+        Assert.StartsWith("requests-unavailable:", Assert.Single(refused.Reasons));
+        Assert.Empty(sonarr.DeletedSeriesIds);
+
+        Assert.Equal(DeletionAuditOutcome.Refused,
+            Assert.Single(await GetAuditTrailAsync(scope))
+                .Outcome);
+    }
+
+    private static Task DeleteMovieAsync(AsyncServiceScope scope, MovieIdentity movie) =>
+        scope
+            .ServiceProvider
+            .GetRequiredService<IRadarrMovieManagementService>()
+            .DeleteMovieAsync(movie.RadarrId!.Value, movie.TmdbId, DeletionTrigger.SingleRow);
+
+    private static Task DeleteSeriesAsync(AsyncServiceScope scope, TvRankingItem series) =>
+        scope
+            .ServiceProvider
+            .GetRequiredService<ISonarrSeriesManagementService>()
+            .DeleteSeriesAsync(series.SonarrId, series.TvdbId, series.TmdbId, DeletionTrigger.SingleRow);
+
+    /// <summary>Turns the movie request rule on, carrying every other policy value forward.</summary>
+    private static async Task EnableMovieRequestRuleAsync(AsyncServiceScope scope, TimeSpan? window = null)
+    {
+        var settings = scope.ServiceProvider.GetRequiredService<IRankingSettingsService>();
+        var current = await settings.GetScoringPolicyAsync();
+
+        await settings.SaveScoringPolicyAsync(new()
+        {
+            PostReleaseGracePeriod = current.Policy.PostReleaseGracePeriod,
+            WatchLookbackWindow = current.Policy.WatchLookbackWindow,
+            DataFreshnessThreshold = current.Policy.DataFreshnessThreshold,
+            RecentlyAddedGracePeriod = current.Policy.RecentlyAddedGracePeriod,
+            FreeSpaceBufferBytes = current.Policy.FreeSpaceBufferBytes,
+            ProtectRadarrListMovies = current.Policy.ProtectRadarrListMovies,
+            ProtectRecentlyRequestedMovies = true,
+            RecentlyRequestedGracePeriod = window,
+            RuleSettings = current.RuleSettings,
+        });
+    }
+
+    /// <summary>Turns the TV request rule on, carrying every other TV policy value forward.</summary>
+    private static async Task EnableTvRequestRuleAsync(AsyncServiceScope scope, TimeSpan? window = null)
+    {
+        var settings = scope.ServiceProvider.GetRequiredService<ITvRankingSettingsService>();
+        var current = await settings.GetPolicyAsync();
+
+        await settings.SavePolicyAsync(current with
+        {
+            ProtectRecentlyRequestedSeries = true,
+            RecentlyRequestedGracePeriod = window ?? current.RecentlyRequestedGracePeriod,
+        });
+    }
+
+    /// <summary>
+    ///     Runs movie ranking again. Movie runs are ordered by start time alone, so the clock moves past the seeded run's
+    ///     frozen instant first; otherwise the two runs tie and either may read as the latest.
+    /// </summary>
+    private static async Task RunMovieRankingAsync(AsyncServiceScope scope)
+    {
+        Assert
+            .IsType<ScenarioClock>(scope.ServiceProvider.GetRequiredService<IClock>())
+            .Advance(TimeSpan.FromMinutes(1));
+
+        await using var run = scope
+            .ServiceProvider
+            .GetRequiredService<IServiceScopeFactory>()
+            .CreateAsyncScope();
+
+        await run
+            .ServiceProvider
+            .GetRequiredService<IRankingWorkflow>()
+            .RunAsync();
+    }
+
+    private static Task RunTvRankingAsync(AsyncServiceScope scope) =>
+        scope
+            .ServiceProvider
+            .GetRequiredService<ITvRankingWorkflow>()
+            .RunAsync();
+
+    private static async Task<IReadOnlyList<TvRankingItem>> GetTvSnapshotsAsync(AsyncServiceScope scope) =>
+        (await scope
+            .ServiceProvider
+            .GetRequiredService<ITvRankingQueryService>()
+            .GetOverviewAsync())
+        .Snapshots;
+
+    // Case 10: no refusal reason carries a requester name, synthetic or email-shaped.
+    private static void AssertNoRequesterText(IEnumerable<string> reasons)
+    {
+        foreach (var reason in reasons)
+        foreach (var text in SeerrFixture.RequesterTexts)
+            Assert.DoesNotContain(text, reason, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Creates a scope carrying a real admin session, as a signed-in circuit's scope does.</summary>

@@ -186,6 +186,11 @@ public sealed class TvEmptyScenarioTests(EmptyScenarioFixture fixture) : Scenari
 
                 await Expect(session.Page.GetByTestId("tv-ranking-snapshot-table"))
                     .ToContainTextAsync("No");
+
+                // Seerr is not configured and the TV request rule is off, so no Seerr failure is recorded.
+                await Expect(session.Page.GetByTestId("tv-ranking-latest-run"))
+                    .Not
+                    .ToContainTextAsync("Seerr");
             });
 }
 
@@ -265,6 +270,42 @@ public sealed class TvIntegrationErrorsScenarioTests(IntegrationErrorsScenarioFi
                 await Expect(page.GetByTestId("tv-ranking-recommendation"))
                     .Not
                     .ToContainTextAsync("selected candidate(s)");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task SeerrFailure_ListsEveryAffectedSeries(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.TvRanking,
+            async session =>
+            {
+                var page = session.Page;
+
+                var seerr = page
+                    .GetByTestId("tv-ranking-latest-run")
+                    .GetByTestId("ranking-run-warning")
+                    .Filter(new()
+                    {
+                        HasText = "Seerr: Synthetic E2E failure: Seerr request history unavailable.",
+                    });
+
+                await Expect(seerr)
+                    .ToHaveCountAsync(1);
+
+                await seerr
+                    .GetByText("Seerr: Synthetic E2E failure")
+                    .ClickAsync();
+
+                // Request history was unavailable for the whole run, so every series is listed under the failure.
+                foreach (var series in new[]
+                         {
+                             "Cobalt Observatory (2018)", "Ember Almanac (2018)", "Moss Archive (2018)",
+                             "Opal Chronicle (2018)", "Saffron Station (2018)", "Silver Estuary (2018)",
+                             "Velvet Signal (2018)",
+                         })
+                    await Expect(seerr)
+                        .ToContainTextAsync(series);
             });
 }
 

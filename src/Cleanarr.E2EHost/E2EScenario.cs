@@ -10,7 +10,8 @@ public enum E2EScenario
     /// <summary>
     ///     Healthy services, several Radarr movies, watch activity, ratings, a completed ranking run,
     ///     storage recommendations, score breakdowns, an active protection rule, and a healthy Seerr
-    ///     with no requests.
+    ///     with synthetic movie and TV requests, one of them a conflicting TV request. Both request rules stay
+    ///     off, so the requests change no rankable, protected, or recommended row.
     /// </summary>
     Populated,
 
