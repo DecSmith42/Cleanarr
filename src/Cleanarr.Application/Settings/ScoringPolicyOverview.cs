@@ -40,7 +40,8 @@ public sealed record ScoringPolicyOverview
 
 /// <summary>
 ///     The editable subset of the scoring policy the settings UI persists: durations, the free-space
-///     buffer, Radarr import-list protection, and every scoring rule's weight/enablement. Saving always
+///     buffer, Radarr import-list protection, Seerr request protection and its window (null keeps the current
+///     value), and every scoring rule's weight/enablement. Saving always
 ///     creates a new immutable policy version; policy values not editable here (e.g. normalization caps)
 ///     are carried forward unchanged from the current version rather than reset to their type defaults.
 /// </summary>

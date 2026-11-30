@@ -2,7 +2,7 @@ namespace Cleanarr.Application.Settings;
 
 /// <summary>
 ///     The range both settings services accept for a library's Seerr request window. The domain only requires a
-///     positive window; saving a policy through settings narrows it to whole days from 1 to 3650.
+///     positive window; saving a policy through settings narrows it to 1 to 3650 days.
 /// </summary>
 public static class RecentlyRequestedWindowLimits
 {

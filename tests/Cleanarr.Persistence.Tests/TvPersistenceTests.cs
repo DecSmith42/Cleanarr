@@ -729,6 +729,31 @@ public sealed class TvPersistenceTests : IDisposable
     }
 
     [Fact]
+    public async Task SeerrSnapshotFields_WithoutAReadTime_ReadAsUnavailable()
+    {
+        var store = await CreateRankingStoreAsync();
+        var run = Run();
+        await store.StartRunAsync(run);
+
+        await store.CompleteRunAsync(Complete(run),
+            [
+                Item() with
+                {
+                    SeerrRequestCount = 2,
+                    SeerrLatestRequestedUtc = Now.AddDays(-3),
+                    SeerrLatestRequesterId = 42,
+                },
+            ]);
+
+        var read = (await new TvRankingRepository(Factory).GetSnapshotAsync(run.RunId, Item().SonarrId))!;
+
+        Assert.Null(read.SeerrRequestCount);
+        Assert.Null(read.SeerrLatestRequestedUtc);
+        Assert.Null(read.SeerrAsOfUtc);
+        Assert.Null(read.SeerrLatestRequesterId);
+    }
+
+    [Fact]
     public async Task UpgradeFromDeletionAuditSchema_ReadsExistingPoliciesAsOffWith90Days()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

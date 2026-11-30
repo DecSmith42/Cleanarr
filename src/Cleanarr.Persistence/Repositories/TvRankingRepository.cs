@@ -367,6 +367,21 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
         }
     }
 
+    /// <summary>
+    ///     Rebuilds the stored Seerr request summary. A missing or inconsistent count, latest date, or "Seerr" timestamp
+    ///     gives null, which means unavailable, as for movies.
+    /// </summary>
+    private static RequestHistorySummary? SeerrRequests(TvSnapshotEntity entity)
+    {
+        if (entity.SeerrRequestCount is not { } count ||
+            count < 0 ||
+            count == 0 != entity.SeerrLatestRequestedUtc is null ||
+            entity.SourceTimestamps.SingleOrDefault(t => t.Source == "Seerr") is not { } asOf)
+            return null;
+
+        return new(count, entity.SeerrLatestRequestedUtc, asOf.AsOfUtc);
+    }
+
     private static TvRankingItem ToItem(TvSnapshotEntity entity) =>
         new()
         {
@@ -396,11 +411,15 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
                 ?.AsOfUtc,
             WatchAsOfUtc = entity.SourceTimestamps.SingleOrDefault(t => t.Source == "Tautulli")
                 ?.AsOfUtc,
-            SeerrAsOfUtc = entity.SourceTimestamps.SingleOrDefault(t => t.Source == "Seerr")
+            SeerrAsOfUtc = SeerrRequests(entity)
                 ?.AsOfUtc,
-            SeerrRequestCount = entity.SeerrRequestCount,
-            SeerrLatestRequestedUtc = entity.SeerrLatestRequestedUtc,
-            SeerrLatestRequesterId = entity.SeerrLatestRequesterId,
+            SeerrRequestCount = SeerrRequests(entity)
+                ?.RequestCount,
+            SeerrLatestRequestedUtc = SeerrRequests(entity)
+                ?.LatestRequestedUtc,
+            SeerrLatestRequesterId = SeerrRequests(entity) is null
+                ? null
+                : entity.SeerrLatestRequesterId,
             WatchWindowStartUtc = entity.WatchWindowStartUtc,
             IsEligible = entity.IsEligible,
             IsProtected = entity.IsProtected,
