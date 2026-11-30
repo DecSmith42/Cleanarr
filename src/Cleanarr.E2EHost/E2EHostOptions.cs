@@ -8,4 +8,11 @@ public sealed record E2EHostOptions
 
     /// <summary>Maps extra endpoints after the application's own, for a test that needs a route to misbehave.</summary>
     public Action<IEndpointRouteBuilder>? MapTestEndpoints { get; init; }
+
+    /// <summary>
+    ///     Sets <c>ReverseProxy:TrustedProxies</c>. The test client connects from <c>127.0.0.1</c>, so that value
+    ///     simulates a proxy on the same machine. This is the only configuration a test can set, so no test can weaken
+    ///     <c>Auth</c> or <c>AllowedHosts</c>.
+    /// </summary>
+    public string? TrustedProxies { get; init; }
 }

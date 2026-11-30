@@ -91,6 +91,10 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   because a throw tears the circuit down with no redirect. `AdminAuthenticationStateProvider` revalidates every 30
   seconds for idle tabs, and `ReconnectModal.razor.js` reloads when a dropped connection's session has ended.
   `RedirectToLogin` navigates from `OnInitialized`, because dropped render acknowledgements stop `OnAfterRender`.
+- `UseCleanarrForwardedHeaders` runs first in both hosts, before `UseHsts`, `UseHttpsRedirection`, and the error pages,
+  so everything that reads the scheme sees the forwarded one. It adds `ForwardedProtoGuardMiddleware` and the framework
+  `ForwardedHeadersMiddleware` only when `ReverseProxy:TrustedProxies` is set. `UseCleanarrAuthentication` throws if it
+  has not run. The framework host filter runs before it, which is safe only because `Host` is never forwarded.
 - `HubOriginGuardMiddleware` runs before authentication on `/_blazor`: a present Origin must match the request host and
   port, an unparsable Origin is a mismatch, and a WebSocket upgrade with no Origin is refused.
 - Manual and scheduled rankings share `RankingScheduler`; its semaphore prevents concurrent runs, and overlapping
@@ -261,7 +265,8 @@ caches each host's `StorageState`, so existing tests stay signed in without chan
 with no cookie, and `GotoStaticAsync` for static pages such as `/login`, which never open a circuit. Tests that sign out or
 revoke sessions use `IsolatedHostFixture`, because logout ends every session on that host, and they call
 `ExpectStatusCode(401)` for the hub and disconnect requests that follow. Login attempts are rate limited per host, so
-HTTP-level tests start a host per test.
+HTTP-level tests start a host per test. `E2EHostOptions.TrustedProxies` is the only configuration a test can set; with
+`127.0.0.1` it simulates a proxy on the same machine. Host tests assert the raw `Location` header.
 
 ## Configuration and security
 
@@ -270,7 +275,7 @@ options come from `Ranking`; free-space measurement comes from `Storage:Path`; p
 `ConnectionStrings:Cleanarr`.
 TV uses `Storage:TvPath` independently, with no movie-path fallback. An unset path withholds TV recommendations.
 The admin login comes from `Auth:Username` and `Auth:PasswordHash`, with optional `Auth:RequireSecureCookie`, and host
-filtering from `AllowedHosts`.
+filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReverseProxy:TrustedProxies`.
 
 - Keep local credentials in user secrets, environment variables, or an appropriate deployment configuration provider.
   `src/Cleanarr` has a `UserSecretsId`, so `dotnet user-secrets` works for the web project.
@@ -291,8 +296,16 @@ filtering from `AllowedHosts`.
   `AdminPasswordHashCommand.Run(...)` directly.
 - The admin login does not make the application safe for an untrusted network. Do not expose it to the internet, and do
   not imply otherwise: plain HTTP sends the password and session cookie in clear.
-- No `UseForwardedHeaders` is configured, so behind a TLS proxy the app sees `http`. Keep redirects relative, and never key
-  login throttling on `X-Forwarded-For`. `NavigationManager.NavigateTo` during static rendering redirects to an
+- Only `X-Forwarded-Proto` is ever read, and only from the addresses and ranges in `ReverseProxy:TrustedProxies`; unset
+  or blank trusts no proxy. `CleanarrReverseProxyConfiguration.Validate` refuses catch-alls, IPv4 ranges wider than `/8`
+  and IPv6 ranges wider than `/48`, ranges with host bits set, scope IDs, multicast and broadcast, IPv4-mapped or
+  IPv4-compatible IPv6 entries, host names, and the array form. It also refuses `ForwardedHeaders_Enabled` in any form
+  (`ASPNETCORE_FORWARDEDHEADERS_ENABLED`, `DOTNET_FORWARDEDHEADERS_ENABLED`), which would trust `X-Forwarded-For` from
+  every client. A `PostConfigure` pins `ForwardedHeadersOptions` to the validated list, and
+  `EnsureCleanarrForwardedHeaders` re-checks the built options after `Build()`. A change needs a restart. Never enable
+  `XForwardedFor`, `XForwardedHost`, or `XForwardedPrefix`: login throttling stays keyed on the connection address, so
+  behind a proxy all clients share one bucket, and `Host` stays under host filtering and the origin guard. The
+  antiforgery cookie follows the session cookie's `Secure` policy. Keep redirects relative. `NavigationManager.NavigateTo` during static rendering redirects to an
   absolute URI, so a signed-in `GET /login` is redirected by `SignedInLoginRedirectMiddleware` instead.
   `AuthenticationHostTests.Location()` fails on any redirect that is not path-relative.
 - The Atom `BuildDocker` target uses the .NET SDK `PublishContainer` target to package the web application into a

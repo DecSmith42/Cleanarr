@@ -208,6 +208,7 @@ Cleanarr has one admin account, and it refuses to start until that account is co
 | `Auth:PasswordHash` | Yes | None | Hash from `hash-password`; never the password itself |
 | `Auth:RequireSecureCookie` | No | `false` | `true` sends the session cookie over HTTPS only |
 | `AllowedHosts` | No | `localhost;127.0.0.1;[::1]` | Semicolon-separated host names and addresses that may reach Cleanarr |
+| `ReverseProxy:TrustedProxies` | No | None | Semicolon-separated IP addresses or CIDR ranges of a TLS reverse proxy whose `X-Forwarded-Proto` is trusted |
 
 #### Allowed hosts
 
@@ -224,8 +225,28 @@ Docker port mapping needs no entry. Matching is case-insensitive. Your value rep
 
 #### Behind a reverse proxy
 
-Preserve the `Host` header and list the public name in `AllowedHosts`. Otherwise requests get a `400` response, or the
-live connection gets a `403` response. Set `Auth:RequireSecureCookie` to `true` behind TLS.
+One TLS-terminating proxy on your LAN is supported, with Cleanarr at the root of a dedicated host name, not a sub-path
+such as `/cleanarr`. This does not make internet exposure safe.
+
+- The proxy must pass the `Host` header exactly as the browser sent it, including any non-default port, set
+  `X-Forwarded-Proto`, and pass WebSocket upgrades through. Otherwise requests get a `400` response, or the live
+  connection gets a `403` response.
+- List the public name in `AllowedHosts`.
+- Set `ReverseProxy:TrustedProxies` to the proxy's address, for example `192.0.2.20`, or `127.0.0.1;::1` for a proxy on
+  the same machine. Cleanarr then knows the browser used HTTPS, and marks its cookies `Secure`. Only that one header is
+  used: forwarded client addresses and host names are always ignored. Catch-alls such as `0.0.0.0/0`, IPv4 ranges wider
+  than `/8`, IPv6 ranges wider than `/48`, and host names are refused at startup. Changes take effect at restart.
+- Set `Auth:RequireSecureCookie` to `true` as well, so cookies stay `Secure` even if the proxy stops sending the header.
+- Close the direct path: do not publish Cleanarr's own port on the LAN, or bind it to loopback, so HTTP never bypasses
+  the proxy.
+- Outside Development, Cleanarr sends a 30-day `Strict-Transport-Security` header over HTTPS, except to `localhost`
+  and loopback addresses. It applies to the whole host name on every port. Do not share the name with plain-HTTP services.
+
+> [!IMPORTANT]
+> `ASPNETCORE_FORWARDEDHEADERS_ENABLED`, `DOTNET_FORWARDEDHEADERS_ENABLED`, and the `ForwardedHeaders_Enabled` key are
+> refused at startup, whatever their value, because they would trust forwarded client addresses from anyone and let any
+> client dodge the login limit. If you set one by following a generic ASP.NET Core proxy guide, remove it and set
+> `ReverseProxy__TrustedProxies` instead.
 
 > [!WARNING]
 > With `Auth:RequireSecureCookie` set to `true` on plain HTTP, the browser discards the session cookie, so login loops
@@ -240,7 +261,7 @@ live connection gets a `403` response. Set `Auth:RequireSecureCookie` to `true` 
   already running stops before its next item, and each refused item is recorded in the audit trail. A delete request
   already sent to Radarr or Sonarr cannot be recalled.
 - Five login attempts per minute are allowed from one address, and twenty in total. Behind a reverse proxy every visitor
-  shares the proxy's address.
+  shares the proxy's address, because forwarded client addresses are never used.
 - The session cookie is `SameSite=Strict`, so following a link to Cleanarr from another site may show the sign-in page
   first even though you are signed in.
 - Other services on the same host name, such as a different port, receive the session cookie. A dedicated host name is

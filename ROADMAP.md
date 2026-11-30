@@ -38,15 +38,14 @@ fails closed without auth configuration.
 
 ### 2. Running behind a TLS reverse proxy
 
-**Today:** `UseForwardedHeaders` is not configured, so behind a TLS proxy the application sees `http`. Cleanarr must not
-be exposed to the internet.
+**Today:** `ReverseProxy:TrustedProxies` trusts `X-Forwarded-Proto`, and nothing else, from the listed proxy addresses,
+so secure cookies and the scheme are correct behind a TLS proxy. Login throttling stays keyed on the connection address.
+The README covers the settings briefly; full LAN proxy documentation with sample configurations is still planned.
+Cleanarr must not be exposed to the internet.
 
 **Planned:**
 
-- Opt-in forwarded-header support limited to explicitly configured proxy addresses, so that secure cookies and the
-  scheme are correct behind a proxy.
-- Login throttling stays keyed on the connection address, never on a client-supplied `X-Forwarded-For` value.
-- Documentation for a LAN deployment behind a TLS proxy.
+- Documentation for a LAN deployment behind a TLS proxy, with sample Caddy and nginx configurations.
 
 **Not planned:** internet exposure. The single-admin login is not designed for an untrusted network, and this item does
 not change that.
