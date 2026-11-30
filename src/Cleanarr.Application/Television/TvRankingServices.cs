@@ -16,6 +16,8 @@ public sealed class TvRankingSettingsService(ITvPolicyStore policies, ITvProtect
             .ToDomain(policy)
             .Validate();
 
+        RecentlyRequestedWindowLimits.Validate(policy.RecentlyRequestedGracePeriod, nameof(policy));
+
         return await policies
             .SaveNewVersionAsync(policy, cancellationToken)
             .ConfigureAwait(false);

@@ -47,6 +47,20 @@ public sealed class SeriesEligibilityEvaluator
             findings.Add(new("addition-unknown",
                 "Series-added and every stored file's addition time must be known and not future-dated."));
 
+        if (policy.ProtectRecentlyRequestedSeries)
+        {
+            // Never use a "watch-" code here: deletion recomputes these live rather than carrying them forward.
+            if (input.Requests is not { } requests ||
+                requests.AsOfUtc > now ||
+                now - requests.AsOfUtc > policy.DataFreshnessThreshold)
+                findings.Add(new("requests-unavailable",
+                    "Seerr request history is unavailable, incomplete, or stale."));
+
+            if (input.RequestIdentityConflict)
+                findings.Add(new("requests-identity-conflict",
+                    "A Seerr request's TVDb and TMDb TV identities point at different series."));
+        }
+
         return findings
             .Distinct()
             .ToArray();
@@ -72,6 +86,28 @@ public sealed class SeriesProtectionEvaluator
         if (input.EffectiveAddedUtc is { } added && now - added < policy.RecentlyAddedGracePeriod)
             findings.Add(new("latest-addition-grace",
                 "A recent series or episode-file addition protects the entire series."));
+
+        // A stale or future-dated summary gives only the requests-unavailable eligibility finding.
+        if (policy.ProtectRecentlyRequestedSeries &&
+            input.Requests is { LatestRequestedUtc: { } requested } requests &&
+            requests.AsOfUtc <= now &&
+            now - requests.AsOfUtc <= policy.DataFreshnessThreshold)
+        {
+            if (requested > now)
+            {
+                findings.Add(new("recently-requested",
+                    "Requested in Seerr with a future-dated request; protected until it can be verified."));
+            }
+            else
+            {
+                var windowEndsUtc = requested + policy.RecentlyRequestedGracePeriod;
+
+                if (now < windowEndsUtc)
+                    findings.Add(new("recently-requested",
+                        $"Requested in Seerr on {requested:yyyy-MM-dd}; protected until {windowEndsUtc:yyyy-MM-dd} " +
+                        $"({policy.RecentlyRequestedGracePeriod.TotalDays:0}-day request window)."));
+            }
+        }
 
         foreach (var rule in rules)
         {

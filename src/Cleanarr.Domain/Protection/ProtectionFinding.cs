@@ -39,6 +39,12 @@ public enum ProtectionReason
 
     /// <summary>An operator manually protected the movie outside of a configured rule.</summary>
     Manual,
+
+    /// <summary>
+    ///     The movie has a counted Seerr request inside the policy's request window. Appended last so existing
+    ///     member positions do not change.
+    /// </summary>
+    RecentlyRequested,
 }
 
 /// <summary>A single protection finding paired with a human-readable explanation.</summary>

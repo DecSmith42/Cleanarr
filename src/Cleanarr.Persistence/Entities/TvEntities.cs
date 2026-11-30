@@ -8,6 +8,11 @@ public sealed class TvPolicyEntity
 
     public bool ProtectContinuingSeries { get; set; }
 
+    public bool ProtectRecentlyRequestedSeries { get; set; }
+
+    public long RecentlyRequestedGracePeriodTicks { get; set; } = TimeSpan.FromDays(90)
+        .Ticks;
+
     public long LatestAiringGracePeriodTicks { get; set; }
 
     public long RecentlyAddedGracePeriodTicks { get; set; }
@@ -160,6 +165,14 @@ public sealed class TvSnapshotEntity
     public DateTimeOffset EvaluatedUtc { get; set; }
 
     public DateTimeOffset? WatchWindowStartUtc { get; set; }
+
+    /// <summary>Counted Seerr requests. Null when request history was unavailable or not gathered.</summary>
+    public int? SeerrRequestCount { get; set; }
+
+    public DateTimeOffset? SeerrLatestRequestedUtc { get; set; }
+
+    /// <summary>The latest requester's opaque Seerr user ID. User activity data; never logged or put in text.</summary>
+    public int? SeerrLatestRequesterId { get; set; }
 
     public bool IsEligible { get; set; }
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Cleanarr.Application.Television;
 using Cleanarr.Domain.Television;
@@ -40,6 +41,8 @@ public sealed class TvPersistenceTests : IDisposable
         {
             PolicyVersion = 999,
             ProtectContinuingSeries = false,
+            ProtectRecentlyRequestedSeries = true,
+            RecentlyRequestedGracePeriod = TimeSpan.FromTicks(888),
             LatestAiringGracePeriod = TimeSpan.FromTicks(111),
             RecentlyAddedGracePeriod = TimeSpan.FromTicks(222),
             WatchLookbackWindow = TimeSpan.FromTicks(333),
@@ -508,8 +511,18 @@ public sealed class TvPersistenceTests : IDisposable
                 .GetService<IMigrator>()
                 .MigrateAsync("20260919063620_AddTmdbMovieMetadataCache");
 
-            var moviePolicy = await new ScoringPolicyRepository(db, _clock).GetCurrentAsync();
+            // Rows in tables that later migrations widen are written with SQL, because the current entity types carry
+            // columns this schema does not have yet.
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO ScoringPolicies (Version, CreatedUtc, DataFreshnessThresholdTicks, " +
+                "FreeSpaceBufferBytes, " +
+                "PostReleaseGracePeriodTicks, ProtectRadarrListMovies, RecentlyAddedGracePeriodTicks, " +
+                "WatchLookbackWindowTicks) VALUES (1, {0}, 6048000000000, 0, 25920000000000, 1, 25920000000000, " +
+                "315360000000000)",
+                SqliteText(Now));
+
             var runId = Guid.NewGuid();
+            var snapshotId = Guid.NewGuid();
 
             db.RankingRuns.Add(new()
             {
@@ -517,7 +530,7 @@ public sealed class TvPersistenceTests : IDisposable
                 StartedUtc = Now,
                 CompletedUtc = Now,
                 Status = "Completed",
-                PolicyVersion = moviePolicy.PolicyVersion,
+                PolicyVersion = 1,
                 Failures =
                 [
                     new()
@@ -530,38 +543,34 @@ public sealed class TvPersistenceTests : IDisposable
                 ],
             });
 
-            db.RankingSnapshots.Add(new()
+            await db.SaveChangesAsync();
+
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO RankingSnapshots (Id, RunId, TmdbId, MovieTitle, PolicyVersion, IsEligible, " +
+                "IsProtected, " +
+                "ScorePolicyVersion, CalculatedAtUtc) VALUES ({0}, {1}, 7, 'Synthetic movie', 1, 1, 0, 1, {2})",
+                SqliteText(snapshotId),
+                SqliteText(runId),
+                SqliteText(Now));
+
+            db.ScoreContributions.Add(new()
             {
                 Id = Guid.NewGuid(),
-                RunId = runId,
-                TmdbId = 7,
-                MovieTitle = "Synthetic movie",
-                PolicyVersion = 1,
-                IsEligible = true,
-                ScorePolicyVersion = 1,
-                CalculatedAtUtc = Now,
-                ScoreContributions =
-                [
-                    new()
-                    {
-                        Id = Guid.NewGuid(),
-                        RuleId = "audience-rating",
-                        DisplayName = "Audience",
-                        NormalizedValue = 0.5,
-                        Weight = 2,
-                        Explanation = "Synthetic contribution.",
-                    },
-                ],
-                PersonCredits =
-                [
-                    new()
-                    {
-                        Id = Guid.NewGuid(),
-                        TmdbPersonId = 8,
-                        DisplayName = "Synthetic person",
-                        Role = "Cast",
-                    },
-                ],
+                SnapshotId = snapshotId,
+                RuleId = "audience-rating",
+                DisplayName = "Audience",
+                NormalizedValue = 0.5,
+                Weight = 2,
+                Explanation = "Synthetic contribution.",
+            });
+
+            db.SnapshotPersonCredits.Add(new()
+            {
+                Id = Guid.NewGuid(),
+                SnapshotId = snapshotId,
+                TmdbPersonId = 8,
+                DisplayName = "Synthetic person",
+                Role = "Cast",
             });
 
             db.ProtectionRules.Add(new()
@@ -630,14 +639,206 @@ public sealed class TvPersistenceTests : IDisposable
         var tvStore = new TvRankingRepository(factory);
         await tvStore.StartRunAsync(tvRun);
         await tvStore.CompleteRunAsync(Complete(tvRun), [Item()]);
-        var after = await ReadMovieTablesAsync(connection);
+        // Later migrations may add columns to movie tables; every value that existed before must be unchanged.
+        var after = await ReadMovieTablesAsync(connection, before.ToDictionary(t => t.Key, t => t.Value.Columns));
         Assert.Equal(before.Keys.Order(), after.Keys.Order());
 
         foreach (var table in before.Keys)
             Assert.Equal(before[table], after[table]);
     }
 
-    private static async Task<Dictionary<string, string>> ReadMovieTablesAsync(SqliteConnection connection)
+    [Fact]
+    public async Task SeerrPolicyFields_DefaultOffWith90Days_AndANewVersionKeepsThem()
+    {
+        var store = new TvPolicyRepository(Factory, _clock);
+        var defaults = await store.GetCurrentAsync();
+
+        Assert.False(defaults.ProtectRecentlyRequestedSeries);
+        Assert.Equal(TimeSpan.FromDays(90), defaults.RecentlyRequestedGracePeriod);
+
+        var saved = await store.SaveNewVersionAsync(defaults with
+        {
+            ProtectRecentlyRequestedSeries = true,
+            RecentlyRequestedGracePeriod = TimeSpan.FromDays(45),
+        });
+
+        var next = await store.SaveNewVersionAsync(saved with
+        {
+            FreeSpaceBufferBytes = 1,
+        });
+
+        var current = await new TvPolicyRepository(Factory, _clock).GetCurrentAsync();
+        Assert.Equal(next.PolicyVersion, current.PolicyVersion);
+        Assert.True(current.ProtectRecentlyRequestedSeries);
+        Assert.Equal(TimeSpan.FromDays(45), current.RecentlyRequestedGracePeriod);
+    }
+
+    [Fact]
+    public async Task SeerrSnapshotFields_RoundTripNullZeroAndPositiveSeparately()
+    {
+        var store = await CreateRankingStoreAsync();
+        var run = Run();
+        await store.StartRunAsync(run);
+
+        var unavailable = Item() with
+        {
+            SonarrId = 1,
+        };
+
+        var none = Item() with
+        {
+            SonarrId = 2,
+            SeerrRequestCount = 0,
+            SeerrAsOfUtc = Now.AddMinutes(-1),
+        };
+
+        var requested = Item() with
+        {
+            SonarrId = 3,
+            SeerrRequestCount = 2,
+            SeerrLatestRequestedUtc = Now.AddDays(-3),
+            SeerrAsOfUtc = Now.AddMinutes(-2),
+            SeerrLatestRequesterId = 42,
+        };
+
+        await store.CompleteRunAsync(Complete(run), [unavailable, none, requested]);
+        var fresh = new TvRankingRepository(Factory);
+
+        foreach (var item in new[] { unavailable, none, requested })
+            AssertJsonEqual(item, await fresh.GetSnapshotAsync(run.RunId, item.SonarrId));
+
+        var noneRead = (await fresh.GetSnapshotAsync(run.RunId, none.SonarrId))!;
+        Assert.Equal(0, noneRead.SeerrRequestCount);
+        Assert.Null(noneRead.SeerrLatestRequestedUtc);
+        Assert.Equal(Now.AddMinutes(-1), noneRead.SeerrAsOfUtc);
+
+        var unavailableRead = (await fresh.GetSnapshotAsync(run.RunId, unavailable.SonarrId))!;
+        Assert.Null(unavailableRead.SeerrRequestCount);
+        Assert.Null(unavailableRead.SeerrAsOfUtc);
+
+        await using var db = _fixture.CreateContext();
+
+        Assert.False(await db
+            .Set<TvSnapshotTimestampEntity>()
+            .AnyAsync(t => t.RunId == run.RunId && t.SonarrId == unavailable.SonarrId && t.Source == "Seerr"));
+
+        Assert.Equal(2,
+            await db
+                .Set<TvSnapshotTimestampEntity>()
+                .CountAsync(t => t.RunId == run.RunId && t.Source == "Seerr"));
+    }
+
+    [Fact]
+    public async Task SeerrSnapshotFields_WithoutAReadTime_ReadAsUnavailable()
+    {
+        var store = await CreateRankingStoreAsync();
+        var run = Run();
+        await store.StartRunAsync(run);
+
+        await store.CompleteRunAsync(Complete(run),
+            [
+                Item() with
+                {
+                    SeerrRequestCount = 2,
+                    SeerrLatestRequestedUtc = Now.AddDays(-3),
+                    SeerrLatestRequesterId = 42,
+                },
+            ]);
+
+        var read = (await new TvRankingRepository(Factory).GetSnapshotAsync(run.RunId, Item().SonarrId))!;
+
+        Assert.Null(read.SeerrRequestCount);
+        Assert.Null(read.SeerrLatestRequestedUtc);
+        Assert.Null(read.SeerrAsOfUtc);
+        Assert.Null(read.SeerrLatestRequesterId);
+    }
+
+    [Fact]
+    public async Task UpgradeFromDeletionAuditSchema_ReadsExistingPoliciesAsOffWith90Days()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<CleanarrDbContext>().UseSqlite(connection)
+            .Options;
+
+        var runId = Guid.NewGuid();
+        var snapshotId = Guid.NewGuid();
+
+        await using (var db = new CleanarrDbContext(options))
+        {
+            await db
+                .GetService<IMigrator>()
+                .MigrateAsync("20261022153340_AddDeletionAudits");
+
+            // Movie list protection is on in this row, so the test also shows the new flag is not copied from it.
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO ScoringPolicies (Version, CreatedUtc, DataFreshnessThresholdTicks, " +
+                "FreeSpaceBufferBytes, " +
+                "PostReleaseGracePeriodTicks, ProtectRadarrListMovies, RecentlyAddedGracePeriodTicks, " +
+                "WatchLookbackWindowTicks) VALUES (1, {0}, 6048000000000, 0, 25920000000000, 1, 25920000000000, " +
+                "315360000000000)",
+                SqliteText(Now));
+
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO TvPolicies (Version, CreatedUtc, ProtectContinuingSeries, LatestAiringGracePeriodTicks, " +
+                "RecentlyAddedGracePeriodTicks, WatchLookbackWindowTicks, DataFreshnessThresholdTicks, " +
+                "StorageMeasurementFreshnessThresholdTicks, FreeSpaceBufferBytes, " +
+                "MinimumVoteCountForRatingConfidence, EpisodePlaysNormalizationCap, DistinctViewersNormalizationCap, " +
+                "NoPlaysNormalizedValue, MaxTimeSinceLastWatchedForNormalizationTicks, " +
+                "MaxTimeSinceAddedForNormalizationTicks, StorageImpactNormalizationCapBytes) VALUES (1, {0}, 1, " +
+                "25920000000000, 25920000000000, 315360000000000, 6048000000000, 36000000000, 0, 100, 20, 5, 1, " +
+                "315360000000000, 630720000000000, 50000000000)",
+                SqliteText(Now));
+
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO RankingRuns (Id, StartedUtc, CompletedUtc, Status, PolicyVersion) " +
+                "VALUES ({0}, {1}, {1}, {2}, 1)",
+                SqliteText(runId),
+                SqliteText(Now),
+                nameof(RankingRunStatus.Completed));
+
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO RankingSnapshots (Id, RunId, TmdbId, PolicyVersion, IsEligible, IsProtected, " +
+                "CalculatedAtUtc) VALUES ({0}, {1}, 7, 1, 1, 0, {2})",
+                SqliteText(snapshotId),
+                SqliteText(runId),
+                SqliteText(Now));
+        }
+
+        await using (var db = new CleanarrDbContext(options))
+            await db.Database.MigrateAsync();
+
+        await using (var db = new CleanarrDbContext(options))
+        {
+            var moviePolicy = await new ScoringPolicyRepository(db, _clock).GetCurrentAsync();
+            Assert.Equal(1, moviePolicy.PolicyVersion);
+            Assert.True(moviePolicy.ProtectRadarrListMovies);
+            Assert.False(moviePolicy.ProtectRecentlyRequestedMovies);
+            Assert.Equal(TimeSpan.FromDays(90), moviePolicy.RecentlyRequestedGracePeriod);
+
+            var snapshot = Assert.Single(await new RankingSnapshotRepository(db).GetLatestAsync());
+            Assert.Null(snapshot.Requests);
+            Assert.Null(snapshot.SeerrLatestRequesterId);
+        }
+
+        var tvPolicy = await new TvPolicyRepository(new TestFactory(() => new(options)), _clock).GetCurrentAsync();
+        Assert.Equal(1, tvPolicy.PolicyVersion);
+        Assert.False(tvPolicy.ProtectRecentlyRequestedSeries);
+        Assert.Equal(TimeSpan.FromDays(90), tvPolicy.RecentlyRequestedGracePeriod);
+    }
+
+    private static string SqliteText(Guid value) =>
+        value
+            .ToString()
+            .ToUpperInvariant();
+
+    private static string SqliteText(DateTimeOffset value) =>
+        value.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFFzzz", CultureInfo.InvariantCulture);
+
+    private static async Task<Dictionary<string, (string Columns, string Rows)>> ReadMovieTablesAsync(
+        SqliteConnection connection,
+        IReadOnlyDictionary<string, string>? columnsByTable = null)
     {
         var tables = new List<string>();
 
@@ -653,14 +854,19 @@ public sealed class TvPersistenceTests : IDisposable
                 tables.Add(reader.GetString(0));
         }
 
-        var result = new Dictionary<string, string>();
+        var result = new Dictionary<string, (string Columns, string Rows)>();
 
         foreach (var table in tables)
         {
+            var columns = columnsByTable?.GetValueOrDefault(table) ?? "*";
             await using var command = connection.CreateCommand();
-            command.CommandText = $"SELECT * FROM [{table}] ORDER BY rowid";
+            command.CommandText = $"SELECT {columns} FROM [{table}] ORDER BY rowid";
             await using var reader = await command.ExecuteReaderAsync();
             var rows = new List<object[]>();
+            var names = string.Join(", ",
+                Enumerable
+                    .Range(0, reader.FieldCount)
+                    .Select(i => $"[{reader.GetName(i)}]"));
 
             while (await reader.ReadAsync())
             {
@@ -669,7 +875,7 @@ public sealed class TvPersistenceTests : IDisposable
                 rows.Add(values);
             }
 
-            result.Add(table, JsonSerializer.Serialize(rows));
+            result.Add(table, (names, JsonSerializer.Serialize(rows)));
         }
 
         return result;

@@ -191,6 +191,9 @@ public sealed class RankingSnapshotRepository(CleanarrDbContext db) : IRankingSn
             ReclaimableBytes = snapshot.ReclaimableBytes,
             LastWatchedUtc = snapshot.LastWatchedUtc,
             DistinctViewersInLookback = snapshot.DistinctViewersInLookback,
+            SeerrRequestCount = snapshot.Requests?.RequestCount,
+            SeerrLatestRequestedUtc = snapshot.Requests?.LatestRequestedUtc,
+            SeerrLatestRequesterId = snapshot.SeerrLatestRequesterId,
             PolicyVersion = snapshot.PolicyVersion,
             CalculatedAtUtc = snapshot.CalculatedAtUtc,
             EligibilityFindings = snapshot
@@ -227,8 +230,7 @@ public sealed class RankingSnapshotRepository(CleanarrDbContext db) : IRankingSn
                     Position = position,
                 })
                 .ToList(),
-            SourceDataTimestamps = snapshot
-                .SourceDataTimestamps
+            SourceDataTimestamps = SourceTimestampsToStore(snapshot)
                 .Select(kv => new SnapshotSourceTimestampEntity
                 {
                     Id = Guid.NewGuid(),
@@ -254,8 +256,46 @@ public sealed class RankingSnapshotRepository(CleanarrDbContext db) : IRankingSn
         };
     }
 
+    /// <summary>
+    ///     The source timestamps to store for a snapshot. A non-null request summary is authoritative for the
+    ///     <c>"Seerr"</c> key, so the summary's read time survives a round trip even if the caller left it out.
+    /// </summary>
+    private static IEnumerable<KeyValuePair<string, DateTimeOffset?>> SourceTimestampsToStore(
+        RankingSnapshot snapshot)
+    {
+        if (snapshot.Requests is null)
+            return snapshot.SourceDataTimestamps;
+
+        var timestamps = new Dictionary<string, DateTimeOffset?>(snapshot.SourceDataTimestamps, StringComparer.Ordinal)
+        {
+            [RankingInputGatherer.SourceNames.Seerr] = snapshot.Requests.AsOfUtc,
+        };
+
+        return timestamps;
+    }
+
+    /// <summary>
+    ///     Rebuilds the request summary from its columns and the <c>"Seerr"</c> timestamp. Missing or inconsistent
+    ///     values give null, which every consumer treats as unavailable request history.
+    /// </summary>
+    private static RequestHistorySummary? ToRequestSummary(
+        RankingSnapshotEntity entity,
+        IReadOnlyDictionary<string, DateTimeOffset?> timestamps)
+    {
+        if (entity.SeerrRequestCount is not { } count ||
+            count < 0 ||
+            count == 0 != entity.SeerrLatestRequestedUtc is null ||
+            !timestamps.TryGetValue(RankingInputGatherer.SourceNames.Seerr, out var asOfUtc) ||
+            asOfUtc is null)
+            return null;
+
+        return new(count, entity.SeerrLatestRequestedUtc, asOfUtc.Value);
+    }
+
     private static RankingSnapshot ToDomain(RankingSnapshotEntity entity)
     {
+        var timestamps = entity.SourceDataTimestamps.ToDictionary(t => t.SourceName, t => t.TimestampUtc);
+        var requests = ToRequestSummary(entity, timestamps);
         var eligibility = entity.IsEligible
             ? EligibilityResult.Eligible()
             : EligibilityResult.Ineligible(entity
@@ -325,7 +365,11 @@ public sealed class RankingSnapshotRepository(CleanarrDbContext db) : IRankingSn
             ReclaimableBytes = entity.ReclaimableBytes,
             LastWatchedUtc = entity.LastWatchedUtc,
             DistinctViewersInLookback = entity.DistinctViewersInLookback,
-            SourceDataTimestamps = entity.SourceDataTimestamps.ToDictionary(t => t.SourceName, t => t.TimestampUtc),
+            Requests = requests,
+            SeerrLatestRequesterId = requests is null
+                ? null
+                : entity.SeerrLatestRequesterId,
+            SourceDataTimestamps = timestamps,
             PolicyVersion = entity.PolicyVersion,
             CalculatedAtUtc = entity.CalculatedAtUtc,
         };

@@ -43,6 +43,8 @@ public sealed class TvPolicyRepository(IDbContextFactory<CleanarrDbContext> fact
         {
             CreatedUtc = clock.UtcNow,
             ProtectContinuingSeries = policy.ProtectContinuingSeries,
+            ProtectRecentlyRequestedSeries = policy.ProtectRecentlyRequestedSeries,
+            RecentlyRequestedGracePeriodTicks = policy.RecentlyRequestedGracePeriod.Ticks,
             LatestAiringGracePeriodTicks = policy.LatestAiringGracePeriod.Ticks,
             RecentlyAddedGracePeriodTicks = policy.RecentlyAddedGracePeriod.Ticks,
             WatchLookbackWindowTicks = policy.WatchLookbackWindow.Ticks,
@@ -83,6 +85,8 @@ public sealed class TvPolicyRepository(IDbContextFactory<CleanarrDbContext> fact
         {
             PolicyVersion = entity.Version,
             ProtectContinuingSeries = entity.ProtectContinuingSeries,
+            ProtectRecentlyRequestedSeries = entity.ProtectRecentlyRequestedSeries,
+            RecentlyRequestedGracePeriod = TimeSpan.FromTicks(entity.RecentlyRequestedGracePeriodTicks),
             LatestAiringGracePeriod = TimeSpan.FromTicks(entity.LatestAiringGracePeriodTicks),
             RecentlyAddedGracePeriod = TimeSpan.FromTicks(entity.RecentlyAddedGracePeriodTicks),
             WatchLookbackWindow = TimeSpan.FromTicks(entity.WatchLookbackWindowTicks),

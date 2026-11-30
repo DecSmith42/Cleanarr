@@ -10,6 +10,12 @@ public sealed record TvPolicySettings
 
     public bool ProtectContinuingSeries { get; init; } = true;
 
+    /// <summary>Whether a recent counted Seerr request is a hard veto for the series. Off by default.</summary>
+    public bool ProtectRecentlyRequestedSeries { get; init; }
+
+    /// <summary>How long after the latest counted Seerr request a series stays protected. 90 days by default.</summary>
+    public TimeSpan RecentlyRequestedGracePeriod { get; init; } = TimeSpan.FromDays(90);
+
     public TimeSpan LatestAiringGracePeriod { get; init; } = TimeSpan.FromDays(30);
 
     public TimeSpan RecentlyAddedGracePeriod { get; init; } = TimeSpan.FromDays(30);
@@ -147,6 +153,21 @@ public sealed record TvRankingItem
     public DateTimeOffset? WatchAsOfUtc { get; init; }
 
     public DateTimeOffset? WatchWindowStartUtc { get; init; }
+
+    /// <summary>Counted Seerr requests for the series. Null when request history was unavailable.</summary>
+    public int? SeerrRequestCount { get; init; }
+
+    /// <summary>The latest counted Seerr request's time. Null when there is none or history was unavailable.</summary>
+    public DateTimeOffset? SeerrLatestRequestedUtc { get; init; }
+
+    /// <summary>When Seerr was read for this item; stored as the <c>"Seerr"</c> source timestamp.</summary>
+    public DateTimeOffset? SeerrAsOfUtc { get; init; }
+
+    /// <summary>
+    ///     The Seerr user ID of the latest counted request's requester. It is user activity data: never put it in a
+    ///     finding, refusal reason, failure message, log, or telemetry.
+    /// </summary>
+    public int? SeerrLatestRequesterId { get; init; }
 
     public bool IsEligible { get; init; }
 

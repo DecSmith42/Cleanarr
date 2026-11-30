@@ -294,5 +294,8 @@ public sealed class RankingInputGatherer(
         public const string Tautulli = "Tautulli";
         public const string Tmdb = "Tmdb";
         public const string Storage = "Storage";
+
+        /// <summary>The Seerr failure source and the <c>"Seerr"</c> source-timestamp key.</summary>
+        public const string Seerr = "Seerr";
     }
 }

@@ -37,7 +37,7 @@ All line references are to the `chore/add-roadmap` branch at commit `1350c4c`.
 | D7 | The client pages with `take`, `skip`, `sort=added` and `sortDirection=desc`, and copies the completeness checks of `TautulliClient.GetEpisodeHistoryAsync` (`TautulliClient.cs:157-254`). Any inconsistency, truncation, or malformed row throws, and the whole history counts as unavailable. Rows are never skipped. | Partial results must not look like "no requests". |
 | D8 | Every history fetch first calls `GET api/v1/auth/me` and requires `ADMIN`, `MANAGE_REQUESTS` or `REQUEST_VIEW`. | A key that cannot see all requests gets only its own, with no error. That would silently remove protection. |
 | D9 | No requester name appears in any persisted or logged text: finding explanations, veto strings, `RefusalReasons`, `RankingRunSourceFailure.ErrorMessage`, exception messages, logs, or telemetry. The date and count are enough. | These strings are persisted (§9.1). |
-| D10 | Recommended: the requester display name is **held in memory only**, for the latest completed run. Snapshots persist only the aggregate request count and the latest request date. Owner decision O1 may choose otherwise. | `RankingSnapshotEntity.cs:6` says snapshots carry "no individual user activity", and `EntitySafetyTests` enforces related rules. |
+| D10 | Decided (O1, owner): the requester display name is **held in memory only**, for the latest completed run. Snapshots persist the aggregate request count, the latest request date, and the latest requester's opaque Seerr user ID, never the name. | `RankingSnapshotEntity.cs:6` says snapshots carry "no individual user activity", and `EntitySafetyTests` enforces related rules. |
 | D11 | The `/status` card uses public `GET api/v1/status` for the version and authenticated `GET api/v1/auth/me` for the key and permissions. If Seerr is not configured, the card says "Not configured", not "Unavailable". | `api/v1/status` is public, so on its own it does not prove the key works. |
 | D12 | The settings toggles ship in the same PR as deletion revalidation (PR 3). | An admin must never be able to enable a rule that deletion does not yet enforce. |
 | D13 | Deletion-time checks go into the shared `MovieDeletionRevalidator` and `SeriesDeletionRevalidator` that design 08 PR 1 extracts, not into the management services. PR 3 depends on 08 PR 1. Season deletion (design 06) inherits the TV checks by calling the series revalidator, and inherits the TV ranking findings by exclusion. | README cross-cutting decisions X1 and X2: there is one implementation of series-level revalidation. |
@@ -323,7 +323,10 @@ public sealed record RequestHistorySummary
   | `asOf - LatestRequestedUtc < RecentlyRequestedGracePeriod` | `RecentlyRequested`: "Requested in Seerr on {yyyy-MM-dd}; protected until {yyyy-MM-dd} ({N}-day request window)." |
 
   The explanation text never names the requester.
-- `RankingSnapshot`: `RequestHistorySummary? Requests { get; init; }` for display.
+- `RankingSnapshot`: `RequestHistorySummary? Requests { get; init; }` for display, and `int? SeerrLatestRequesterId`,
+  kept beside the summary rather than inside it so the evaluators never see it.
+- `RequestHistorySummary` is built with a constructor that enforces the invariant. `RequestCount` and
+  `LatestRequestedUtc` are get-only, so `with { AsOfUtc = ... }` is the only change a caller can make.
 
 **TV**
 
@@ -339,7 +342,9 @@ public sealed record RequestHistorySummary
     reads only the window. With the flag off, Seerr data is used for display only, and a conflicting request is simply
     not shown.
 - `SeriesProtectionEvaluator` adds `recently-requested`, with the same message shape as for movies and no name.
-- `TvRankingItem`: `int? SeerrRequestCount`, `DateTimeOffset? SeerrLatestRequestedUtc`, `DateTimeOffset? SeerrAsOfUtc`.
+- `TvRankingItem`: `int? SeerrRequestCount`, `DateTimeOffset? SeerrLatestRequestedUtc`, `DateTimeOffset? SeerrAsOfUtc`,
+  and `int? SeerrLatestRequesterId`. `TvMapping.ToItem` copies the first three from the input's summary; the requester
+  ID is not on `SeriesScoringInput`, so PR 3 sets it on the item.
 
 ### 5.4 Persistence (one migration: `AddSeerrRequestProtection`)
 
@@ -347,12 +352,18 @@ public sealed record RequestHistorySummary
 |---|---|---|
 | `ScoringPolicies` | `ProtectRecentlyRequestedMovies` (INTEGER, not null), `RecentlyRequestedGracePeriodTicks` (INTEGER, not null) | `0`; 90 days in ticks (`77760000000000`) |
 | `TvPolicies` | `ProtectRecentlyRequestedSeries`, `RecentlyRequestedGracePeriodTicks` | `0`; 90 days in ticks |
-| `RankingSnapshots` | `SeerrRequestCount` (INTEGER, null), `SeerrLatestRequestedUtc` (null) | `NULL` |
-| `TvSnapshots` | `SeerrRequestCount`, `SeerrLatestRequestedUtc` | `NULL` |
+| `RankingSnapshots` | `SeerrRequestCount` (INTEGER, null), `SeerrLatestRequestedUtc` (null), `SeerrLatestRequesterId` (INTEGER, null) | `NULL` |
+| `TvSnapshots` | `SeerrRequestCount`, `SeerrLatestRequestedUtc`, `SeerrLatestRequesterId` | `NULL` |
 
 - Seerr's read time is stored as a source timestamp, not a column: key `"Seerr"` in `SnapshotSourceTimestamps` for movies,
   and in `TvSnapshotTimestamps` for TV, written only when the data was available.
-- No new table. No requester ID or name is persisted under the recommended option (O1).
+- No new table. Under owner decision O1 the latest requester's Seerr user ID is persisted, as an opaque integer, and no
+  requester name or email is.
+- The 90-day tick defaults for existing rows are set in the migration's `Up`, not in the EF model, so a new row always
+  stores the value the repository writes.
+- Movies: a non-null `Requests` is authoritative for the `"Seerr"` timestamp when a snapshot is saved, so the read time
+  survives even if the caller left the key out. On read, `Requests` is rebuilt only from a non-null count and a non-null
+  `"Seerr"` timestamp that satisfy the invariant; anything else reads as `null`, which means unavailable.
 - Existing tables keep their names. Generate the migration with
   `dotnet ef migrations add AddSeerrRequestProtection --project src\Cleanarr.Persistence --startup-project src\Cleanarr.Persistence`.
   The design-time `CleanarrDbContextFactory` uses a throwaway `cleanarr-design.db`, so the tool never builds or starts
@@ -651,7 +662,9 @@ See §8.
 
 #### 6.3.5 Settings
 
-- `ScoringPolicyUpdate` and `ScoringPolicyOverview` get the two fields, and `RankingSettingsService.SaveScoringPolicyAsync`
+- `ScoringPolicyUpdate` gets the two fields as nullable values, where `null` keeps the current version's value, so a
+  caller that does not edit request protection (the settings page before PR 3, the E2E seeder) never resets it.
+  `ScoringPolicyOverview` already exposes them through its `Policy`. `RankingSettingsService.SaveScoringPolicyAsync`
   carries them (`IRankingSettingsService.cs:103-111`).
 - Validation: a window of 1 to 3650 days.
 - Enabling the flag while `!IsConfigured` is **allowed**, and the overview reports `SeerrConfigured = false` so the UI
@@ -720,8 +733,9 @@ The class comment (`:5-11`) changes to list Seerr as optional.
     upgraded database (rows created before the migration) reads `false` and 90 days;
   - `RankingSnapshotRepositoryTests`: `null` and zero-count summaries round-trip separately, and so does the `"Seerr"`
     timestamp;
-  - `EntitySafetyTests`: no new entity types. Add a test that `RankingSnapshotEntity` and `TvSnapshotEntity` have no
-    property containing `requester`, `user`, `displayname`, or `email`. It locks in D10 and must change deliberately if
+  - `EntitySafetyTests`: no new entity types. Add a test that `RankingSnapshotEntity` and `TvSnapshotEntity` have
+    exactly one property containing `requester`, `user`, `displayname`, or `email`: `int? SeerrLatestRequesterId`.
+    It locks in D10 and O1 and must change deliberately if
     O1 chooses persistence.
 
 ### 6.5 Web application (`src/Cleanarr`)
@@ -967,7 +981,8 @@ their `mediaInfo.requests` shape was not verified.
 
 ### 9.2 Recommended handling of requester names (D10, owner decision O1)
 
-- **Persisted:** per snapshot, the request count and the latest request date only. These are item-level aggregates like
+- **Persisted:** per snapshot, the request count, the latest request date, and the latest requester's Seerr user ID
+  (owner decision O1, option (b)). The count and date are item-level aggregates like
   `LastWatchedUtc`.
 - **In memory only:** `ISeerrRequesterDirectory`, a singleton. For each library it holds the run ID and, per stable key
   (TMDb movie ID, or Sonarr ID for TV), a `SeerrRequestDisplay`: the latest requester's display name, or `null`, and the
@@ -1045,6 +1060,10 @@ server, and the oldest supported Seerr version (O7) is not yet pinned. Both are 
   - the E2E host, which has no `Seerr` configuration, starts in `CleanarrE2EHostFactoryTests`.
 
 ### PR 2: Domain models, policy fields and persistence
+
+**Status:** implemented. It follows owner decision O1 and adds `SeerrLatestRequesterId` to both snapshot tables in
+the same migration (§5.4). The migration was generated by the EF Core 11 design package, which also rewrote the model
+snapshot in its own layout.
 
 **Scope:**
 
@@ -1183,7 +1202,7 @@ display code.
 
 | # | Question | Recommended default |
 |---|---|---|
-| O1 | Persist the requester name, only the Seerr user ID, or neither? | Neither. Names in memory only (§9.2). |
+| O1 | Persist the requester name, only the Seerr user ID, or neither? | Decided by the owner: persist the Seerr user ID only, never the name (§9.2). |
 | O2 | Which request states count: pending, approved, failed, completed, declined? | Count every state except **declined** |
 | O3 | Do 4K requests and Seerr auto-requests (watchlist sync) count? | Both count |
 | O4 | Is the window measured from the latest request or the first? | Latest `createdAt` |

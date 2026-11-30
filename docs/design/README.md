@@ -168,7 +168,7 @@ and 06 both follow this.
    01 PR 3, container root-mount guard.
 7. Done: 01 PR 4 Compose sample (ships item 1). The sample still loads a local `BuildDocker` archive: the GHCR publish
    step from the item 1 owner decision is not built yet. Then 02 PR 3 proxy docs.
-8. 03 PRs 1-4 (Seerr). Done: 03 PR 1, the `Cleanarr.Seerr` client and `/status` card. 04 PRs 1-3 are dropped while item 4 is closed (see Owner decisions); if they return, they run
+8. 03 PRs 1-4 (Seerr). Done: 03 PR 1, the `Cleanarr.Seerr` client and `/status` card; 03 PR 2, the domain models, policy fields and persistence. 04 PRs 1-3 are dropped while item 4 is closed (see Owner decisions); if they return, they run
    in parallel with 03, and the second to merge rebases its TV policy migration and, if the other added it, drops its
    own X3 severity migration. The severity column covers both `RankingRunSourceFailureEntity` and `TvRunFailureEntity`.
 9. 05 PR 0 coverage gate (owner), then 05 PRs 1-3.

@@ -23,6 +23,15 @@ public record SeriesPolicy
 
     public bool ProtectContinuingSeries { get; init; } = true;
 
+    /// <summary>
+    ///     Whether a counted Seerr request for the series inside <see cref="RecentlyRequestedGracePeriod" /> is a hard
+    ///     cleanup veto. Defaults to disabled, because Seerr is optional.
+    /// </summary>
+    public bool ProtectRecentlyRequestedSeries { get; init; }
+
+    /// <summary>How long after the latest counted Seerr request a series stays protected. 90 days by default.</summary>
+    public TimeSpan RecentlyRequestedGracePeriod { get; init; } = TimeSpan.FromDays(90);
+
     public TimeSpan LatestAiringGracePeriod { get; init; } = TimeSpan.FromDays(30);
 
     public TimeSpan RecentlyAddedGracePeriod { get; init; } = TimeSpan.FromDays(30);
@@ -59,6 +68,7 @@ public record SeriesPolicy
         if (PolicyVersion < 1 ||
             LatestAiringGracePeriod < TimeSpan.Zero ||
             RecentlyAddedGracePeriod < TimeSpan.Zero ||
+            RecentlyRequestedGracePeriod <= TimeSpan.Zero ||
             WatchLookbackWindow <= TimeSpan.Zero ||
             DataFreshnessThreshold <= TimeSpan.Zero ||
             StorageMeasurementFreshnessThreshold <= TimeSpan.Zero ||

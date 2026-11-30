@@ -40,13 +40,26 @@ public sealed record ScoringPolicyOverview
 
 /// <summary>
 ///     The editable subset of the scoring policy the settings UI persists: durations, the free-space
-///     buffer, Radarr import-list protection, and every scoring rule's weight/enablement. Saving always
+///     buffer, Radarr import-list protection, Seerr request protection and its window (null keeps the current
+///     value), and every scoring rule's weight/enablement. Saving always
 ///     creates a new immutable policy version; policy values not editable here (e.g. normalization caps)
 ///     are carried forward unchanged from the current version rather than reset to their type defaults.
 /// </summary>
 public sealed record ScoringPolicyUpdate
 {
     public required bool ProtectRadarrListMovies { get; init; }
+
+    /// <summary>
+    ///     Whether a recent counted Seerr request is a hard veto. Null keeps the current version's value, so a caller
+    ///     that does not edit request protection never resets it.
+    /// </summary>
+    public bool? ProtectRecentlyRequestedMovies { get; init; }
+
+    /// <summary>
+    ///     How long after the latest counted Seerr request a movie stays protected, from 1 to 3650 days. Null keeps the
+    ///     current version's value.
+    /// </summary>
+    public TimeSpan? RecentlyRequestedGracePeriod { get; init; }
 
     /// <summary>How long after release a movie is protected from cleanup regardless of score.</summary>
     public required TimeSpan PostReleaseGracePeriod

@@ -45,6 +45,7 @@ public sealed class ProtectionEvaluator : IProtectionEvaluator
         EvaluateAllowlistedCompanies(input, protectionPolicy, findings);
         EvaluateRadarrTag(input, protectionPolicy, findings);
         EvaluateRadarrList(input, policy, findings);
+        EvaluateRecentlyRequested(input, policy, asOfUtc, findings);
         EvaluateMissingRequiredData(input, policy, protectionPolicy, asOfUtc, findings);
 
         return findings.Count == 0
@@ -188,6 +189,48 @@ public sealed class ProtectionEvaluator : IProtectionEvaluator
             });
     }
 
+    private static void EvaluateRecentlyRequested(
+        MovieScoringInput input,
+        ScoringPolicyContext policy,
+        DateTimeOffset asOfUtc,
+        List<ProtectionFinding> findings)
+    {
+        if (!policy.ProtectRecentlyRequestedMovies || input.Requests?.LatestRequestedUtc is not { } latestUtc)
+            return;
+
+        // A stale or future-dated summary gives only MissingRequiredData, never a date derived from unverified data.
+        if (!IsUsableRequestSummary(input.Requests, policy, asOfUtc))
+            return;
+
+        if (latestUtc > asOfUtc)
+        {
+            findings.Add(new()
+            {
+                Reason = ProtectionReason.RecentlyRequested,
+                Explanation = "Requested in Seerr with a future-dated request; protected until it can be verified.",
+            });
+
+            return;
+        }
+
+        var windowEndsUtc = latestUtc + policy.RecentlyRequestedGracePeriod;
+
+        if (asOfUtc < windowEndsUtc)
+            findings.Add(new()
+            {
+                Reason = ProtectionReason.RecentlyRequested,
+                Explanation =
+                    $"Requested in Seerr on {latestUtc:yyyy-MM-dd}; protected until {windowEndsUtc:yyyy-MM-dd} " +
+                    $"({policy.RecentlyRequestedGracePeriod.TotalDays:0}-day request window).",
+            });
+    }
+
+    private static bool IsUsableRequestSummary(
+        RequestHistorySummary requests,
+        ScoringPolicyContext policy,
+        DateTimeOffset asOfUtc) =>
+        requests.AsOfUtc <= asOfUtc && asOfUtc - requests.AsOfUtc <= policy.DataFreshnessThreshold;
+
     private static void EvaluateMissingRequiredData(
         MovieScoringInput input,
         ScoringPolicyContext policy,
@@ -243,6 +286,31 @@ public sealed class ProtectionEvaluator : IProtectionEvaluator
             {
                 Reason = ProtectionReason.MissingRequiredData,
                 Explanation = "Radarr import-list membership is unavailable, so list protection cannot be verified.",
+            });
+
+        if (!policy.ProtectRecentlyRequestedMovies)
+            return;
+
+        if (input.Requests is null)
+            findings.Add(new()
+            {
+                Reason = ProtectionReason.MissingRequiredData,
+                Explanation =
+                    "Seerr request history is unavailable or incomplete, so request protection cannot be verified.",
+            });
+        else if (input.Requests.AsOfUtc > asOfUtc)
+            findings.Add(new()
+            {
+                Reason = ProtectionReason.MissingRequiredData,
+                Explanation = "Seerr request history is future-dated, so request protection cannot be verified.",
+            });
+        else if (asOfUtc - input.Requests.AsOfUtc > policy.DataFreshnessThreshold)
+            findings.Add(new()
+            {
+                Reason = ProtectionReason.MissingRequiredData,
+                Explanation =
+                    $"Seerr request history is stale (as of {input.Requests.AsOfUtc:yyyy-MM-dd}), exceeding the " +
+                    $"{policy.DataFreshnessThreshold.TotalDays:0}-day freshness threshold.",
             });
     }
 }

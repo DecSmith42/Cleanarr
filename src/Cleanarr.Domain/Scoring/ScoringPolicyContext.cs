@@ -10,6 +10,25 @@ public sealed record ScoringPolicyContext
     /// <summary>Whether enabled Radarr import-list membership is a hard cleanup veto. Defaults to enabled.</summary>
     public bool ProtectRadarrListMovies { get; init; } = true;
 
+    /// <summary>
+    ///     Whether a counted Seerr request inside <see cref="RecentlyRequestedGracePeriod" /> is a hard cleanup veto.
+    ///     Defaults to disabled, because Seerr is optional and an enabled rule without Seerr refuses every deletion.
+    /// </summary>
+    public bool ProtectRecentlyRequestedMovies { get; init; }
+
+    /// <summary>How long after the latest counted Seerr request a movie stays protected. Defaults to 90 days.</summary>
+    public TimeSpan RecentlyRequestedGracePeriod
+    {
+        get;
+
+        init =>
+            field = value > TimeSpan.Zero
+                ? value
+                : throw new ArgumentOutOfRangeException(nameof(RecentlyRequestedGracePeriod),
+                    value,
+                    "Recently requested grace period must be positive.");
+    } = TimeSpan.FromDays(90);
+
     public required int PolicyVersion
     {
         get;

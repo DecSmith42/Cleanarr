@@ -296,6 +296,9 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
             PolicyVersion = item.PolicyVersion,
             EvaluatedUtc = item.EvaluatedUtc,
             WatchWindowStartUtc = item.WatchWindowStartUtc,
+            SeerrRequestCount = item.SeerrRequestCount,
+            SeerrLatestRequestedUtc = item.SeerrLatestRequestedUtc,
+            SeerrLatestRequesterId = item.SeerrLatestRequesterId,
             IsEligible = item.IsEligible,
             IsProtected = item.IsProtected,
             TotalScore = item.TotalScore,
@@ -334,6 +337,7 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
         AddTimestamp("Sonarr", item.InventoryAsOfUtc);
         AddTimestamp("Tmdb", item.MetadataAsOfUtc);
         AddTimestamp("Tautulli", item.WatchAsOfUtc);
+        AddTimestamp("Seerr", item.SeerrAsOfUtc);
 
         return entity;
 
@@ -361,6 +365,21 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
                     AsOfUtc = asOf,
                 });
         }
+    }
+
+    /// <summary>
+    ///     Rebuilds the stored Seerr request summary. A missing or inconsistent count, latest date, or "Seerr" timestamp
+    ///     gives null, which means unavailable, as for movies.
+    /// </summary>
+    private static RequestHistorySummary? SeerrRequests(TvSnapshotEntity entity)
+    {
+        if (entity.SeerrRequestCount is not { } count ||
+            count < 0 ||
+            count == 0 != entity.SeerrLatestRequestedUtc is null ||
+            entity.SourceTimestamps.SingleOrDefault(t => t.Source == "Seerr") is not { } asOf)
+            return null;
+
+        return new(count, entity.SeerrLatestRequestedUtc, asOf.AsOfUtc);
     }
 
     private static TvRankingItem ToItem(TvSnapshotEntity entity) =>
@@ -392,6 +411,15 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
                 ?.AsOfUtc,
             WatchAsOfUtc = entity.SourceTimestamps.SingleOrDefault(t => t.Source == "Tautulli")
                 ?.AsOfUtc,
+            SeerrAsOfUtc = SeerrRequests(entity)
+                ?.AsOfUtc,
+            SeerrRequestCount = SeerrRequests(entity)
+                ?.RequestCount,
+            SeerrLatestRequestedUtc = SeerrRequests(entity)
+                ?.LatestRequestedUtc,
+            SeerrLatestRequesterId = SeerrRequests(entity) is null
+                ? null
+                : entity.SeerrLatestRequesterId,
             WatchWindowStartUtc = entity.WatchWindowStartUtc,
             IsEligible = entity.IsEligible,
             IsProtected = entity.IsProtected,
