@@ -393,5 +393,9 @@ public sealed class FileSystemStorageMeasurementProviderTests
                 ? space
                 : throw new NotSupportedException($"'{path}' is not a fake volume.");
         }
+
+        // A single-path provider never needs to tell volumes apart.
+        public string GetVolumeIdentity(string measuredTarget) =>
+            throw new NotSupportedException("A single-path provider must not ask for volume identity.");
     }
 }

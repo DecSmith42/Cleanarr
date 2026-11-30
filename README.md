@@ -166,6 +166,7 @@ HTTP handlers and never require live services.
 - xUnit and Microsoft.Playwright
 - Atom C# build automation
 - Docker image packaging through Atom
+- Sample Docker Compose deployment
 
 ## Getting started
 
@@ -408,7 +409,79 @@ for example `--mount type=bind,source=/srv/cleanarr,target=/data` with
 Also set `AllowedHosts` to the names you use: the default covers only `localhost`, `127.0.0.1`, and `[::1]`, so the
 container starts normally but answers a LAN IP or host name with a `400` response. Configure integrations, persistence, storage,
 and telemetry through environment variables or another deployment configuration provider; do not put credentials in the
-image.
+image. For a supported, hardened setup, use the Compose sample below.
+
+### Run with Docker Compose
+
+[`deploy/compose/`](deploy/compose) holds a sample Compose definition for a Linux x64 Docker host on your LAN. It needs
+Docker Compose 2.24 or later. The sample is plain HTTP: never expose it to the internet. For HTTPS, put it behind a TLS
+reverse proxy on the LAN, as described in [Behind a reverse proxy](#behind-a-reverse-proxy).
+
+The sample's two environment files do different jobs:
+
+- `.env` is read by Compose only, to fill in `compose.yaml`: the image, the published address and port, and the host
+  directories. It never reaches the container.
+- `cleanarr.env` is passed to the container. It holds the admin login, `AllowedHosts`, and the integration settings,
+  including API keys. Save it with LF line endings.
+
+To set it up:
+
+1. Get the image: run `atom BuildDocker` on a machine with the .NET 11 SDK, copy
+   `atom-publish/Cleanarr-docker/cleanarr.tar.gz` to the Docker host, and run
+   `docker load --input cleanarr.tar.gz`. The sample uses `cleanarr:latest` and never pulls from a registry
+   (`CLEANARR_PULL_POLICY=never`).
+2. Copy `deploy/compose/` to a deployment directory. Copy `.env.example` to `.env` and `cleanarr.env.example` to
+   `cleanarr.env`, then run `chmod 600 cleanarr.env`.
+3. Create the data directory on a local disk, never a network share, and give it to the image's user:
+   `mkdir data && sudo chown 1654:1654 data && chmod 700 data`. It holds the SQLite database, its journal files, and the
+   deletion audit trail.
+4. Generate the password hash with `docker run --rm -it --network none cleanarr:latest hash-password`, and paste it into
+   `cleanarr.env`. Do not use `docker compose run`, which would load `cleanarr.env` for no reason.
+5. Fill in `AllowedHosts` and the integration settings in `cleanarr.env`. List every name and address you type in the
+   browser, and keep `127.0.0.1` if you also use the loopback port or an SSH tunnel; see
+   [Allowed hosts](#allowed-hosts).
+6. Set `CLEANARR_MOVIES_DIR` and `CLEANARR_TV_DIR` in `.env` (see storage below). To reach Cleanarr from other machines,
+   set `CLEANARR_BIND_ADDRESS` to this host's LAN address. It defaults to `127.0.0.1`. Docker-published ports bypass
+   host firewalls such as ufw, so never use `0.0.0.0` on a host with a public address.
+7. Run `docker compose up -d`, then open `http://<listed host>:<port>/login`. If the container keeps restarting,
+   `docker compose logs cleanarr` names the missing or refused setting.
+
+What the sample does:
+
+- It mounts `data/` at `/data` and sets `ConnectionStrings__Cleanarr=Data Source=/data/cleanarr.db`.
+- It mounts the movie and TV directories read-only at `/media/movies` and `/media/tv`, with `create_host_path: false`,
+  so a mistyped path fails the start instead of creating an empty directory. Cleanarr only measures free space there;
+  deletions always go through Radarr and Sonarr.
+- It sets `Storage__Path=/media/movies` and `Storage__TvPath=/media/tv` itself, so `cleanarr.env` cannot point them
+  elsewhere by accident. Remove the TV line and mount to withhold TV storage previews.
+- It runs with a read-only root filesystem, a tmpfs for `/tmp` and `/home/app`, all capabilities dropped, and
+  `no-new-privileges`. It restarts with `unless-stopped` and gives a stop 45 seconds before Docker kills it.
+- It has no healthcheck. `TestDockerImage` in CI is what proves that the image starts, refuses to start without the
+  admin login, and signs in through this sample.
+
+Storage paths:
+
+- Point `CLEANARR_MOVIES_DIR` and `CLEANARR_TV_DIR` at directories on the volume that holds each library, usually the
+  Radarr and Sonarr root folders. Their paths inside Radarr and Sonarr do not matter.
+- In a container, a storage path that no mount holds is refused rather than measured against the container's own disk
+  (see [Configure](#configure)). Never point `Storage__Path` or `Storage__TvPath` at `/media`, `/app`, `/data`, `/tmp`,
+  or `/home/app`.
+- A network share must be mounted on the host before Docker starts the container. Otherwise the bind mount captures
+  the empty directory beneath it and the wrong disk is measured. Alternatively, use a Docker volume with the `nfs` or
+  `cifs` driver, which fails the start when the share is unavailable.
+- After the first movie ranking, compare the storage preview with `df -h` for the same host directory. A mismatch
+  means the path is not on the intended volume.
+- Docker Desktop is not supported for storage previews, because its figures come from the virtual machine's share.
+
+Operations and limitations:
+
+- Back up by running `docker compose stop` and copying `data/`, including its `-wal` and `-shm` files. Migrations run
+  forward only at startup, so back up before loading a newer image; an older image may not start against a migrated
+  database.
+- Run one instance per data directory. The ranking lock and the one-at-a-time delete rule are per process.
+- The images are x64 only.
+- Environment variables, including the password hash and API keys, are visible to anyone who can run `docker inspect`.
+  Docker access is already root-equivalent on the host. Keep `cleanarr.env` at mode 600, owned by the deploying user.
 
 ## Browser E2E tests
 

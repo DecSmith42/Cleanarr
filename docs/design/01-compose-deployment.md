@@ -1,8 +1,9 @@
 # Design: Compose deployment (roadmap item 1)
 
-Status: PR 1 and PR 3 (the container root-mount guard, section 7.1) shipped; the rest is proposed and not implemented.
-The smoke test's `DOTNET_RUNNING_IN_CONTAINER` assertion, listed under PR 3, is carried by PR 2. This document plans
-the work for
+Status: shipped. PRs 1-4 are implemented, and PR 5 is dropped (owner decision 5). The smoke test's
+`DOTNET_RUNNING_IN_CONTAINER` assertion, listed under PR 3, is carried by PR 2. The GHCR publish step from owner
+decision 1 is not built yet, so the sample still loads a local `BuildDocker` archive with `pull_policy: never`. Kept as
+an architecture record. This document planned the work for
 [`ROADMAP.md`](../../ROADMAP.md) item 1, "Compose deployment", and must be read with the safety rules in
 [`AGENTS.md`](../../AGENTS.md).
 

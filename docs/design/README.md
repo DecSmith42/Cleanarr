@@ -164,9 +164,10 @@ and 06 both follow this.
 3. Done: 04 PR 0, list-tag guidance and the item-4 "closed for now" wording (docs only).
 4. Done: 08 PR 1, extract shared revalidators and add `DeletionTargetLocks` and `ILiveDeletionAttempts` (X1, X4, X5).
 5. Done: 02 PR 2, trusted-proxy scheme and the forwarded-headers refusal.
-6. 01 PR 2 smoke test, which also asserts the `DOTNET_RUNNING_IN_CONTAINER=true` that 01 PR 3 relies on. Done: 01 PR 3,
-   container root-mount guard.
-7. 01 PR 4 Compose sample (ships item 1), then 02 PR 3 proxy docs.
+6. Done: 01 PR 2 smoke test, which also asserts the `DOTNET_RUNNING_IN_CONTAINER=true` that 01 PR 3 relies on. Done:
+   01 PR 3, container root-mount guard.
+7. Done: 01 PR 4 Compose sample (ships item 1). The sample still loads a local `BuildDocker` archive: the GHCR publish
+   step from the item 1 owner decision is not built yet. Then 02 PR 3 proxy docs.
 8. 03 PRs 1-4 (Seerr). Done: 03 PR 1, the `Cleanarr.Seerr` client and `/status` card; 03 PR 2, the domain models, policy fields and persistence. 04 PRs 1-3 are dropped while item 4 is closed (see Owner decisions); if they return, they run
    in parallel with 03, and the second to merge rebases its TV policy migration and, if the other added it, drops its
    own X3 severity migration. The severity column covers both `RankingRunSourceFailureEntity` and `TvRunFailureEntity`.

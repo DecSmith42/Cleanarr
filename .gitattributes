@@ -1,2 +1,5 @@
 *.verified.txt text eol=lf
 *.received.txt text eol=lf
+
+# Compose reads env files literally, so a CRLF checkout would put a carriage return in every value.
+deploy/compose/** text eol=lf

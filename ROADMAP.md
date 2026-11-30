@@ -19,23 +19,6 @@ Every roadmap item must keep these existing guarantees:
 
 ## Near term: deployment and data
 
-### 1. Compose deployment
-
-**Today:** the Atom `BuildDocker` target produces a container image through `PublishContainer`. There is no Compose
-definition.
-
-**Planned:**
-
-- A sample `compose.yaml` for the web application, with a persistent volume for the SQLite database and read-only
-  mounts for the movie and TV storage paths.
-- Configuration through environment variables or secrets, not baked into the image. `appsettings.Development.json` stays
-  out of every image.
-- Documented storage-path guidance, so that `Storage:Path` and `Storage:TvPath` point at mounted media directories
-  rather than `/`.
-
-**Done when:** the README documents a supported Compose setup, and a test or CI step checks that the image starts and
-fails closed without auth configuration.
-
 ### 2. Running behind a TLS reverse proxy
 
 **Today:** `ReverseProxy:TrustedProxies` trusts `X-Forwarded-Proto`, and nothing else, from the listed proxy addresses,
@@ -45,7 +28,8 @@ Cleanarr must not be exposed to the internet.
 
 **Planned:**
 
-- Documentation for a LAN deployment behind a TLS proxy, with sample Caddy and nginx configurations.
+- Documentation for a LAN deployment behind a TLS proxy, with sample Caddy and nginx configurations, extending the
+  Compose sample in `deploy/compose/` with an optional proxy service on a shared network.
 
 **Not planned:** internet exposure. The single-admin login is not designed for an untrusted network, and this item does
 not change that.
@@ -75,7 +59,7 @@ enough.
 
 **Not yet decided:** clearing the Seerr media record after a deletion, so that the item can be requested again. It is
 a second write to an external service and would have to be audited through `DeletionAuditor`. Season-level request
-data becomes relevant only with item 6.
+data becomes relevant only with per-season and per-episode TV cleanup.
 
 ## Medium term: richer TV signals
 
@@ -142,7 +126,8 @@ same volume.
 ## Not planned
 
 - **Additional users, roles, or viewer accounts.** Cleanarr has one admin login by design.
-- **Internet exposure.** See item 2.
+- **Internet exposure.** The single-admin login is not designed for an untrusted network; see the warning in
+  [`README.md`](README.md) and "Running behind a TLS reverse proxy" above.
 
 ## Changing this roadmap
 

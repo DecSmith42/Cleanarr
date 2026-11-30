@@ -20,4 +20,7 @@ internal sealed class ContainerRootOnlyVolumeSource : IStorageVolumeSource
 
     public StorageVolumeSpace? Measure(string path) =>
         throw new NotSupportedException($"'{path}' must not be measured in a container.");
+
+    public string GetVolumeIdentity(string measuredTarget) =>
+        throw new NotSupportedException($"'{measuredTarget}' must not be identified in a container.");
 }
