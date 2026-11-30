@@ -33,8 +33,11 @@ These exist today and are independent of any roadmap item:
 4. Fixed by design 01 PR 1: `BuildDocker` wrote its archive under `atom-publish` while `Build.yml` uploads
    `.github/publish/Cleanarr-docker`, so the Docker artifact had no archive. It now writes to the Atom publish directory.
    The same PR gave each workflow its own concurrency group and removed the DocFX jobs, which had no `docfx.json`.
-5. The TV bulk delete (`TvRanking.razor` `DeleteThroughRankAsync`) uses cached ranks and does not reload the overview
-   before deleting, unlike the movie page. Design 07 PR 5; a precondition for design 08 PR 4.
+5. Fixed by the standalone `fix/tv-bulk-delete-reload` PR: the TV bulk delete (`TvRanking.razor`
+   `DeleteThroughRankAsync`) used cached ranks and did not reload the overview before deleting, unlike the movie page.
+   It now reloads the overview, excluding series deleted in that page session, refuses with no request sent unless the
+   reloaded preview is available, and names the reloaded targets in the confirmation. This satisfies design 08 PR 4's
+   precondition, and design 07 PR 5 keeps only the per-group checks.
 6. AGENTS.md and README still say .NET 10. Design 01 PR 1.
 
 ## Owner decisions
@@ -171,4 +174,4 @@ and 06 both follow this.
 10. 06 PRs 1-5, then optional 6a-c.
 11. 07 PRs 1-6, after 01 PR 3.
 12. 08 PR 2 (persistence and review), 08 PR 3 (dry run).
-13. 08 PR 4 (execution) last, after the TV reload fix (defect 5) and with X3-X6 in place.
+13. 08 PR 4 (execution) last, with X3-X6 in place. The TV reload fix (defect 5) has shipped.

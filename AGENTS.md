@@ -120,8 +120,10 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   threshold (TV also carries forward that ranking's watch findings). Any veto, unparsable active rule, or data
   unavailable to verify a veto throws `DeletionRefusedException` and nothing is deleted. Movie recommendations also drop snapshots covered by movie, manual, or person rules added after the run;
   movie recommendations are withheld when the ranking used another policy version, is stale or future-dated, or predates
-  an added or updated company or Radarr-tag rule. Delete actions on each ranking page run one at a time. There is no automated
-  cleanup execution.
+  an added or updated company or Radarr-tag rule. Delete actions on each ranking page run one at a time. Before a bulk
+  delete, both ranking pages reload the overview, excluding items deleted in that page session, and refuse with no
+  request sent unless the reloaded preview is available; the confirmation names the reloaded targets. There is no
+  automated cleanup execution.
 - Both management services run each attempt through `DeletionAuditor`, which writes one `IDeletionAuditStore` entry per
   attempt. Refused, identity-changed (`DeletionIdentityChangedException`), and failed attempts are recorded best-effort
   and their original exception always propagates. An attempt that passes revalidation first saves a pending entry; if

@@ -206,6 +206,15 @@ public sealed record TvRankingOverview
 public interface ITvRankingQueryService
 {
     Task<TvRankingOverview> GetOverviewAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Like <see cref="GetOverviewAsync(CancellationToken)" />, but leaves out series the caller has deleted since
+    ///     the latest completed run, keyed by Sonarr series ID, so recommendations are recalculated without them.
+    /// </summary>
+    Task<TvRankingOverview> GetOverviewAsync(
+        IReadOnlySet<int> excludedSonarrIds,
+        CancellationToken cancellationToken = default);
+
     Task TriggerManualRunAsync(CancellationToken cancellationToken = default);
 }
 

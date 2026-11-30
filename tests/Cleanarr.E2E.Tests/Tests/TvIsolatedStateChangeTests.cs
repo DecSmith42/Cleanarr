@@ -278,6 +278,151 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
             });
 
     [Fact]
+    public Task TvBulkDeletion_DeletesThroughSelectedRankThroughSonarr() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                var first = (await GetRecommendationsAsync(host))[0];
+                var confirmationSeen = new TaskCompletionSource<(string Type, string Message)>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+
+                // Assert outside the handler: a throw inside a Playwright event handler aborts the test run.
+                page.Dialog += async (_, dialog) =>
+                {
+                    confirmationSeen.TrySetResult((dialog.Type, dialog.Message));
+                    await dialog.AcceptAsync();
+                };
+
+                await Ui
+                    .Button(page, "Delete recommendations")
+                    .ClickAsync();
+
+                var (type, message) = await confirmationSeen.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.Equal(DialogType.Confirm, type);
+                Assert.Contains($"ranks 1 through 1 ({first.Title}", message);
+                Assert.Contains("all episode files", message);
+
+                await Expect(page.GetByTestId("tv-ranking-snapshot-table"))
+                    .Not
+                    .ToContainTextAsync(first.Title);
+
+                var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
+                Assert.Equal(first.SonarrId, Assert.Single(sonarr.DeletedSeriesIds));
+
+                await AssertOnlyDeletionAuditedAsync(session, first.SonarrId, "Bulk");
+            });
+
+    /// <summary>
+    ///     The legacy-mode check that design 08 PR 4 depends on: an open page whose preview has since become unavailable
+    ///     reloads the overview first and refuses, so no confirmation is shown and no request reaches Sonarr.
+    /// </summary>
+    [Fact]
+    public Task TvBulkDeletion_RefusesWithNoRequestWhenReloadedPreviewIsUnavailable() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                var confirmations = 0;
+
+                page.Dialog += async (_, dialog) =>
+                {
+                    Interlocked.Increment(ref confirmations);
+                    await dialog.DismissAsync();
+                };
+
+                var delete = Ui.Button(page, "Delete recommendations");
+
+                await Expect(delete)
+                    .ToBeEnabledAsync();
+
+                // A new policy version withholds the preview until TV ranking runs again.
+                await using (var scope = host.Services.CreateAsyncScope())
+                {
+                    var settings = scope.ServiceProvider.GetRequiredService<ITvRankingSettingsService>();
+                    await settings.SavePolicyAsync(await settings.GetPolicyAsync());
+                }
+
+                await delete.ClickAsync();
+
+                await Expect(page.GetByText("Recommendations are no longer available, so nothing was deleted."))
+                    .ToBeVisibleAsync();
+
+                await Expect(page.GetByTestId("tv-ranking-recommendation"))
+                    .ToContainTextAsync("TV policy changed");
+
+                await Expect(delete)
+                    .ToHaveCountAsync(0);
+
+                var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
+                Assert.Empty(sonarr.DeletedSeriesIds);
+                Assert.Equal(0, confirmations);
+
+                await session.GotoAsync(AppRoutes.DeletionHistory);
+
+                await Expect(page.GetByTestId("deletion-audit-table"))
+                    .ToContainTextAsync("No deletion attempts have been recorded.");
+            });
+
+    /// <summary>
+    ///     A newer completed run changes the ranks while the page is open. The bulk delete reloads first, so it confirms
+    ///     and deletes the reloaded rank 1, not the series the page showed at rank 1.
+    /// </summary>
+    [Fact]
+    public Task TvBulkDeletion_ConfirmsAgainstReloadedRanks() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                var shown = await GetRecommendationsAsync(host);
+                Assert.True(shown.Count >= 2, "The Populated scenario must recommend at least two series.");
+                var (stale, next) = (shown[0], shown[1]);
+                string? confirmation = null;
+
+                page.Dialog += async (_, dialog) =>
+                {
+                    confirmation = dialog.Message;
+                    await dialog.AcceptAsync();
+                };
+
+                var delete = Ui.Button(page, "Delete recommendations");
+
+                await Expect(delete)
+                    .ToBeEnabledAsync();
+
+                // The shown rank 1 leaves Sonarr outside this page, and a new run no longer ranks it.
+                var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
+                await sonarr.DeleteSeriesAsync(stale.SonarrId);
+
+                await using (var scope = host.Services.CreateAsyncScope())
+                    await scope
+                        .ServiceProvider
+                        .GetRequiredService<ITvRankingWorkflow>()
+                        .RunAsync();
+
+                Assert.Equal(next.SonarrId, (await GetRecommendationsAsync(host))[0].SonarrId);
+
+                await delete.ClickAsync();
+
+                await Expect(page.GetByTestId("tv-ranking-snapshot-table"))
+                    .Not
+                    .ToContainTextAsync(next.Title);
+
+                Assert.NotNull(confirmation);
+                Assert.Contains($"ranks 1 through 1 ({next.Title}", confirmation);
+                Assert.DoesNotContain(stale.Title, confirmation);
+                Assert.Equal(new[] { stale.SonarrId, next.SonarrId }.Order(), sonarr.DeletedSeriesIds.Order());
+
+                await AssertOnlyDeletionAuditedAsync(session, next.SonarrId, "Bulk");
+            });
+
+    [Fact]
     public Task TvQuickProtection_IsPersistedOnlyInTvSettings() =>
         RunTvIsolatedAsync(E2EScenario.Populated,
             Viewport.Desktop,
@@ -343,6 +488,40 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                 Assert.Contains(tvRules,
                     rule => rule.Kind == TvProtectionKind.Person && rule.Role == TvCreditRole.Creator);
             });
+
+    private static async Task<IReadOnlyList<TvRankingItem>> GetRecommendationsAsync(CleanarrE2EHost host)
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+
+        var overview = await scope
+            .ServiceProvider
+            .GetRequiredService<ITvRankingQueryService>()
+            .GetOverviewAsync();
+
+        Assert.True(overview.Recommendations.IsAvailable);
+        Assert.NotEmpty(overview.Recommendations.Items);
+
+        return overview.Recommendations.Items;
+    }
+
+    /// <summary>Opens the deletion history, which must hold one deleted entry for the confirmed action.</summary>
+    private static async Task AssertOnlyDeletionAuditedAsync(PageSession session, int sonarrId, string action)
+    {
+        await session.GotoAsync(AppRoutes.DeletionHistory);
+        var history = session.Page.GetByTestId("deletion-audit-table");
+
+        await Expect(Ui.CellsFor(history, "Target"))
+            .ToHaveCountAsync(1);
+
+        await Expect(Ui.CellsFor(history, "Target"))
+            .ToContainTextAsync($"Sonarr #{sonarrId}");
+
+        await Expect(Ui.CellsFor(history, "Action"))
+            .ToContainTextAsync(action);
+
+        await Expect(Ui.CellsFor(history, "Outcome"))
+            .ToContainTextAsync("Deleted");
+    }
 
     private async Task RunTvIsolatedAsync(
         E2EScenario scenario,

@@ -1316,7 +1316,8 @@ a pure move (reviewed as such). The only manual-path change is the same-target w
 
 Lands last (`README.md` merged sequence step 13). Preconditions:
 
-- the TV bulk-delete reload fix (§4.6, README defect 5), from design 07 PR 5 or an earlier standalone fix;
+- the TV bulk-delete reload fix (§4.6, README defect 5), which shipped as the standalone `fix/tv-bulk-delete-reload`
+  PR;
 - X3 (severity), X4 (audit model, reconciled with design 06), X5 (`DeletionTargetLocks` and `ILiveDeletionAttempts`, from
   PR 1) and X6 (volume-mode refusal, from PR 3) in place;
 - the item 6 integration test that season candidates never enter the whole-series preview.

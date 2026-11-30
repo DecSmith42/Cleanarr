@@ -273,6 +273,43 @@ public sealed class TvWorkflowTests
     }
 
     [Fact]
+    public async Task OverviewExcludingDeletedSeriesRecalculatesRecommendationsWithoutThem()
+    {
+        // A buffer above both series' combined size selects every candidate, so the excluded one would be ranked.
+        var stores = new TvMemoryStores
+        {
+            Policy = new()
+            {
+                FreeSpaceBufferBytes = 10_000,
+            },
+        };
+
+        var gatherer = new Gatherer
+        {
+            Result = new([TvTestData.Input(1), TvTestData.Input(2)], []),
+        };
+
+        await Workflow(stores, gatherer, new()).RunAsync();
+        var query = new TvRankingQueryService(stores, stores, Storage(stores), new Scheduler());
+
+        var full = await query.GetOverviewAsync();
+        Assert.True(full.Recommendations.IsAvailable);
+        Assert.Equal([1, 2], full.Snapshots.Select(s => s.SonarrId).Order());
+        Assert.Equal([1, 2], full.Recommendations.Items.Select(s => s.SonarrId).Order());
+
+        var excluded = await query.GetOverviewAsync(new HashSet<int> { 1 });
+        Assert.True(excluded.Recommendations.IsAvailable);
+        Assert.Equal(2, Assert.Single(excluded.Snapshots).SonarrId);
+        Assert.Equal(2, Assert.Single(excluded.Recommendations.Items).SonarrId);
+        Assert.Equal(full.SnapshotRun!.RunId, excluded.SnapshotRun!.RunId);
+
+        Assert.Equal(full.Recommendations.TotalReclaimedBytes - full.Snapshots.Single(s => s.SonarrId == 1).StoredBytes,
+            excluded.Recommendations.TotalReclaimedBytes);
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() => query.GetOverviewAsync(null!));
+    }
+
+    [Fact]
     public async Task StorageUnavailableStaleOrFutureNeverPreviewsButFreshSelectsWholeSeries()
     {
         var stores = new TvMemoryStores();
