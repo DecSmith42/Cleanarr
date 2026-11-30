@@ -268,7 +268,12 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
 
         public async Task<string> HashPasswordAsync(string password, CancellationToken cancellationToken)
         {
-            var result = await DockerAsync(["run", "--rm", "-i", "--network", "none", image, "hash-password"],
+            // Named and registered like every other container: if the CLI times out or is cancelled, killing it does
+            // not stop the container, so the cleanup in RunDockerSmokeTest must be able to remove it.
+            var name = NextContainerName();
+            containers.Add(name);
+
+            var result = await DockerAsync(["run", "--rm", "-i", "--name", name, "--network", "none", image, "hash-password"],
                 CommandTimeout,
                 cancellationToken,
                 password);
@@ -416,6 +421,18 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
             using var http = HttpClientFor(port);
 
             var ready = await WaitForLoginAsync(name, http, cancellationToken) is not null;
+
+            // Not ready is evidence of an unwritable path only if the container also exited with an error. A container
+            // still running at the deadline, or one that exited cleanly, proves nothing either way.
+            if (!ready)
+            {
+                if (await IsRunningAsync(name, cancellationToken))
+                    Fail($"Without a data mount, /login was not ready within {ReadyTimeout.TotalSeconds} seconds and the container was still running.",
+                        await LogsAsync(name));
+
+                if (await ExitCodeAsync(name, cancellationToken) == 0)
+                    Fail("Without a data mount, the container exited with code 0 before /login was ready.", await LogsAsync(name));
+            }
 
             if (ready != DefaultDatabaseIsWritable)
                 Fail(ready
@@ -644,10 +661,11 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                return new(-1, Redact(await output), Redact(await error), true);
+                return new(-1, await output, await error, true);
             }
 
-            return new(process.ExitCode, await output, Redact(await error), false);
+            // Raw output, so assertions can see a leaked value. Fail redacts everything it prints.
+            return new(process.ExitCode, await output, await error, false);
         }
 
         private string Redact(string text) =>
@@ -657,8 +675,8 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
         private string Fail(string message, string? logs = null)
         {
             var detail = logs is null
-                ? message
-                : $"{message}{System.Environment.NewLine}Container log:{System.Environment.NewLine}{Redact(logs)}";
+                ? Redact(message)
+                : Redact($"{message}{System.Environment.NewLine}Container log:{System.Environment.NewLine}{logs}");
 
             throw new StepFailedException(detail);
         }
