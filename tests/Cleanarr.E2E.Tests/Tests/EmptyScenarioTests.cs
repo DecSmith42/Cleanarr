@@ -13,6 +13,42 @@ public sealed class EmptyScenarioTests(EmptyScenarioFixture fixture) : ScenarioT
     [Theory]
     [InlineData(Viewport.Desktop)]
     [InlineData(Viewport.Mobile)]
+    public Task Status_ReportsSeerrAsNotConfiguredWithoutAffectingTheOtherChecks(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Status,
+            async session =>
+            {
+                var page = session.Page;
+                var refresh = Ui.Button(page, "Refresh");
+
+                await Expect(refresh)
+                    .ToBeEnabledAsync();
+
+                var seerr = page.GetByTestId("service-status-seerr");
+
+                await Expect(seerr)
+                    .ToContainTextAsync("Not configured");
+
+                await Expect(seerr)
+                    .ToContainTextAsync("Seerr configuration section");
+
+                foreach (var service in new[] { "radarr", "sonarr", "plex", "tautulli" })
+                    await Expect(page.GetByTestId($"service-status-{service}"))
+                        .ToContainTextAsync("Available");
+
+                // A refresh keeps Seerr unconfigured rather than leaving it checking.
+                await refresh.ClickAsync();
+
+                await Expect(refresh)
+                    .ToBeEnabledAsync();
+
+                await Expect(seerr)
+                    .ToContainTextAsync("Not configured");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
     public Task Radarr_ShowsTheEmptyInventoryState(Viewport viewport) =>
         RunAsync(viewport,
             AppRoutes.Radarr,

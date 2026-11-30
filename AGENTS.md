@@ -13,8 +13,9 @@ files from the ranking pages, and records every deletion attempt in a persisted 
 Every route except a short anonymous allowlist requires one configured admin, through a cookie session. There are no
 other users, roles, or stores of users.
 
-Per-season/per-episode deletion, Sonarr import-list protection, Seerr integration, automated cleanup execution, and
-Compose deployment are not implemented. Keep user-facing claims and tests explicit about that boundary.
+Per-season/per-episode deletion, Sonarr import-list protection, Seerr request protection and requester context (only
+the read-only Seerr client and its `/status` card exist), automated cleanup execution, and Compose deployment are not
+implemented. Keep user-facing claims and tests explicit about that boundary.
 
 ## Repository layout
 
@@ -26,6 +27,7 @@ Compose deployment are not implemented. Keep user-facing claims and tests explic
 - `src/Cleanarr.Application/` - ranking orchestration, data gathering, correlation, scheduling, and storage workflows
 - `src/Cleanarr.Persistence/` - EF Core SQLite context, repositories, entities, and migrations
 - `src/Cleanarr.Radarr/` - Radarr API client
+- `src/Cleanarr.Seerr/` - Seerr API client (optional integration, read only)
 - `src/Cleanarr.Sonarr/` - Sonarr API client
 - `src/Cleanarr.Plex/` - Plex API client
 - `src/Cleanarr.Tautulli/` - Tautulli API client
@@ -44,14 +46,16 @@ Compose deployment are not implemented. Keep user-facing claims and tests explic
 - `global.json` - .NET SDK selection
 - `GitVersion.yml` - version and branch conventions
 
-There is no `Cleanarr.Seerr` project. Treat Seerr as planned until a client and its tests are added.
+`Cleanarr.Seerr` is a read-only client for Seerr's status and request history. It is optional, and nothing in
+ranking, deletion revalidation, or persistence reads it yet. Request protection, requester context, the requester
+watch signal (stage 2), and clearing Seerr records after a deletion are not implemented.
 
 ## Implemented application surfaces
 
 | Route | Behavior |
 |---|---|
 | `/` | Static product overview |
-| `/status` | Independent Radarr, Sonarr, Plex, and Tautulli checks |
+| `/status` | Independent Radarr, Sonarr, Plex, and Tautulli checks, plus an optional Seerr check |
 | `/radarr` | Radarr movies with display-only Tautulli watch statistics matched by title/year |
 | `/ranking/movies` | Movie ranking, credits/protection actions, preview recommendations, and confirmed Radarr deletion |
 | `/ranking/movies/settings` | Versioned movie scoring policy and protection-rule editing |
@@ -78,6 +82,9 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   eligibility/protection findings, source timestamps, identity mappings, and the append-only deletion audit trail in
   SQLite.
 - `Cleanarr` registers typed integration clients and application/persistence services. EF Core migrations run at startup.
+- Seerr is optional. `SeerrRegistration.AddCleanarrSeerr` registers the real client only when `Seerr:BaseUrl` or
+  `Seerr:ApiKey` is set, and must run before `AddCleanarrApplication`, whose `TryAddSingleton` fallback registers
+  `UnconfiguredSeerrClient`. That fallback fails closed: every call throws `SeerrNotConfiguredException`.
 - Authentication is deny-by-default: a fallback authorization policy covers every endpoint, including the hub and any
   future route, and `Components/Pages/_Imports.razor` adds `[Authorize]` to pages. The anonymous allowlist is exactly:
   static assets, `GET /login`, `/Error`, `POST /account/login`, `POST /account/logout`, and `/_e2e/ready` in the E2E host
@@ -275,7 +282,8 @@ HTTP-level tests start a host per test. `E2EHostOptions.TrustedProxies` is the o
 
 ## Configuration and security
 
-The application binds `Radarr`, `Sonarr`, `Plex`, `Tautulli`, and `Tmdb` typed options in `Program.cs`. Ranking scheduler
+The application binds `Radarr`, `Sonarr`, `Plex`, `Tautulli`, and `Tmdb` typed options in `Program.cs`, and
+`Seerr` only when `Seerr:BaseUrl` or `Seerr:ApiKey` is set. Ranking scheduler
 options come from `Ranking`; free-space measurement comes from `Storage:Path`; persistence uses
 `ConnectionStrings:Cleanarr`.
 TV uses `Storage:TvPath` independently, with no movie-path fallback. An unset path withholds TV recommendations.
@@ -338,7 +346,7 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
 
 ## Integration rules
 
-- Treat Radarr, Sonarr, Plex, Tautulli, and TMDb as independently unavailable. Preserve successful results and surface
+- Treat Radarr, Sonarr, Plex, Tautulli, TMDb, and Seerr as independently unavailable. Preserve successful results and surface
   clear source-specific failures.
 - Centralize authentication, base URL handling, API versioning, timeouts, rate-limit behavior, and error translation in
   each client.
@@ -353,7 +361,17 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
 - Radarr and Sonarr use authenticated `api/v3/system/status` probes. Plex `identity` is public and confirms reachability,
   not credential validity.
 - Keep status response models strict enough to reject missing required fields rather than accepting default JSON values.
-- `/status` must continue checking Radarr, Sonarr, Plex, and Tautulli independently.
+- `/status` must continue checking Radarr, Sonarr, Plex, and Tautulli independently, and Seerr when it is configured;
+  an unconfigured Seerr shows "Not configured" and is never called.
+- Seerr is the only optional client. Its rules:
+  - Never send `X-API-User`, which would make the key act as another Seerr user.
+  - Check `auth/me` permissions (`ADMIN`, `MANAGE_REQUESTS`, or `REQUEST_VIEW`) before trusting request history,
+    because without one Seerr silently returns only the key's own requests.
+  - Always send `take`, because the server default page size is 10. Any change in the total while paging, a short page,
+    unstable ordering, a conflicting duplicate, or more than `MaxRequests` fails the whole history.
+  - DTOs bind no user fields other than `id` and `displayName`, and an email-shaped display name is dropped.
+  - The requester's Seerr user ID is user activity data. Never put it, a display name, or a title in a log, telemetry,
+    or exception message.
 - Account explicitly for pagination, partial responses, cancellation, and rate limits. Retry only idempotent operations.
 
 ## Scoring, eligibility, and protection rules

@@ -1,3 +1,4 @@
+global using System.Collections.Concurrent;
 global using Cleanarr.Application.Correlation;
 global using Cleanarr.Application.DependencyInjection;
 global using Cleanarr.Application.Protection;
@@ -20,6 +21,8 @@ global using Cleanarr.E2EHost.Scenarios;
 global using Cleanarr.Persistence.DependencyInjection;
 global using Cleanarr.Plex;
 global using Cleanarr.Radarr;
+global using Cleanarr.Seerr;
+global using Cleanarr.Seerr.Models;
 global using Cleanarr.Sonarr;
 global using Cleanarr.Tautulli;
 global using Cleanarr.Telemetry;

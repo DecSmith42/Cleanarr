@@ -473,6 +473,12 @@ no `Z` and no `±hh:mm` offset. Otherwise `System.Text.Json` would read the valu
 - No message contains the base URL, the API key, a query string, a response body, a requester name, or a title.
 - Every call is a GET, so retrying is safe. The client has no non-idempotent calls.
 - After a retry the whole page is fetched again with the same `skip`. A retry never moves the offset.
+- As built (PR 1): the retry delay, a `Retry-After` date and `RetrievedUtc` come from a `TimeProvider`. `SeerrClient`
+  takes an optional `TimeProvider` constructor parameter, resolved from DI when one is registered and
+  `TimeProvider.System` otherwise, so tests use a provider whose timers fire at once.
+- As built (PR 1): `skip`, the truncation check and the total check count raw rows received, and the returned list is
+  the deduplicated set, so an identical duplicate never fails a fetch. `MaxRequests` is checked against raw rows read,
+  and a full fetch also fails at once when `pageInfo.results` exceeds it.
 
 #### 6.1.6 Status
 
@@ -729,6 +735,9 @@ The class comment (`:5-11`) changes to list Seerr as optional.
   ```
 
   This must come before `AddCleanarrApplication`, so the fallback `TryAdd` leaves the real client in place.
+  As built (PR 1), the condition lives in `SeerrRegistration.AddCleanarrSeerr(IServiceCollection, IConfiguration)` in
+  `src/Cleanarr/Services/SeerrRegistration.cs`, which `Program.cs` calls, so the DI tests in
+  `Cleanarr.E2EHost.Tests/SeerrRegistrationTests.cs` exercise the same branch.
 - `appsettings.json`: add a `"Seerr": { "BaseUrl": "", "ApiKey": "" }` placeholder. The API key goes in user secrets,
   never in the file.
 - `Telemetry/CleanarrTelemetryServiceCollectionExtensions.cs`: Seerr sends its key in a header, so outbound spans need no
@@ -767,6 +776,8 @@ The class comment (`:5-11`) changes to list Seerr as optional.
 
 ### 6.6 `Cleanarr.E2EHost`
 
+- As built (PR 1), `FakeSeerrClient` takes the scenario's `utcNow`, a status, separate status and history exceptions,
+  and a delay, and always returns an empty history. PR 3 adds the request list.
 - `Fakes/FakeSeerrClient.cs` implements `ISeerrClient` and accepts:
   - a fixed `SeerrServerStatus`;
   - a request list;
@@ -1006,6 +1017,9 @@ Dependencies on other designs (README "Merged sequence", step 8):
   the other's.
 
 ### PR 1: `Cleanarr.Seerr` client and `/status` card
+
+**Status:** implemented. The §3.2 assumptions are still unconfirmed against a recorded response from a real Seerr
+server, and the oldest supported Seerr version (O7) is not yet pinned. Both are owner items before this PR merges.
 
 **Scope:**
 

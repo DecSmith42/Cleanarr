@@ -9,11 +9,15 @@ public enum E2EScenario
 {
     /// <summary>
     ///     Healthy services, several Radarr movies, watch activity, ratings, a completed ranking run,
-    ///     storage recommendations, score breakdowns, and an active protection rule.
+    ///     storage recommendations, score breakdowns, an active protection rule, and a healthy Seerr
+    ///     with no requests.
     /// </summary>
     Populated,
 
-    /// <summary>Healthy services with no movies, no ranking snapshots, and no protection rules.</summary>
+    /// <summary>
+    ///     Healthy services with no movies, no ranking snapshots, and no protection rules. Seerr is not
+    ///     configured.
+    /// </summary>
     Empty,
 
     /// <summary>
@@ -23,14 +27,14 @@ public enum E2EScenario
     ProtectedIncomplete,
 
     /// <summary>
-    ///     Independent Radarr/Tautulli/TMDb/Plex/Sonarr and movie storage-measurement failures, rendered
+    ///     Independent Radarr/Tautulli/TMDb/Plex/Sonarr/Seerr and movie storage-measurement failures, rendered
     ///     without crashing unrelated sections of the UI.
     /// </summary>
     IntegrationErrors,
 
     /// <summary>
     ///     No pre-existing ranking run and artificially delayed (but ultimately successful) integration
-    ///     clients, so loading indicators and disabled controls can be observed deterministically.
+    ///     clients (Seerr included), so loading indicators and disabled controls can be observed deterministically.
     /// </summary>
     Loading,
 }

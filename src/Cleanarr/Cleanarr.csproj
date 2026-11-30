@@ -26,6 +26,7 @@
     <ProjectReference Include="..\Cleanarr.Persistence\Cleanarr.Persistence.csproj" />
     <ProjectReference Include="..\Cleanarr.Plex\Cleanarr.Plex.csproj" />
     <ProjectReference Include="..\Cleanarr.Radarr\Cleanarr.Radarr.csproj" />
+    <ProjectReference Include="..\Cleanarr.Seerr\Cleanarr.Seerr.csproj" />
     <ProjectReference Include="..\Cleanarr.Sonarr\Cleanarr.Sonarr.csproj" />
     <ProjectReference Include="..\Cleanarr.Tautulli\Cleanarr.Tautulli.csproj" />
     <ProjectReference Include="..\Cleanarr.Tmdb\Cleanarr.Tmdb.csproj" />

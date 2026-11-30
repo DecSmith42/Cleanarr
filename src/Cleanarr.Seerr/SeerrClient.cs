@@ -1,0 +1,340 @@
+namespace Cleanarr.Seerr;
+
+/// <summary>
+///     The read-only Seerr client. Every call is a GET, so a 429 retry is always safe. No exception message contains the
+///     base URL, the API key, a query string, a response body, a requester, or a title; the client has no logger.
+/// </summary>
+public sealed class SeerrClient : ISeerrClient
+{
+    // ADMIN (2) implies every permission; MANAGE_REQUESTS (16) and REQUEST_VIEW (16384) each let a caller see every
+    // request. Without one, Seerr silently returns only the caller's own requests.
+    private const long ViewAllRequestsPermissions = 2 | 16 | 16384;
+
+    private const string CurrentUserPath = "api/v1/auth/me";
+    private const string StatusPath = "api/v1/status";
+
+    private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
+    private static readonly DateTimeOffset EarliestRequestUtc = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    private readonly HttpClient _httpClient;
+    private readonly int _maxRateLimitRetries;
+    private readonly int _maxRequests;
+    private readonly int _pageSize;
+    private readonly TimeSpan _timeout;
+    private readonly TimeProvider _timeProvider;
+
+    public SeerrClient(HttpClient httpClient, IOptions<SeerrOptions> options, TimeProvider? timeProvider = null)
+    {
+        ArgumentNullException.ThrowIfNull(httpClient);
+        ArgumentNullException.ThrowIfNull(options);
+
+        var value = options.Value;
+
+        _httpClient = httpClient;
+        _pageSize = Math.Clamp(value.PageSize, SeerrOptions.MinPageSize, SeerrOptions.MaxPageSize);
+        _maxRequests = Math.Clamp(value.MaxRequests, SeerrOptions.MinMaxRequests, SeerrOptions.MaxMaxRequests);
+        _maxRateLimitRetries = Math.Clamp(value.MaxRateLimitRetries, 0, SeerrOptions.MaxMaxRateLimitRetries);
+        _timeout = value.Timeout >= SeerrOptions.MinTimeout && value.Timeout <= SeerrOptions.MaxTimeout
+            ? value.Timeout
+            : SeerrOptions.MaxTimeout;
+
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
+
+    public bool IsConfigured => true;
+
+    public async Task<SeerrServerStatus> GetStatusAsync(CancellationToken cancellationToken = default)
+    {
+        var status = await GetAsync<SeerrStatus>(StatusPath, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (string.IsNullOrWhiteSpace(status.Version))
+            throw new InvalidDataException("Seerr returned a status response without a version.");
+
+        var user = await GetAsync<SeerrCurrentUser>(CurrentUserPath, cancellationToken)
+            .ConfigureAwait(false);
+
+        return new(status.Version.Trim(), CanViewAllRequests(user));
+    }
+
+    public async Task<SeerrRequestHistory> GetRequestHistoryAsync(
+        DateTimeOffset? since,
+        CancellationToken cancellationToken = default)
+    {
+        var retrievedUtc = _timeProvider.GetUtcNow();
+        var sinceUtc = since?.ToUniversalTime();
+
+        var user = await GetAsync<SeerrCurrentUser>(CurrentUserPath, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!CanViewAllRequests(user))
+            throw new InvalidDataException(
+                "The Seerr API key cannot view every request, so request history would be incomplete.");
+
+        var requests = new List<SeerrMediaRequest>();
+        var byId = new Dictionary<int, SeerrMediaRequest>();
+
+        // Raw rows received: the offset for the next page and the count compared with Seerr's total. The returned
+        // list is deduplicated, so it can be shorter than this.
+        var seen = 0;
+        int? total = null;
+        DateTimeOffset? previousUtc = null;
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var page = await GetAsync<SeerrRequestPage>(BuildRequestPageUri(seen), cancellationToken)
+                .ConfigureAwait(false);
+
+            if (page.PageInfo is null || page.Results is null || page.PageInfo.Results < 0)
+                throw new InvalidDataException("Seerr returned an incomplete request page.");
+
+            // Any change in the total means a request was added or removed mid-paging, so offset paging may have
+            // skipped or repeated a row. The caller retries on its next run.
+            if (total.HasValue && total.Value != page.PageInfo.Results)
+                throw new InvalidDataException("Seerr request history changed during paging.");
+
+            total = page.PageInfo.Results;
+
+            if (sinceUtc is null && total.Value > _maxRequests)
+                throw new InvalidDataException("Seerr request history exceeds MaxRequests and would be truncated.");
+
+            if (page.Results.Count > _pageSize)
+                throw new InvalidDataException("Seerr returned more requests than the page size.");
+
+            foreach (var row in page.Results)
+            {
+                var request = Map(row);
+
+                // An identical duplicate is ignored, as design 03 specifies. Offset paging can only repeat a row when
+                // the total changes, which already fails the fetch above.
+                if (byId.TryGetValue(request.RequestId, out var existing))
+                {
+                    if (existing != request)
+                        throw new InvalidDataException("Seerr returned conflicting copies of a request.");
+
+                    continue;
+                }
+
+                if (previousUtc < request.RequestedUtc)
+                    throw new InvalidDataException("Seerr returned unstable request ordering.");
+
+                previousUtc = request.RequestedUtc;
+                byId.Add(request.RequestId, request);
+                requests.Add(request);
+            }
+
+            seen = checked(seen + page.Results.Count);
+
+            if (seen > _maxRequests)
+                throw new InvalidDataException("Seerr request history exceeds MaxRequests and would be truncated.");
+
+            if (seen > total.Value)
+                throw new InvalidDataException("Seerr returned more requests than its reported total.");
+
+            // Rows arrive newest first, so once a page reaches past since, every row at or after since has been seen.
+            if (sinceUtc is { } windowStart && previousUtc < windowStart)
+                return new(requests
+                        .Where(request => request.RequestedUtc >= windowStart)
+                        .ToArray(),
+                    retrievedUtc,
+                    windowStart);
+
+            if (seen == total.Value)
+                return new(requests.ToArray(), retrievedUtc, sinceUtc);
+
+            if (page.Results.Count < _pageSize)
+                throw new InvalidDataException("Seerr request history was truncated.");
+        }
+    }
+
+    private string BuildRequestPageUri(int skip) =>
+        string.Concat("api/v1/request?take=",
+            _pageSize.ToString(CultureInfo.InvariantCulture),
+            "&skip=",
+            skip.ToString(CultureInfo.InvariantCulture),
+            "&filter=all&sort=added&sortDirection=desc&mediaType=all");
+
+    private static bool CanViewAllRequests(SeerrCurrentUser user) =>
+        (user.Permissions & ViewAllRequestsPermissions) != 0;
+
+    private static SeerrMediaRequest Map(SeerrRequest? row)
+    {
+        // Strict: only what correlation and the request window need. Messages are fixed and name no request.
+        if (row?.Id is not > 0)
+            throw new InvalidDataException("Seerr returned a request without a valid ID.");
+
+        var kind = row.Type switch
+        {
+            "movie" => SeerrMediaKind.Movie,
+            "tv" => SeerrMediaKind.Tv,
+            _ => throw new InvalidDataException("Seerr returned a request with an unknown media type."),
+        };
+
+        if (row.Media is null || !string.Equals(row.Media.MediaType, row.Type, StringComparison.Ordinal))
+            throw new InvalidDataException("Seerr returned a request whose type does not match its media.");
+
+        if (row.Media.TmdbId is not > 0)
+            throw new InvalidDataException("Seerr returned a request without a valid TMDb ID.");
+
+        if (row.CreatedAt is not { } createdUtc || createdUtc < EarliestRequestUtc)
+            throw new InvalidDataException("Seerr returned a request without a valid creation time.");
+
+        // Lenient: detail that never fails a fetch. An absent TVDb ID can only make a series unverifiable.
+        var tvdbId = kind == SeerrMediaKind.Tv && row.Media.TvdbId is > 0
+            ? row.Media.TvdbId
+            : null;
+
+        var requesterId = row.RequestedBy?.Id is > 0
+            ? row.RequestedBy.Id
+            : null;
+
+        var displayName = requesterId is null
+            ? null
+            : UsableDisplayName(row.RequestedBy?.DisplayName);
+
+        var state = row.Status is >= (int)SeerrRequestState.Pending and <= (int)SeerrRequestState.Completed
+            ? (SeerrRequestState)row.Status.Value
+            : SeerrRequestState.Unknown;
+
+        return new(row.Id.Value,
+            kind,
+            row.Media.TmdbId.Value,
+            tvdbId,
+            state,
+            row.Is4k ?? false,
+            row.IsAutoRequest ?? false,
+            createdUtc,
+            requesterId,
+            displayName);
+    }
+
+    // Seerr falls back to the email address when a user has no other name, so anything email-shaped is dropped.
+    private static string? UsableDisplayName(string? value) =>
+        string.IsNullOrWhiteSpace(value) || value.Contains('@', StringComparison.Ordinal)
+            ? null
+            : value.Trim();
+
+    private async Task<T> GetAsync<T>(string requestUri, CancellationToken cancellationToken)
+        where T : class
+    {
+        var attempt = 0;
+
+        while (true)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
+            using var response = await SendAsync(request, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                var delay = GetRetryDelay(response, attempt);
+
+                if (attempt >= _maxRateLimitRetries)
+                    throw new SeerrRateLimitExceededException(response.Headers.RetryAfter is null
+                        ? null
+                        : delay);
+
+                attempt++;
+
+                // A retry fetches the same URI again, so a page is re-read with the same offset.
+                await Translate(() => Task.Delay(delay, _timeProvider, cancellationToken), cancellationToken)
+                    .ConfigureAwait(false);
+
+                continue;
+            }
+
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException(
+                    $"Seerr returned HTTP status {((int)response.StatusCode).ToString(CultureInfo.InvariantCulture)}.",
+                    null,
+                    response.StatusCode);
+
+            // HttpClient.Timeout stops at the response headers, so the body read gets its own deadline. Its
+            // cancellation is not the caller's, so Translate reports it as a timeout.
+            using var bodyDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            bodyDeadline.CancelAfter(_timeout);
+
+            var result = await Translate(() => response.Content.ReadFromJsonAsync<T>(bodyDeadline.Token),
+                    cancellationToken)
+                .ConfigureAwait(false);
+
+            return result ?? throw new InvalidDataException("Seerr returned an empty response.");
+        }
+    }
+
+    private Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Translate(() => _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken),
+            cancellationToken);
+
+    private static async Task<TResult> Translate<TResult>(Func<Task<TResult>> operation, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await operation()
+                .ConfigureAwait(false);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new HttpRequestException("The Seerr request failed.", null, exception.StatusCode);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("The Seerr request was canceled.", cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new HttpRequestException("The Seerr request timed out.");
+        }
+        catch (JsonException)
+        {
+            throw new InvalidDataException("Seerr returned an invalid response.");
+        }
+        catch (NotSupportedException)
+        {
+            throw new InvalidDataException("Seerr returned an invalid response.");
+        }
+        catch (IOException)
+        {
+            throw new InvalidDataException("Seerr returned an incomplete response.");
+        }
+    }
+
+    private static async Task Translate(Func<Task> operation, CancellationToken cancellationToken) =>
+        await Translate(async () =>
+            {
+                await operation()
+                    .ConfigureAwait(false);
+
+                return true;
+            },
+            cancellationToken)
+            .ConfigureAwait(false);
+
+    private TimeSpan GetRetryDelay(HttpResponseMessage response, int attempt)
+    {
+        var retryAfter = response.Headers.RetryAfter;
+
+        if (retryAfter?.Delta is { } delta && delta > TimeSpan.Zero)
+            return delta > MaxRetryDelay
+                ? MaxRetryDelay
+                : delta;
+
+        if (retryAfter?.Date is { } date)
+        {
+            var delay = date - _timeProvider.GetUtcNow();
+
+            if (delay > TimeSpan.Zero)
+                return delay > MaxRetryDelay
+                    ? MaxRetryDelay
+                    : delay;
+        }
+
+        var backoff = TimeSpan.FromSeconds(Math.Pow(2, attempt));
+
+        return backoff > MaxRetryDelay
+            ? MaxRetryDelay
+            : backoff;
+    }
+}
