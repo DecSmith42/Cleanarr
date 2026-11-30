@@ -14,8 +14,8 @@ Every route except a short anonymous allowlist requires one configured admin, th
 other users, roles, or stores of users.
 
 Per-season/per-episode deletion, Sonarr import-list protection, Seerr request protection and requester context (only
-the read-only Seerr client and its `/status` card exist), automated cleanup execution, and Compose deployment are not
-implemented. Keep user-facing claims and tests explicit about that boundary.
+the read-only Seerr client and its `/status` card exist), and automated cleanup execution are not implemented.
+`deploy/compose/` is a supported sample Compose deployment for a LAN host. Keep user-facing claims and tests explicit about that boundary.
 
 ## Repository layout
 
@@ -41,6 +41,7 @@ implemented. Keep user-facing claims and tests explicit about that boundary.
 - `tests/Cleanarr.E2EHost.Tests/` - E2E host infrastructure tests
 - `tests/Cleanarr.E2E.Tests/` - Playwright browser tests
 - `_atom/` - C# build automation and generated solution model
+- `deploy/compose/` - sample Compose definition and example environment files, never filled in
 - `.github/workflows/` - CI workflows; Atom-generated workflows come from `_atom\IBuild.cs`
 - `Directory.Build.props` - repository-wide compiler and package settings
 - `global.json` - .NET SDK selection
@@ -219,7 +220,7 @@ Repository-defined targets are:
 |---|---|
 | `Build` | Publish and stage the web application |
 | `BuildDocker` | Package the web application as a Docker-loadable image archive through `PublishContainer` |
-| `TestDockerImage` | Load the `BuildDocker` archive and smoke-test the image: metadata and content, refusal of each startup-validation fault, a synthetic sign-in, and a graceful stop. Needs a Linux x64 Docker engine |
+| `TestDockerImage` | Load the `BuildDocker` archive and smoke-test the image: metadata and content, refusal of each startup-validation fault, a synthetic sign-in, the `deploy/compose/` sample's resolved configuration and a sign-in through it, and graceful stops. Needs a Linux x64 Docker engine with Compose 2.24 or later |
 | `Test` | Install Chromium, then run and stage all six test projects |
 | `UiTestHeadless` | Build the E2E project, install Chromium, and run browser tests headlessly |
 | `UiTest` | Build the E2E project, install Chromium, and run browser tests headed (under `xvfb-run` on Linux when no display is set) |
@@ -327,8 +328,14 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   `AuthenticationHostTests.Location()` fails on any redirect that is not path-relative.
 - The Atom `BuildDocker` target uses the .NET SDK `PublishContainer` target to package the web application into a
   container image. `TestDockerImage` runs after it in the Validate and Build workflows and tests the uploaded archive, so
-  a later target that publishes the image must consume that artifact and depend on `TestDockerImage`. No Compose
-  definition exists; do not document Compose deployment as supported.
+  a later target that publishes the image must consume that artifact and depend on `TestDockerImage`.
+- `deploy/compose/` is the sample Compose deployment. Keep its invariants: it publishes on loopback by default; media
+  mounts are read-only with `create_host_path: false`; configuration enters only through `cleanarr.env` and the
+  sample's `environment:` block, never baked into the image; the templates hold placeholders only and no `AllowedHosts`
+  wildcard; there is no healthcheck that needs an anonymous endpoint or a loopback `AllowedHosts` entry. Only the
+  `*.example` files are tracked; `.gitignore` covers filled-in copies. `TestDockerImage` validates the sample and signs
+  in through it, so it must pass for any change to the image, the sample, startup validation, or the host filter.
+  `ComposeSampleTests` fails if `cleanarr.env.example` lists a key nothing reads.
 
 ## Engineering guidelines
 

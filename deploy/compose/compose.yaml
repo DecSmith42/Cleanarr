@@ -1,0 +1,89 @@
+# Sample Docker Compose definition for Cleanarr.
+#
+# Read the README section "Run with Docker Compose" before using this file. In short:
+#   - Copy .env.example to .env and cleanarr.env.example to cleanarr.env, then fill both in.
+#   - Create the data directory and give it to UID 1654, the image's non-root user.
+#   - Cleanarr is plain HTTP for a trusted LAN. Never expose it to the internet.
+#
+# Cleanarr refuses to start without Auth__Username, a valid Auth__PasswordHash, and a restrictive AllowedHosts.
+# `docker compose logs cleanarr` names the missing setting.
+
+name: cleanarr
+
+services:
+  cleanarr:
+    image: ${CLEANARR_IMAGE:-cleanarr:latest}
+    # The image is loaded from the BuildDocker archive with `docker load`. "never" stops Compose from pulling an image
+    # with the same name from a registry. Change this only when you use a published image (see the README).
+    pull_policy: ${CLEANARR_PULL_POLICY:-never}
+    restart: unless-stopped
+    # Longer than the host's default shutdown timeout (30 seconds in current .NET), so a graceful shutdown is not cut
+    # short by SIGKILL.
+    stop_grace_period: 45s
+
+    ports:
+      # Loopback only by default. Set CLEANARR_BIND_ADDRESS in .env to this host's LAN address to reach Cleanarr from
+      # other machines. Docker-published ports bypass host firewalls such as ufw, so do not use 0.0.0.0 on a host with
+      # a public address.
+      - "${CLEANARR_BIND_ADDRESS:-127.0.0.1}:${CLEANARR_HOST_PORT:-8080}:8080"
+
+    env_file:
+      - path: ./cleanarr.env
+        required: true
+
+    # Container layout. These override anything with the same name in cleanarr.env.
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Cleanarr: "Data Source=/data/cleanarr.db"
+      Storage__Path: /media/movies
+      # Remove this line and the /media/tv mount below to withhold TV storage previews.
+      Storage__TvPath: /media/tv
+
+    volumes:
+      # SQLite database and its journal files. Mount a directory, never the database file alone. Use a local disk:
+      # SQLite on a network share can corrupt the database.
+      - type: bind
+        source: ${CLEANARR_DATA_DIR:-./data}
+        target: /data
+        bind:
+          create_host_path: false
+      # Media libraries, read-only. Cleanarr only measures free space here; deletions go through Radarr and Sonarr.
+      # create_host_path: false makes a missing host path fail the start instead of creating an empty directory on the
+      # wrong disk. It does not detect an unmounted network share whose empty mount-point directory still exists.
+      - type: bind
+        source: ${CLEANARR_MOVIES_DIR:?Set CLEANARR_MOVIES_DIR in .env}
+        target: /media/movies
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CLEANARR_TV_DIR:?Set CLEANARR_TV_DIR in .env}
+        target: /media/tv
+        read_only: true
+        bind:
+          create_host_path: false
+
+    # Hardening. The application writes only to /data, /tmp, and the app user's home directory.
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/app
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # To reach Radarr, Sonarr, Plex, and Tautulli by container name, join their existing network instead of using the
+    # host's LAN address in cleanarr.env:
+    # networks:
+    #   - media
+
+# networks:
+#   media:
+#     external: true
