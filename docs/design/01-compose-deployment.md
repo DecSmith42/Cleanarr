@@ -143,6 +143,9 @@ Line numbers are as of commit `1350c4c`.
   It is relative to the working directory, `/app`, which UID 1654 is not expected to be able to write. The
   README's current `docker run` guidance (`README.md:344-350`) does not set a connection string. The PR 2 smoke test
   settles whether that flow works today. Either way, the Compose sample sets an absolute path on the data volume.
+  Settled by PR 2: on the .NET 11 `aspnet` base image the default path is not writable and the container exits at
+  startup. `TestDockerImage` asserts that (`DefaultDatabaseIsWritable`), and the README's container instructions now set
+  `ConnectionStrings__Cleanarr` with a data mount.
 - `ASPNETCORE_ENVIRONMENT` is unset in the image, so the container runs as Production. User secrets and Development-only
   options (`Program.cs:68-72`) are not loaded.
 - `UseHttpsRedirection` (`Program.cs:96`) logs that it cannot find an HTTPS port and does nothing. `UseHsts` has no

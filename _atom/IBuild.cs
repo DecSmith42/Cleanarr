@@ -15,7 +15,8 @@ internal interface IBuild : IWorkflowBuildDefinition,
     IGitHubReleaseHelper,
     IDocFxHelper,
     IWaitForCopilotReview,
-    IPlaywrightHelper
+    IPlaywrightHelper,
+    IDockerSmokeTest
 {
     private static readonly string[] TestProjects =
     [
@@ -42,12 +43,6 @@ internal interface IBuild : IWorkflowBuildDefinition,
 
     [SecretDefinition("nuget-push-api-key", "The API key to use to push to Nuget.")]
     string NugetApiKey => GetParam(() => NugetApiKey)!;
-
-    [ParamDefinition("docker-image", "The Docker image name to build.")]
-    string DockerImageName => GetParam(() => DockerImageName, "cleanarr");
-
-    [ParamDefinition("docker-tag", "The Docker image tag to build.")]
-    string DockerImageTag => GetParam(() => DockerImageTag, "latest");
 
     Target Build =>
         t => t
@@ -95,6 +90,14 @@ internal interface IBuild : IWorkflowBuildDefinition,
                     },
                     cancellationToken);
             });
+
+    Target TestDockerImage =>
+        t => t
+            .DescribedAs("Loads the Docker image archive and checks that it fails closed and serves /login")
+            .UsesParam(nameof(DockerImageName))
+            .UsesParam(nameof(DockerImageTag))
+            .ConsumesArtifact(nameof(BuildDocker), $"{Projects.Cleanarr.Name}-docker")
+            .Executes(RunDockerSmokeTest);
 
     Target Test =>
         t => t
@@ -201,10 +204,10 @@ internal interface IBuild : IWorkflowBuildDefinition,
                     ],
                     Options = [BuildOptions.Target.SuppressArtifactPublishing, BuildOptions.GitHub.RunsOn.SetByMatrix],
                 },
-                new(nameof(BuildDocker))
-                {
-                    Options = [BuildOptions.Target.SuppressArtifactPublishing],
-                },
+                // Unlike the other Validate jobs, BuildDocker publishes its archive, so TestDockerImage tests the
+                // uploaded bytes rather than a rebuild.
+                new(nameof(BuildDocker)),
+                new(nameof(TestDockerImage)),
                 new(nameof(Test))
                 {
                     MatrixDimensions =
@@ -288,6 +291,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                     Options = [BuildOptions.GitHub.RunsOn.SetByMatrix],
                 },
                 new(nameof(BuildDocker)),
+                new(nameof(TestDockerImage)),
                 new(nameof(Test))
                 {
                     MatrixDimensions =
