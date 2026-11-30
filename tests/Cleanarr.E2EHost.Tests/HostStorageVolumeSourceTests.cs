@@ -102,6 +102,42 @@ public sealed class HostStorageVolumeSourceTests
         Assert.Equal(system, windows);
     }
 
+    [WindowsFact]
+    public void GetVolumeIdentity_OnWindows_IdentifiesTheVolumeAJunctionPointsAt()
+    {
+        // The test output usually sits on another drive from the system directory, as on a GitHub-hosted runner, which
+        // is what makes following the junction matter.
+        var link = Path.Join(AppContext.BaseDirectory, $"cleanarr-{Guid.NewGuid():N}");
+        var target = Environment.SystemDirectory;
+
+        // A junction needs no elevation, unlike a directory symbolic link.
+        using (var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe")
+               {
+                   ArgumentList = { "/c", "mklink", "/J", link, target },
+                   RedirectStandardOutput = true,
+                   UseShellExecute = false,
+               }))
+        {
+            Assert.NotNull(mklink);
+            mklink.WaitForExit();
+            Assert.Equal(0, mklink.ExitCode);
+        }
+
+        try
+        {
+            var volumes = new HostStorageVolumeSource();
+
+            Assert.Equal(volumes.GetVolumeIdentity(target), volumes.GetVolumeIdentity(link));
+
+            if (!string.Equals(Path.GetPathRoot(link), Path.GetPathRoot(target), StringComparison.OrdinalIgnoreCase))
+                Assert.NotEqual(volumes.GetVolumeIdentity(target), volumes.GetVolumeIdentity(AppContext.BaseDirectory));
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
+    }
+
     private sealed class LinuxFactAttribute : FactAttribute
     {
         public LinuxFactAttribute()

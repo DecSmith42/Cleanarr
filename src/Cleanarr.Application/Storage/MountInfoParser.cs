@@ -53,6 +53,9 @@ public static class MountInfoParser
         ArgumentNullException.ThrowIfNull(entries);
         ArgumentNullException.ThrowIfNull(mountPoint);
 
+        if (string.IsNullOrWhiteSpace(mountPoint))
+            return null;
+
         var normalized = Normalize(mountPoint);
 
         var match = entries.LastOrDefault(entry => string.Equals(Normalize(entry.MountPoint),

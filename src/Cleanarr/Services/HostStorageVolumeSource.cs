@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace Cleanarr.Services;
 
@@ -15,8 +16,13 @@ public sealed class HostStorageVolumeSource : IStorageVolumeSource
 {
     private const int ErrorNotReady = 21;
     private const int MaxSymbolicLinks = 40;
-    private const uint DriveRemote = 4;
-    private const int VolumeNameLength = 50;
+    private const uint FileReadAttributes = 0x80;
+    private const uint FileShareAll = 0x7;
+    private const uint OpenExisting = 3;
+    private const uint FileFlagBackupSemantics = 0x02000000;
+    private const uint VolumeNameDos = 0x0;
+    private const uint VolumeNameGuid = 0x1;
+    private const string FinalUncPrefix = @"\\?\UNC\";
     private const int MinimumVolumePathLength = 261;
     private const string LinuxMountInfoPath = "/proc/self/mountinfo";
     private const string WindowsGuidIdentityPrefix = "win-guid:";
@@ -119,32 +125,73 @@ public sealed class HostStorageVolumeSource : IStorageVolumeSource
         return MountInfoParser.FindIdentity(MountInfoParser.Parse(mountInfo), mountPoint);
     }
 
+    // The directory is opened and identified by its final path, because GetDiskFreeSpaceEx follows symbolic links and
+    // junctions to the volume they point at, while GetVolumePathName only walks the path text. Identifying the text
+    // would give a link on C: that points at D: the identity of C: and the space of D:.
     private static string? GetWindowsVolumeIdentity(string directory)
     {
-        var target = WithTrailingSeparator(directory);
-        var volumePathBuffer = new char[Math.Max(target.Length + 1, MinimumVolumePathLength)];
+        using var handle = CreateFile(directory,
+            FileReadAttributes,
+            FileShareAll,
+            IntPtr.Zero,
+            OpenExisting,
+            FileFlagBackupSemantics,
+            IntPtr.Zero);
 
-        if (!GetVolumePathName(target, volumePathBuffer, (uint)volumePathBuffer.Length))
+        if (handle.IsInvalid)
             return NotReadyOrThrow(Marshal.GetLastPInvokeError());
 
-        var volumePath = TerminatedString(volumePathBuffer);
-        var volumeNameBuffer = new char[VolumeNameLength];
+        // A local volume's final path names its GUID directly.
+        if (TryGetFinalPath(handle, VolumeNameGuid, out var guidPath, out var guidError))
+            return WindowsGuidIdentityPrefix + ParseVolumeGuid(guidPath);
 
-        if (GetVolumeNameForVolumeMountPoint(volumePath, volumeNameBuffer, VolumeNameLength))
-            return WindowsGuidIdentityPrefix + ParseVolumeGuid(TerminatedString(volumeNameBuffer));
-
-        var error = Marshal.GetLastPInvokeError();
-
-        if (error == ErrorNotReady)
+        if (guidError == ErrorNotReady)
             return null;
 
-        // Only network volumes lack a volume GUID. A local volume without one, such as a subst drive, would otherwise
-        // get a different kind of identity from the same disk seen through its own drive letter, and the two would
-        // never be recognised as one volume.
-        if (!IsNetworkVolume(volumePath))
-            throw new IOException(IdentityFailureMessage, new Win32Exception(error));
+        if (!TryGetFinalPath(handle, VolumeNameDos, out var dosPath, out var dosError))
+            return NotReadyOrThrow(dosError);
 
-        return GetWindowsNetworkVolumeIdentity(volumePath);
+        // Only network volumes lack a volume GUID. A local volume without one would otherwise get a different kind of
+        // identity from the same disk seen another way, and the two would never be recognised as one volume.
+        if (!dosPath.StartsWith(FinalUncPrefix, StringComparison.OrdinalIgnoreCase))
+            throw new IOException(IdentityFailureMessage, new Win32Exception(guidError));
+
+        var uncPath = WithTrailingSeparator(@"\\" + dosPath[FinalUncPrefix.Length..]);
+        var volumePathBuffer = new char[Math.Max(uncPath.Length + 1, MinimumVolumePathLength)];
+
+        if (!GetVolumePathName(uncPath, volumePathBuffer, (uint)volumePathBuffer.Length))
+            return NotReadyOrThrow(Marshal.GetLastPInvokeError());
+
+        return GetWindowsNetworkVolumeIdentity(TerminatedString(volumePathBuffer));
+    }
+
+    private static bool TryGetFinalPath(SafeFileHandle handle, uint flags, out string path, out int error)
+    {
+        var buffer = new char[MinimumVolumePathLength];
+
+        while (true)
+        {
+            var length = GetFinalPathNameByHandle(handle, buffer, (uint)buffer.Length, flags);
+
+            if (length == 0)
+            {
+                path = string.Empty;
+                error = Marshal.GetLastPInvokeError();
+
+                return false;
+            }
+
+            // A result longer than the buffer is the size needed, including the terminator.
+            if (length < buffer.Length)
+            {
+                path = new(buffer, 0, (int)length);
+                error = 0;
+
+                return true;
+            }
+
+            buffer = new char[length];
+        }
     }
 
     // A Windows file server reports the serial number of the volume behind the share, so its shares of one volume get
@@ -160,13 +207,6 @@ public sealed class HostStorageVolumeSource : IStorageVolumeSource
         return string.Create(CultureInfo.InvariantCulture,
             $"{WindowsNetworkIdentityPrefix}{serialNumber:X8}:{totalBytes}");
     }
-
-    private static bool IsNetworkVolume(string volumePath) =>
-        volumePath.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ||
-        (volumePath.StartsWith(@"\\", StringComparison.Ordinal) &&
-         !volumePath.StartsWith(@"\\?\", StringComparison.Ordinal) &&
-         !volumePath.StartsWith(@"\\.\", StringComparison.Ordinal)) ||
-        GetDriveType(volumePath) == DriveRemote;
 
     // A volume name has the form \\?\Volume{GUID}\.
     private static string ParseVolumeGuid(string volumeName)
@@ -236,15 +276,22 @@ public sealed class HostStorageVolumeSource : IStorageVolumeSource
         [Out] char[] volumePathName,
         uint bufferLength);
 
-    [DllImport("kernel32.dll",
-        EntryPoint = "GetVolumeNameForVolumeMountPointW",
-        CharSet = CharSet.Unicode,
-        SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetVolumeNameForVolumeMountPoint(
-        string volumeMountPoint,
-        [Out] char[] volumeName,
-        uint bufferLength);
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(
+        string fileName,
+        uint desiredAccess,
+        uint shareMode,
+        IntPtr securityAttributes,
+        uint creationDisposition,
+        uint flagsAndAttributes,
+        IntPtr templateFile);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandle(
+        SafeFileHandle file,
+        [Out] char[] filePath,
+        uint filePathLength,
+        uint flags);
 
     [DllImport("kernel32.dll", EntryPoint = "GetVolumeInformationW", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -257,7 +304,4 @@ public sealed class HostStorageVolumeSource : IStorageVolumeSource
         out uint fileSystemFlags,
         [Out] char[]? fileSystemNameBuffer,
         uint fileSystemNameSize);
-
-    [DllImport("kernel32.dll", EntryPoint = "GetDriveTypeW", CharSet = CharSet.Unicode)]
-    private static extern uint GetDriveType(string rootPathName);
 }

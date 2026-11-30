@@ -132,9 +132,13 @@ public sealed class MountInfoParserTests
     [InlineData("/dat")]
     [InlineData("/data/media")]
     [InlineData("/other")]
+    [InlineData("")]
+    [InlineData(" ")]
     public void FindIdentity_WhenNoMountMatchesExactly_ReturnsNull(string mountPoint)
     {
-        var entries = MountInfoParser.Parse("40 22 8:17 / /data rw - ext4 /dev/sdb1 rw");
+        var entries = MountInfoParser.Parse(
+            "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n" +
+            "40 22 8:17 / /data rw - ext4 /dev/sdb1 rw\n");
 
         Assert.Null(MountInfoParser.FindIdentity(entries, mountPoint));
     }
