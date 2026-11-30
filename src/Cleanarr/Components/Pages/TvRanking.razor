@@ -461,7 +461,8 @@
     /// </summary>
     private async Task LoadOverviewAsync()
     {
-        var overview = await RankingService.GetOverviewAsync(_deletedSonarrIds, _lifetime.Token);
+        // A copy, because the service reads it off the circuit context while a delete may add to the original.
+        var overview = await RankingService.GetOverviewAsync(_deletedSonarrIds.ToHashSet(), _lifetime.Token);
         var protections = await SettingsService.GetActiveProtectionRulesAsync(_lifetime.Token);
 
         _overview = overview;
@@ -773,6 +774,9 @@
             {
                 await SonarrSeriesManagement.DeleteSeriesAsync(target.SonarrId, target.TvdbId, target.TmdbId, DeletionTrigger.Bulk, CancellationToken.None);
                 deleted.Add(target.SonarrId);
+
+                // Excluded at once, so a reload during the rest of the loop never ranks it again.
+                _deletedSonarrIds.Add(target.SonarrId);
             }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
             {
