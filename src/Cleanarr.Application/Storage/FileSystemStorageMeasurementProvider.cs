@@ -5,7 +5,9 @@ namespace Cleanarr.Application.Storage;
 ///     Linux and in containers it is always <c>/</c> rather than the media mount, and a Windows UNC share has no drive
 ///     letter. Hosts that can measure any directory measure the path directly; elsewhere the mount point that is the
 ///     longest whole-segment prefix of the resolved path is measured. Every failure throws instead of falling back to
-///     another volume, so a missing or unmounted path is never measured against the wrong disk.
+///     another volume, so a missing or unmounted path is never measured against the wrong disk. When
+///     <see cref="IStorageVolumeSource.RefusesRootMount" /> is true, as in a container, a path that only the root mount
+///     contains is refused, because the root is the container's own filesystem, not a media volume.
 /// </summary>
 public sealed class FileSystemStorageMeasurementProvider(string path, IStorageVolumeSource volumes, IClock clock)
     : IStorageMeasurementProvider
@@ -29,6 +31,9 @@ public sealed class FileSystemStorageMeasurementProvider(string path, IStorageVo
             : FindMountPoint(fullPath, volumes.GetMountPoints()) ??
               throw new InvalidOperationException("No mounted volume contains the configured storage path.");
 
+        if (!volumes.MeasuresAnyDirectory && volumes.RefusesRootMount && IsRoot(target))
+            throw new InvalidOperationException("The configured storage path is not on a mounted volume.");
+
         var space = volumes.Measure(target) ??
                     throw new InvalidOperationException("The storage volume holding the configured path is not ready.");
 
@@ -44,6 +49,9 @@ public sealed class FileSystemStorageMeasurementProvider(string path, IStorageVo
         mountPoints
             .Where(mountPoint => IsWithin(fullPath, mountPoint.TrimEnd(MountPointSeparator)))
             .MaxBy(mountPoint => mountPoint.TrimEnd(MountPointSeparator).Length);
+
+    private static bool IsRoot(string mountPoint) =>
+        mountPoint.TrimEnd(MountPointSeparator).Length == 0;
 
     // Matches whole path segments only, so "/data/media" does not contain "/data/media2". The root mount "/" trims to
     // an empty string, which contains every absolute path.

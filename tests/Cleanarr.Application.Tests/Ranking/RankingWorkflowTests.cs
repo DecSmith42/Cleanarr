@@ -2,6 +2,7 @@ using Cleanarr.Application.Protection;
 using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Scoring;
 using Cleanarr.Application.Storage;
+using Cleanarr.Application.Tests.Storage;
 using Cleanarr.Domain.Eligibility;
 using Cleanarr.Domain.Protection;
 using Cleanarr.Domain.Ranking;
@@ -49,6 +50,39 @@ public sealed class RankingWorkflowTests
                 Assert.Equal(RankingInputGatherer.SourceNames.Storage, failure.Source);
                 Assert.Equal("The volume is not ready.", failure.ErrorMessage);
                 Assert.Equal(Now, failure.OccurredUtc);
+            });
+    }
+
+    [Fact]
+    public async Task RunAsync_InAContainer_WhenTheStoragePathIsOutsideEveryMount_RecordsTheStorageFailure()
+    {
+        var runStore = new RecordingRunStore();
+        var snapshotStore = new RecordingSnapshotStore();
+
+        var provider = new FileSystemStorageMeasurementProvider("/media",
+            new ContainerRootOnlyVolumeSource(),
+            new FrozenClock(Now));
+
+        var workflow = CreateWorkflow(provider,
+            snapshotStore,
+            runStore);
+
+        await workflow.RunAsync();
+
+        Assert.True(snapshotStore.Saved);
+        Assert.True(runStore.CompleteRunCalled);
+        Assert.False(runStore.FailRunCalled);
+        Assert.Null(runStore.StorageFreeBytes);
+        Assert.Null(runStore.StorageTotalBytes);
+        Assert.Null(runStore.RecommendationItemCount);
+        Assert.Null(runStore.RecommendationTotalReclaimedBytes);
+
+        Assert.Collection(runStore.Failures,
+            failure => Assert.Same(TautulliFailure, failure),
+            failure =>
+            {
+                Assert.Equal(RankingInputGatherer.SourceNames.Storage, failure.Source);
+                Assert.Equal("The configured storage path is not on a mounted volume.", failure.ErrorMessage);
             });
     }
 

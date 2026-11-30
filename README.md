@@ -313,7 +313,11 @@ removes any copy an older publish left in the publish directory, and fails any p
 
 Cleanarr measures the volume that actually holds each storage path. On Linux and in containers, that is the longest
 mount point containing the path after symbolic links are resolved, so point it at the mounted media directory rather
-than relying on `/`. On Windows, drive-letter, mounted-folder, and UNC (`\\server\share\...`) paths are supported.
+than relying on `/`. In a container (detected through `DOTNET_RUNNING_IN_CONTAINER=true`, which the .NET base images
+and so the Cleanarr image set), a storage path that no mount holds except the container's own root filesystem is refused
+rather than measured, because `/` there is never the media volume: point each path at a bind-mount target or a
+directory inside one, never at a parent of the mounts. On Windows, drive-letter, mounted-folder, and UNC
+(`\\server\share\...`) paths are supported.
 
 When a library's storage path is blank, missing, unmounted, or cannot be measured, ranking still works but its storage
 recommendations are withheld. A movie ranking run records the failed measurement as a `Storage` source failure.
