@@ -5,9 +5,9 @@
 # all by default.
 
 cleanarr.home.example {
-	# Certificates from Caddy's own local certificate authority. Install its root certificate on your devices
-	# (docker compose exec proxy cat /data/caddy/pki/authorities/local/root.crt), or use your own internal CA or a
-	# DNS-01 certificate instead.
+	# Certificates from Caddy's own local certificate authority. Install its root certificate on your devices, or use
+	# your own internal CA or a DNS-01 certificate instead. To print the root certificate:
+	#   docker compose -f compose.yaml -f compose.proxy.yaml exec proxy cat /data/caddy/pki/authorities/local/root.crt
 	tls internal
 
 	# The Cleanarr service on the shared Compose network.

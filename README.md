@@ -11,8 +11,8 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 
 > [!WARNING]
 > Cleanarr requires a single-admin login, and it still must not be exposed to the internet. It can delete media, and on
-> plain HTTP, including on a LAN, the password and session cookie travel in clear. A TLS reverse proxy fixes that on
-> the LAN, but it does not make internet exposure safe.
+> plain HTTP, including on a LAN, the password and session cookie travel in clear. A TLS reverse proxy encrypts the
+> browser's side of that on the LAN; the proxy's own hop to Cleanarr stays HTTP. It does not make internet exposure safe.
 
 ## Current capabilities
 
@@ -487,9 +487,13 @@ Operations and limitations:
 
 ### Run behind a TLS reverse proxy
 
-To use HTTPS on your LAN, put one TLS-terminating reverse proxy in front of Cleanarr. This protects the password and
-session cookie on the network. It does not make internet exposure safe: never publish Cleanarr or its proxy to the
-internet.
+To use HTTPS on your LAN, put one TLS-terminating reverse proxy in front of Cleanarr. It does not make internet exposure
+safe: never publish Cleanarr or its proxy to the internet.
+
+TLS covers only the connection from the browser to the proxy. The hop from the proxy to Cleanarr is still plain HTTP,
+carrying the password and session cookie in clear. Keep that hop off the shared network: run the proxy on the same
+machine as Cleanarr, or on the same Compose network as in the sample below. If the proxy must run on another machine,
+the HTTP hop crosses your LAN, so restrict it to the proxy as described below and treat that link as trusted.
 
 Supported setup:
 
@@ -517,8 +521,15 @@ Auth__RequireSecureCookie=true
   [Behind a reverse proxy](#behind-a-reverse-proxy).
 - `Auth__RequireSecureCookie=true` keeps the cookies `Secure` even if the proxy stops sending `X-Forwarded-Proto`.
 
-Close the direct path, so plain HTTP cannot bypass the proxy: stop publishing Cleanarr's own port on the LAN, or bind it
-to loopback. With `RequireSecureCookie` on, signing in over the direct path loops back to the sign-in page anyway.
+Close the direct path, so plain HTTP from other devices cannot bypass the proxy:
+
+- **Proxy on the same machine or Compose network:** stop publishing Cleanarr's own port, or bind it to loopback.
+- **Proxy on another machine:** Cleanarr's port must stay reachable from the proxy, so publish it on the Cleanarr host's
+  LAN address and allow only the proxy's address to connect, with a firewall rule on that host. Docker-published ports
+  bypass ufw and firewalld rules, so for a container put the rule in Docker's `DOCKER-USER` chain, or in your router or
+  switch.
+
+With `RequireSecureCookie` on, signing in over a direct HTTP path loops back to the sign-in page anyway.
 
 #### Caddy
 
