@@ -9,6 +9,25 @@ public enum RankingRunStatus
 }
 
 /// <summary>
+///     How much a source failure matters to the run (README cross-cutting decision X3). Automation needs zero
+///     <see cref="Blocking" /> failures, not zero failures.
+/// </summary>
+public enum SourceFailureSeverity
+{
+    /// <summary>
+    ///     The source's data was needed and is missing, stale, truncated or unverifiable for at least one rule or
+    ///     recommendation in use. The default, so a failure that does not classify itself is never downgraded.
+    /// </summary>
+    Blocking = 0,
+
+    /// <summary>
+    ///     The source failed but nothing in the run's active policy depended on it, or each affected item already
+    ///     carries an explicit finding for it.
+    /// </summary>
+    Informational = 1,
+}
+
+/// <summary>
 ///     An independent integration failure recorded against a ranking run, without becoming a fatal error for the
 ///     whole run.
 /// </summary>
@@ -35,6 +54,9 @@ public sealed record RankingRunSourceFailure
     } = string.Empty;
 
     public required DateTimeOffset OccurredUtc { get; init; }
+
+    /// <summary>The X3 severity. <see cref="SourceFailureSeverity.Blocking" /> unless the source classifies it.</summary>
+    public SourceFailureSeverity Severity { get; init; } = SourceFailureSeverity.Blocking;
 }
 
 /// <summary>

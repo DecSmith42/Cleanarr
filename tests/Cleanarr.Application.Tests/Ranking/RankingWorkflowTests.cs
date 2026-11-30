@@ -1,3 +1,4 @@
+using Cleanarr.Application.Requests;
 using Cleanarr.Application.Protection;
 using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Scoring;
@@ -141,7 +142,8 @@ public sealed class RankingWorkflowTests
             new StorageRecommendationSelector(),
             snapshotStore,
             runStore,
-            new RankingProgressTracker());
+            new RankingProgressTracker(),
+            new SeerrRequesterDirectory());
 
     private sealed class FakePolicyStore : IScoringPolicyStore
     {

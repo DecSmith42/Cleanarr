@@ -1,3 +1,4 @@
+using Cleanarr.Application.Tests.Requests;
 using Cleanarr.Application.Deletion;
 using Cleanarr.Application.Protection;
 using Cleanarr.Application.Ranking;
@@ -424,6 +425,8 @@ public sealed class SonarrSeriesManagementServiceTests
 
         public MemoryDeletionAuditStore Audit { get; } = new();
 
+        public FakeSeerrRequestHistoryProvider Seerr { get; } = new();
+
         public SonarrSeriesManagementService CreateService() =>
             new(Sonarr,
                 new SonarrInventoryProvider(Sonarr),
@@ -431,6 +434,7 @@ public sealed class SonarrSeriesManagementServiceTests
                 Stores,
                 Stores,
                 Stores,
+                Seerr,
                 new FrozenClock(Now),
                 new DeletionAuditor(Audit,
                     new AllowingDeletionSessionGate(),

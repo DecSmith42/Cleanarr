@@ -1,3 +1,4 @@
+using Cleanarr.Application.Tests.Requests;
 using Cleanarr.Application.Protection;
 using Cleanarr.Application.Scoring;
 using Cleanarr.Application.Settings;
@@ -99,7 +100,7 @@ public sealed class RecentlyRequestedSettingsTests
     {
         var stores = new TvMemoryStores();
 
-        var saved = await new TvRankingSettingsService(stores, stores).SavePolicyAsync(new()
+        var saved = await new TvRankingSettingsService(stores, stores, new FakeSeerrRequestHistoryProvider()).SavePolicyAsync(new()
         {
             ProtectRecentlyRequestedSeries = true,
             RecentlyRequestedGracePeriod = TimeSpan.FromDays(1),
@@ -117,7 +118,7 @@ public sealed class RecentlyRequestedSettingsTests
     {
         var stores = new TvMemoryStores();
 
-        await Assert.ThrowsAsync<ArgumentException>(() => new TvRankingSettingsService(stores, stores).SavePolicyAsync(
+        await Assert.ThrowsAsync<ArgumentException>(() => new TvRankingSettingsService(stores, stores, new FakeSeerrRequestHistoryProvider()).SavePolicyAsync(
             new()
             {
                 RecentlyRequestedGracePeriod = TimeSpan.FromDays(days),
@@ -170,7 +171,7 @@ public sealed class RecentlyRequestedSettingsTests
         };
 
     private static RankingSettingsService Service(MemoryPolicyStore store) =>
-        new(store, new NoProtectionRuleStore(), []);
+        new(store, new NoProtectionRuleStore(), [], new FakeSeerrRequestHistoryProvider());
 
     private sealed class MemoryPolicyStore : IScoringPolicyStore
     {

@@ -531,19 +531,16 @@ public sealed class TvPersistenceTests : IDisposable
                 CompletedUtc = Now,
                 Status = "Completed",
                 PolicyVersion = 1,
-                Failures =
-                [
-                    new()
-                    {
-                        Id = Guid.NewGuid(),
-                        Source = "Tmdb",
-                        ErrorMessage = "Synthetic failure.",
-                        OccurredUtc = Now,
-                    },
-                ],
             });
 
             await db.SaveChangesAsync();
+
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO RankingRunSourceFailures (Id, RunId, Source, ErrorMessage, OccurredUtc) " +
+                "VALUES ({0}, {1}, 'Tmdb', 'Synthetic failure.', {2})",
+                SqliteText(Guid.NewGuid()),
+                SqliteText(runId),
+                SqliteText(Now));
 
             await db.Database.ExecuteSqlRawAsync(
                 "INSERT INTO RankingSnapshots (Id, RunId, TmdbId, MovieTitle, PolicyVersion, IsEligible, " +

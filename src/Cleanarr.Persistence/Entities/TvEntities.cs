@@ -116,6 +116,9 @@ public sealed class TvRunFailureEntity
     public string ErrorMessage { get; set; } = string.Empty;
 
     public DateTimeOffset OccurredUtc { get; set; }
+
+    /// <summary>The X3 severity name. Rows written before it existed were migrated as <c>Blocking</c>.</summary>
+    public string Severity { get; set; } = "Blocking";
 }
 
 public sealed class TvSnapshotEntity

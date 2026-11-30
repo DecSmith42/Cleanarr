@@ -13,5 +13,8 @@ public sealed class RankingRunSourceFailureEntity
 
     public DateTimeOffset OccurredUtc { get; set; }
 
+    /// <summary>The X3 severity name. Rows written before it existed were migrated as <c>Blocking</c>.</summary>
+    public string Severity { get; set; } = "Blocking";
+
     public RankingRunEntity Run { get; set; } = null!;
 }

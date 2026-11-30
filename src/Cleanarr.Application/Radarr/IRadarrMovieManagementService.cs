@@ -31,6 +31,7 @@ public sealed class RadarrMovieManagementService(
     ITmdbMovieMetadataProvider metadataProvider,
     IEligibilityEvaluator eligibilityEvaluator,
     IMovieProtectionEvaluator protectionEvaluator,
+    ISeerrRequestHistoryProvider requests,
     IClock clock,
     DeletionAuditor auditor
 ) : IRadarrMovieManagementService
@@ -43,6 +44,7 @@ public sealed class RadarrMovieManagementService(
         metadataProvider,
         eligibilityEvaluator,
         protectionEvaluator,
+        requests,
         clock);
 
     public Task DeleteMovieAsync(

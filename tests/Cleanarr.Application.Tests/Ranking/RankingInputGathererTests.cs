@@ -1,3 +1,4 @@
+using Cleanarr.Application.Tests.Requests;
 using System.Net;
 using Cleanarr.Application.DependencyInjection;
 using Cleanarr.Application.Radarr;
@@ -25,6 +26,7 @@ public sealed class RankingInputGathererTests
             new FakeImportListProvider(new HashSet<int>()),
             new FakeWatchAggregator(),
             metadata,
+            new FakeSeerrRequestHistoryProvider(),
             2);
 
         var result = await gatherer.GatherAsync(Policy(), DateTimeOffset.UtcNow);
@@ -94,7 +96,8 @@ public sealed class RankingInputGathererTests
         var gatherer = new RankingInputGatherer(new FakeInventory([Movie(1, 101), Movie(2, 102), Movie(3, 103)]),
             new FakeImportListProvider(new HashSet<int>()),
             new FakeWatchAggregator(),
-            metadata);
+            metadata,
+            new FakeSeerrRequestHistoryProvider());
 
         var result = await gatherer.GatherAsync(Policy(), DateTimeOffset.UtcNow);
 
@@ -319,7 +322,11 @@ public sealed class RankingInputGathererTests
     private static RankingInputGatherer CreateGatherer(
         IReadOnlyList<RadarrMovie> movies,
         IRadarrImportListProvider importLists) =>
-        new(new FakeInventory(movies), importLists, new FakeWatchAggregator(), new FakeMetadataProvider());
+        new(new FakeInventory(movies),
+            importLists,
+            new FakeWatchAggregator(),
+            new FakeMetadataProvider(),
+            new FakeSeerrRequestHistoryProvider());
 
     private static RankingInputGatherer CreateGatherer(
         IReadOnlyList<RadarrMovie> movies,
@@ -327,7 +334,8 @@ public sealed class RankingInputGathererTests
         new(new FakeInventory(movies),
             new FakeImportListProvider(new HashSet<int>()),
             watch,
-            new FakeMetadataProvider());
+            new FakeMetadataProvider(),
+            new FakeSeerrRequestHistoryProvider());
 
     private static RadarrMovie Movie(
         int id,

@@ -18,4 +18,10 @@ public sealed record RankingCandidate
     public MovieScoringInput? Input { get; init; }
 
     public required IReadOnlyDictionary<string, DateTimeOffset?> SourceDataTimestamps { get; init; }
+
+    /// <summary>
+    ///     The requester of the movie's latest counted Seerr request, kept beside the input so no evaluator ever sees
+    ///     it. User activity data: never log it or put it in a message.
+    /// </summary>
+    public SeerrRequester? LatestRequester { get; init; }
 }

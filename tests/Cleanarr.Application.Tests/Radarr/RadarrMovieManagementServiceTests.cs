@@ -1,3 +1,4 @@
+using Cleanarr.Application.Tests.Requests;
 using Cleanarr.Application.Deletion;
 using Cleanarr.Application.Protection;
 using Cleanarr.Application.Radarr;
@@ -632,6 +633,8 @@ public sealed class RadarrMovieManagementServiceTests
         /// <summary>Shared by every service this harness creates, as the singleton is in the application.</summary>
         public DeletionTargetLocks Locks { get; } = new();
 
+        public FakeSeerrRequestHistoryProvider Seerr { get; } = new();
+
         public RadarrMovieManagementService CreateService() =>
             new(Client,
                 new FakeSnapshotStore(Snapshots),
@@ -641,6 +644,7 @@ public sealed class RadarrMovieManagementServiceTests
                 Metadata,
                 new EligibilityEvaluator(),
                 new MovieProtectionEvaluator(new ProtectionEvaluator()),
+                Seerr,
                 new FrozenClock(Now),
                 new DeletionAuditor(Audit,
                     new AllowingDeletionSessionGate(),

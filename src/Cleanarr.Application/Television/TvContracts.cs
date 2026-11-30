@@ -241,6 +241,12 @@ public interface ITvRankingQueryService
 
 public interface ITvRankingSettingsService
 {
+    /// <summary>
+    ///     Whether the host configured Seerr. The request rule may be enabled without it, and every deletion is then
+    ///     refused, so the settings page warns.
+    /// </summary>
+    bool IsSeerrConfigured { get; }
+
     Task<TvPolicySettings> GetPolicyAsync(CancellationToken cancellationToken = default);
     Task<TvPolicySettings> SavePolicyAsync(TvPolicySettings policy, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<TvProtectionRule>> GetActiveProtectionRulesAsync(CancellationToken cancellationToken = default);

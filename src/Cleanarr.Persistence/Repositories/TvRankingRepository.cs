@@ -213,6 +213,7 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
                         Source = f.Source,
                         ErrorMessage = f.ErrorMessage,
                         OccurredUtc = f.OccurredUtc,
+                        Severity = SourceFailureSeverities.Parse(f.Severity),
                     })
                     .ToList(),
             };
@@ -265,6 +266,7 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
                 Source = f.Source,
                 ErrorMessage = f.ErrorMessage,
                 OccurredUtc = f.OccurredUtc,
+                Severity = f.Severity.ToString(),
             })
             .ToList();
     }

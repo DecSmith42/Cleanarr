@@ -9,7 +9,8 @@ public sealed class TvRankingWorkflow(
     ITvRankingStore store,
     ITvRankingProgressReporter progress,
     IClock clock,
-    ITvStorageRecommendationWorkflow recommendations
+    ITvStorageRecommendationWorkflow recommendations,
+    ISeerrRequesterDirectory requesterDirectory
 ) : ITvRankingWorkflow
 {
     public async Task RunAsync(CancellationToken cancellationToken = default)
@@ -78,7 +79,16 @@ public sealed class TvRankingWorkflow(
                     snapshots.Count + 1,
                     gathered.Inputs.Count);
 
-                snapshots.Add(TvMapping.ToItem(evaluator.Evaluate(input, policy, rules, now)));
+                var item = TvMapping.ToItem(evaluator.Evaluate(input, policy, rules, now));
+
+                // The requester ID is not on the scoring input, so no evaluator sees it; it is set on the item here.
+                snapshots.Add(item.SeerrRequestCount is > 0 &&
+                              gathered.Requesters.TryGetValue(item.SonarrId, out var requester)
+                    ? item with
+                    {
+                        SeerrLatestRequesterId = requester.Id,
+                    }
+                    : item);
             }
 
             phase = "Storage";
@@ -117,6 +127,23 @@ public sealed class TvRankingWorkflow(
                 .ConfigureAwait(false);
 
             completed = true;
+
+            // Only a completed run replaces the requester names, so a failed run never shows mismatched ones.
+            requesterDirectory.Replace(SeerrRequestLibrary.Tv,
+                run.RunId,
+                snapshots
+                    .Where(item => item is { SeerrRequestCount: > 0, SeerrLatestRequestedUtc: not null })
+                    .Select(item =>
+                    {
+                        var requester = gathered.Requesters.GetValueOrDefault(item.SonarrId);
+
+                        return new SeerrRequestDisplay(SeerrRequestLibrary.Tv,
+                            item.SonarrId,
+                            item.SeerrLatestRequestedUtc!.Value,
+                            item.SeerrRequestCount!.Value,
+                            requester?.DisplayName,
+                            requester?.Id);
+                    }));
         }
         finally
         {

@@ -9,13 +9,17 @@ namespace Cleanarr.Application.Ranking;
 ///     failure fails the whole run (no inventory to rank), while an import-list, Tautulli, or TMDb failure is
 ///     recorded independently and leaves the affected data unavailable, which downstream evaluation treats
 ///     conservatively (protecting the movie) rather than as a cleanup signal. Tautulli history that cannot be
-///     correlated leaves watch data unavailable for every movie it could belong to, never zero plays.
+///     correlated leaves watch data unavailable for every movie it could belong to, never zero plays. Seerr is
+///     optional: when configured, its full request history is read whatever the policy, so details can show requests;
+///     unavailable history leaves every movie's requests null, and the failure is <c>Blocking</c> only while the
+///     policy protects recently requested movies (README X3).
 /// </summary>
 public sealed class RankingInputGatherer(
     IRadarrInventoryProvider inventory,
     IRadarrImportListProvider importLists,
     ITautulliWatchAggregator watchAggregator,
     ITmdbMovieMetadataProvider metadataProvider,
+    ISeerrRequestHistoryProvider requests,
     int? debugItemLimit = null,
     IRankingProgressReporter? progress = null
 ) : IRankingInputGatherer
@@ -61,6 +65,10 @@ public sealed class RankingInputGatherer(
 
         var (listedTmdbIds, importListsAsOfUtc) =
             await GatherImportListsAsync(policy, asOfUtc, failures, cancellationToken)
+                .ConfigureAwait(false);
+
+        var (requestIndex, requestsAttempted) =
+            await GatherRequestsAsync(policy, asOfUtc, failures, cancellationToken)
                 .ConfigureAwait(false);
 
         progressReporter.Report(RankingProgressPhase.GatheringWatchActivity);
@@ -125,6 +133,7 @@ public sealed class RankingInputGatherer(
                 Credits = credits,
                 RadarrTagIds = movie.Tags,
                 IsOnRadarrImportList = listedTmdbIds?.Contains(identity.TmdbId),
+                Requests = requestIndex?.ForMovie(identity.TmdbId),
             };
 
             var correlation = MovieIdentityCorrelation.Resolved(new()
@@ -148,6 +157,12 @@ public sealed class RankingInputGatherer(
             if (policy.ProtectRadarrListMovies)
                 sourceDataTimestamps[SourceNames.RadarrImportLists] = importListsAsOfUtc;
 
+            // No key at all when Seerr was neither configured nor needed; null when it was read and failed.
+            if (requestsAttempted)
+                sourceDataTimestamps[SourceNames.Seerr] = requestIndex is null
+                    ? null
+                    : asOfUtc;
+
             candidates.Add(new()
             {
                 Correlation = correlation,
@@ -155,6 +170,7 @@ public sealed class RankingInputGatherer(
                 ReleaseYear = movie.Year,
                 Input = input,
                 SourceDataTimestamps = sourceDataTimestamps,
+                LatestRequester = requestIndex?.MovieLatestRequester(identity.TmdbId),
             });
         }
 
@@ -207,6 +223,54 @@ public sealed class RankingInputGatherer(
             failures.Add(Failure(SourceNames.Tautulli, ex, asOfUtc));
 
             return null;
+        }
+    }
+
+    /// <summary>
+    ///     Reads the full Seerr history once. Returns a null index when it is unavailable, and whether Seerr was read
+    ///     or needed at all: an unconfigured Seerr with the request rule off is neither, and records nothing.
+    /// </summary>
+    private async Task<(MediaRequestIndex? Index, bool Attempted)> GatherRequestsAsync(
+        ScoringPolicyContext policy,
+        DateTimeOffset asOfUtc,
+        List<RankingRunSourceFailure> failures,
+        CancellationToken cancellationToken)
+    {
+        var severity = policy.ProtectRecentlyRequestedMovies
+            ? SourceFailureSeverity.Blocking
+            : SourceFailureSeverity.Informational;
+
+        if (!requests.IsConfigured)
+        {
+            if (!policy.ProtectRecentlyRequestedMovies)
+                return (null, false);
+
+            failures.Add(SeerrRequestFailures.NotConfigured(asOfUtc));
+
+            return (null, true);
+        }
+
+        try
+        {
+            var history = await requests
+                .GetHistoryAsync(null, cancellationToken)
+                .ConfigureAwait(false);
+
+            return (MediaRequestIndex.Build(history,
+                    RequestCountingOptions.Default,
+                    asOfUtc - policy.RecentlyRequestedGracePeriod,
+                    asOfUtc),
+                true);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            failures.Add(SeerrRequestFailures.ReadFailed(ex, severity, asOfUtc));
+
+            return (null, true);
         }
     }
 
@@ -296,6 +360,6 @@ public sealed class RankingInputGatherer(
         public const string Storage = "Storage";
 
         /// <summary>The Seerr failure source and the <c>"Seerr"</c> source-timestamp key.</summary>
-        public const string Seerr = "Seerr";
+        public const string Seerr = SeerrRequestFailures.Source;
     }
 }

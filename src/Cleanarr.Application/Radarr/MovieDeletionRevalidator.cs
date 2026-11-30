@@ -13,8 +13,9 @@ internal interface IMovieDeletionRevalidator
 ///     rules exist) and evaluates them with the ranking run's evaluators against the current policy and active
 ///     protection rules. Watch activity comes from the latest completed ranking snapshot, so the policy's
 ///     data-freshness threshold refuses deletions driven by a stale ranking. Unavailable data and uninterpretable
-///     rules are always vetoes, never permission to delete. The Radarr record is read last to keep the gap before the
-///     DELETE short.
+///     rules are always vetoes, never permission to delete. While the policy protects recently requested movies, Seerr
+///     request history for the request window is read live, never carried forward from the snapshot, so a request made
+///     after the ranking refuses the deletion. The Radarr record is read last to keep the gap before the DELETE short.
 /// </summary>
 internal sealed class MovieDeletionRevalidator(
     IRadarrClient client,
@@ -25,6 +26,7 @@ internal sealed class MovieDeletionRevalidator(
     ITmdbMovieMetadataProvider metadataProvider,
     IEligibilityEvaluator eligibilityEvaluator,
     IMovieProtectionEvaluator protectionEvaluator,
+    ISeerrRequestHistoryProvider requests,
     IClock clock
 ) : IMovieDeletionRevalidator
 {
@@ -65,6 +67,9 @@ internal sealed class MovieDeletionRevalidator(
         var isOnImportList = await TryGetImportListMembershipAsync(tmdbId, policy, cancellationToken)
             .ConfigureAwait(false);
 
+        var requestSummary = await TryGetRequestSummaryAsync(tmdbId, policy, cancellationToken)
+            .ConfigureAwait(false);
+
         var movies = await client
             .GetMoviesAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -86,7 +91,8 @@ internal sealed class MovieDeletionRevalidator(
             protectionPolicy,
             unparsableRules,
             credits,
-            isOnImportList);
+            isOnImportList,
+            requestSummary);
 
         if (vetoes.Count > 0)
             throw new DeletionRefusedException(vetoes);
@@ -116,7 +122,8 @@ internal sealed class MovieDeletionRevalidator(
         ProtectionPolicy protectionPolicy,
         IReadOnlyList<ProtectionRuleDefinition> unparsableRules,
         MovieCredits? credits,
-        bool? isOnImportList)
+        bool? isOnImportList,
+        RequestHistorySummary? requestSummary)
     {
         if (snapshot is null)
             return ["The movie is not part of the latest completed ranking; run ranking again before deleting it."];
@@ -142,6 +149,7 @@ internal sealed class MovieDeletionRevalidator(
             Credits = credits,
             RadarrTagIds = current.Tags,
             IsOnRadarrImportList = isOnImportList,
+            Requests = requestSummary,
         };
 
         var correlation = MovieIdentityCorrelation.Resolved(new()
@@ -217,6 +225,43 @@ internal sealed class MovieDeletionRevalidator(
                 .ConfigureAwait(false);
 
             return listed.Contains(tmdbId);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    ///     Reads the movie's Seerr requests in the request window, live. With the rule off Seerr is never called, and the
+    ///     null summary produces no finding. With it on, any failure (Seerr unconfigured, unreachable, rate limited,
+    ///     truncated or missing permission) returns null, which the protection evaluator turns into
+    ///     <see cref="ProtectionReason.MissingRequiredData" />. Only the caller's cancellation propagates.
+    /// </summary>
+    private async Task<RequestHistorySummary?> TryGetRequestSummaryAsync(
+        int tmdbId,
+        ScoringPolicyContext policy,
+        CancellationToken cancellationToken)
+    {
+        if (!policy.ProtectRecentlyRequestedMovies)
+            return null;
+
+        var now = clock.UtcNow;
+        var since = now - policy.RecentlyRequestedGracePeriod;
+
+        try
+        {
+            var history = await requests
+                .GetHistoryAsync(since, cancellationToken)
+                .ConfigureAwait(false);
+
+            return MediaRequestIndex
+                .Build(history, RequestCountingOptions.Default, since, now)
+                .ForMovie(tmdbId);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

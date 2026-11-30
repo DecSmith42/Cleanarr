@@ -19,6 +19,11 @@ internal sealed class
             .IsRequired()
             .HasMaxLength(2000);
 
+        builder
+            .Property(f => f.Severity)
+            .IsRequired()
+            .HasMaxLength(20);
+
         builder.HasIndex(f => f.RunId);
     }
 }

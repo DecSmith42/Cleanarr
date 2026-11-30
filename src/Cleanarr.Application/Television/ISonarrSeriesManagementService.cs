@@ -32,12 +32,13 @@ public sealed class SonarrSeriesManagementService(
     ITvPolicyStore policies,
     ITvProtectionStore protections,
     ITvRankingStore rankings,
+    ISeerrRequestHistoryProvider requests,
     IClock clock,
     DeletionAuditor auditor
 ) : ISonarrSeriesManagementService
 {
     private readonly ISeriesDeletionRevalidator _revalidator =
-        new SeriesDeletionRevalidator(inventory, metadata, policies, protections, rankings, clock);
+        new SeriesDeletionRevalidator(inventory, metadata, policies, protections, rankings, requests, clock);
 
     public Task DeleteSeriesAsync(
         int sonarrId,

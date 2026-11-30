@@ -111,6 +111,11 @@ internal static class TvEntityConfigurations
             .Property(f => f.Source)
             .HasMaxLength(100);
 
+        failure
+            .Property(f => f.Severity)
+            .IsRequired()
+            .HasMaxLength(20);
+
         var snapshot = model.Entity<TvSnapshotEntity>();
         snapshot.ToTable("TvSnapshots");
 
