@@ -1,6 +1,7 @@
 using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Storage;
 using Cleanarr.Application.Television;
+using Cleanarr.Application.Tests.Storage;
 using Cleanarr.Domain.Television;
 using Cleanarr.Domain.Time;
 using Cleanarr.Sonarr;
@@ -98,6 +99,38 @@ public sealed class TvWorkflowTests
         Assert.Equal(6, snapshot.Contributions.Count);
         Assert.Null(progress.Current);
         Assert.Contains(snapshot.Credits, c => c.Role == TvCreditRole.Creator);
+    }
+
+    [Fact]
+    public async Task ContainerStoragePathOutsideEveryMountWithholdsThePreviewWithoutARunFailure()
+    {
+        var stores = new TvMemoryStores();
+        var clock = new FrozenClock(TvTestData.Now);
+
+        var storage = new TvStorageRecommendationWorkflow(
+            new FileSystemTvStorageMeasurementProvider("/media", new ContainerRootOnlyVolumeSource(), clock),
+            stores,
+            clock);
+
+        var workflow = new TvRankingWorkflow(stores,
+            stores,
+            new Gatherer(),
+            stores,
+            new TvRankingProgressTracker(),
+            clock,
+            storage);
+
+        await workflow.RunAsync();
+
+        var run = Assert.Single(stores.Runs);
+        Assert.Equal(RankingRunStatus.Completed, run.Status);
+        Assert.Empty(run.Failures);
+        Assert.Null(run.RecommendationItemCount);
+        Assert.Null(run.RecommendationTotalReclaimedBytes);
+
+        var preview = await storage.RecommendAsync([TvTestData.Item()], new());
+        Assert.False(preview.IsAvailable);
+        Assert.Equal("TV storage measurement is unavailable.", preview.UnavailableReason);
     }
 
     [Fact]

@@ -6,14 +6,31 @@ namespace Cleanarr.Services;
 /// <summary>
 ///     Reads storage volumes from the host operating system. Windows measures any directory through
 ///     <c>GetDiskFreeSpaceEx</c>, which resolves drive letters, mounted folders, and UNC shares to the volume that
-///     holds them. Other platforms measure the mount points that <see cref="DriveInfo.GetDrives" /> reports.
+///     holds them. Other platforms measure the mount points that <see cref="DriveInfo.GetDrives" /> reports. In a
+///     container, which the .NET base images mark with <c>DOTNET_RUNNING_IN_CONTAINER=true</c>, the root mount is
+///     refused.
 /// </summary>
 public sealed class HostStorageVolumeSource : IStorageVolumeSource
 {
     private const int ErrorNotReady = 21;
     private const int MaxSymbolicLinks = 40;
 
+    public HostStorageVolumeSource()
+        : this(!OperatingSystem.IsWindows() &&
+               string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"),
+                   "true",
+                   StringComparison.OrdinalIgnoreCase))
+    {
+    }
+
+    internal HostStorageVolumeSource(bool refusesRootMount)
+    {
+        RefusesRootMount = refusesRootMount;
+    }
+
     public bool MeasuresAnyDirectory => OperatingSystem.IsWindows();
+
+    public bool RefusesRootMount { get; }
 
     public bool DirectoryExists(string path) => Directory.Exists(path);
 

@@ -108,7 +108,11 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
 - `FileSystemStorageMeasurementProvider` measures the volume that holds the configured path through
   `IStorageVolumeSource`. Windows measures the directory itself with `GetDiskFreeSpaceEx`, which covers UNC shares and
   mounted folders. Other hosts resolve symbolic links and pick the longest whole-segment mount-point prefix. Never
-  measure the path's root, because on Linux and in containers that is always `/`.
+  measure the path's root, because on Linux and in containers that is always `/`. When
+  `IStorageVolumeSource.RefusesRootMount` is true, a path whose longest matching mount point is `/` throws instead of
+  being measured. `HostStorageVolumeSource` sets it when not on Windows and `DOTNET_RUNNING_IN_CONTAINER` is `true`
+  (read once, at construction), because a container's root is never the media volume. It has no configuration switch;
+  bare-metal Linux still measures `/`. The TV provider inherits the refusal.
 - Recommendations remain preview-only. The Radarr and Sonarr management services revalidate stable identities and then,
   immediately before each explicitly confirmed deletion request, re-run the ranking eligibility and protection evaluators
   against current manager data, current rules and policy, and TMDb metadata. Watch activity is not re-aggregated: the

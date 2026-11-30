@@ -1,6 +1,8 @@
 # Design: Compose deployment (roadmap item 1)
 
-Status: proposed. Nothing in this document is implemented yet. It plans the work for
+Status: PR 1 and PR 3 (the container root-mount guard, section 7.1) shipped; the rest is proposed and not implemented.
+The smoke test's `DOTNET_RUNNING_IN_CONTAINER` assertion, listed under PR 3, is carried by PR 2. This document plans
+the work for
 [`ROADMAP.md`](../../ROADMAP.md) item 1, "Compose deployment", and must be read with the safety rules in
 [`AGENTS.md`](../../AGENTS.md).
 

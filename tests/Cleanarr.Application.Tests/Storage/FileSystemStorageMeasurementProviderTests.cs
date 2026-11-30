@@ -229,6 +229,132 @@ public sealed class FileSystemStorageMeasurementProviderTests
         Assert.Equal(["/tv"], volumes.MeasuredPaths);
     }
 
+    [Theory]
+    [InlineData("/")]
+    [InlineData("//")]
+    public async Task GetCurrentAsync_InAContainer_WhenOnlyTheRootContainsThePath_ThrowsWithoutMeasuring(
+        string rootMountPoint)
+    {
+        var volumes = new FakeVolumeSource
+        {
+            RefusesRootMount = true,
+            Volumes =
+            {
+                [rootMountPoint] = new(1, 10),
+            },
+        };
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CreateProvider("/app", volumes)
+                .GetCurrentAsync());
+
+        Assert.Equal("The configured storage path is not on a mounted volume.", exception.Message);
+        Assert.Empty(volumes.MeasuredPaths);
+    }
+
+    [Fact]
+    public async Task GetCurrentAsync_InAContainer_MeasuresTheBindMountThatContainsThePath()
+    {
+        var volumes = new FakeVolumeSource
+        {
+            RefusesRootMount = true,
+            Volumes =
+            {
+                ["/"] = new(1, 10),
+                ["/media/movies"] = new(3, 30),
+            },
+        };
+
+        var measurement = await CreateProvider("/media/movies/4k", volumes)
+            .GetCurrentAsync();
+
+        Assert.NotNull(measurement);
+        Assert.Equal(3, measurement.FreeBytes);
+        Assert.Equal(["/media/movies"], volumes.MeasuredPaths);
+    }
+
+    [Fact]
+    public async Task GetCurrentAsync_InAContainer_WhenThePathIsTheParentOfTheMounts_ThrowsWithoutMeasuring()
+    {
+        var volumes = new FakeVolumeSource
+        {
+            RefusesRootMount = true,
+            Volumes =
+            {
+                ["/"] = new(1, 10),
+                ["/media/movies"] = new(3, 30),
+                ["/media/tv"] = new(4, 40),
+            },
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateProvider("/media", volumes)
+            .GetCurrentAsync());
+
+        Assert.Empty(volumes.MeasuredPaths);
+    }
+
+    [Fact]
+    public async Task GetCurrentAsync_InAContainer_WhenALinkInsideAMountLeadsOutsideEveryMount_ThrowsWithoutMeasuring()
+    {
+        var volumes = new FakeVolumeSource
+        {
+            RefusesRootMount = true,
+            Resolve = path => path == "/media/movies/linked"
+                ? "/srv/elsewhere"
+                : path,
+            Volumes =
+            {
+                ["/"] = new(1, 10),
+                ["/media/movies"] = new(3, 30),
+            },
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateProvider("/media/movies/linked", volumes)
+            .GetCurrentAsync());
+
+        Assert.Empty(volumes.MeasuredPaths);
+    }
+
+    [Fact]
+    public async Task GetCurrentAsync_OutsideAContainer_WhenOnlyTheRootContainsThePath_MeasuresTheRoot()
+    {
+        var volumes = new FakeVolumeSource
+        {
+            Volumes =
+            {
+                ["/"] = new(1, 10),
+            },
+        };
+
+        var measurement = await CreateProvider("/media/movies", volumes)
+            .GetCurrentAsync();
+
+        Assert.NotNull(measurement);
+        Assert.Equal(1, measurement.FreeBytes);
+        Assert.Equal(["/"], volumes.MeasuredPaths);
+    }
+
+    [Fact]
+    public async Task TvProvider_InAContainer_WhenOnlyTheRootContainsThePath_ThrowsWithoutMeasuring()
+    {
+        var volumes = new FakeVolumeSource
+        {
+            RefusesRootMount = true,
+            Volumes =
+            {
+                ["/"] = new(1, 10),
+                ["/media/movies"] = new(3, 30),
+            },
+        };
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new FileSystemTvStorageMeasurementProvider("/media/tv", volumes, new FrozenClock(Now))
+                .GetCurrentAsync());
+
+        Assert.Equal("The configured storage path is not on a mounted volume.", exception.Message);
+        Assert.Empty(volumes.MeasuredPaths);
+    }
+
     private static FileSystemStorageMeasurementProvider CreateProvider(string path, FakeVolumeSource volumes) =>
         new(path, volumes, new FrozenClock(Now));
 
@@ -247,6 +373,8 @@ public sealed class FileSystemStorageMeasurementProviderTests
         public List<string> MeasuredPaths { get; } = [];
 
         public bool MeasuresAnyDirectory { get; init; }
+
+        public bool RefusesRootMount { get; init; }
 
         public bool DirectoryExists(string path) => PathExists;
 

@@ -17,6 +17,13 @@ public interface IStorageVolumeSource
     /// </summary>
     bool MeasuresAnyDirectory { get; }
 
+    /// <summary>
+    ///     True when the root mount cannot be the media volume, as inside a container, where <c>/</c> is the
+    ///     container's own filesystem. A path whose only matching mount point is the root is then refused rather than
+    ///     measured.
+    /// </summary>
+    bool RefusesRootMount { get; }
+
     bool DirectoryExists(string path);
 
     /// <summary>Returns the absolute form of an existing directory path, with symbolic links resolved.</summary>
