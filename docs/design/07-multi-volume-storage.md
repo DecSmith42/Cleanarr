@@ -242,7 +242,7 @@ another volume cannot be detected without file visibility (section 17).
 - `src/Cleanarr/Components/Pages/TvRanking.razor:117-160` renders the TV card with the text "This is a separate preview,
   not additional savings to add to a movie preview on the same volume." Ranks are kept in `_ranks[SonarrId]` (455,
   539). **`DeleteThroughRankAsync` (713 onward) does not reload the overview before confirming**, unlike the movie page.
-  This is existing defect 5 in the design README.
+  This was defect 5 in the design README, since fixed by the standalone `fix/tv-bulk-delete-reload` PR.
 - Run failure details differ between the pages. `Ranking.razor` `GetFailureDetails` (619) lists snapshots whose
   `SourceDataTimestamps[source]` is present and null, so a source with no timestamp key lists nothing.
   `TvRanking.razor` `GetFailureDetails` (622) calls `FailureAffects` (635-640), which matches the hard-coded names
