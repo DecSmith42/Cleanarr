@@ -7,7 +7,9 @@ namespace Cleanarr.Application.DependencyInjection;
 ///     rules, integration-to-domain gathering and mapping, cross-service identity correlation, the ranking
 ///     workflow, the storage-recommendation workflow, the scheduled/manual run scheduler, and the UI query
 ///     surface. The host is responsible for registering the persistence layer, the integration clients
-///     (Radarr, Tautulli, TMDb), an <see cref="IStorageMeasurementProvider" />, and for calling this method.
+///     (Radarr, Sonarr, Tautulli, TMDb), an <see cref="IStorageMeasurementProvider" />, and for calling this method.
+///     Seerr is optional: a host that registers it calls <c>AddSeerrClient</c> first, and otherwise
+///     <see cref="UnconfiguredSeerrClient" /> is registered, which fails closed. Nothing here reads Seerr yet.
 /// </summary>
 public static class ApplicationServiceCollectionExtensions
 {
@@ -24,6 +26,8 @@ public static class ApplicationServiceCollectionExtensions
         services.TryAddSingleton<IRankingProgressReporter, RankingProgressTracker>();
         services.TryAddSingleton<ITvRankingProgressReporter, TvRankingProgressTracker>();
         services.TryAddSingleton<ITvStorageMeasurementProvider, NullTvStorageMeasurementProvider>();
+        // The host's AddSeerrClient wins when it is called first.
+        services.TryAddSingleton<ISeerrClient, UnconfiguredSeerrClient>();
         services.AddScoped<ISonarrInventoryProvider, SonarrInventoryProvider>();
         services.AddScoped<ITvMetadataProvider, TvMetadataProvider>();
         services.AddScoped<ITvWatchAggregator, TvWatchAggregator>();

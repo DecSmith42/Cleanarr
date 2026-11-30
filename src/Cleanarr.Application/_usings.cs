@@ -24,6 +24,7 @@ global using Cleanarr.Domain.Scoring.Rules;
 global using Cleanarr.Domain.Time;
 global using Cleanarr.Radarr;
 global using Cleanarr.Tautulli;
+global using Cleanarr.Seerr;
 global using Cleanarr.Tmdb;
 global using Microsoft.Extensions.DependencyInjection;
 global using Microsoft.Extensions.DependencyInjection.Extensions;

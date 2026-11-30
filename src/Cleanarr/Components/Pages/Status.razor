@@ -3,6 +3,7 @@
 @rendermode InteractiveServer
 @inject IPlexClient PlexClient
 @inject IRadarrClient RadarrClient
+@inject ISeerrClient SeerrClient
 @inject ISonarrClient SonarrClient
 @inject ITautulliClient TautulliClient
 
@@ -31,7 +32,7 @@
     }
 
     <MudGrid>
-        @foreach (var service in _services)
+        @foreach (var service in _checks.Select(static check => check.Status))
         {
             <MudItem xs="12" md="6" lg="4">
                 <MudCard Class="h-100" data-testid="@($"service-status-{service.Name.ToLowerInvariant()}")">
@@ -67,22 +68,43 @@
 
 @code
 {
-    private readonly List<ServiceStatus> _services = [new("Radarr", "Authenticated system status"), new("Sonarr", "Authenticated system status"), new("Plex", "Server identity"), new("Tautulli", "Authenticated server information")];
+    // Each card is paired with its own check, so a new card cannot be run against another service's check.
+    private readonly List<ServiceCheck> _checks = [];
 
     private bool _loading = true;
 
-    protected override async Task OnInitializedAsync() =>
+    protected override async Task OnInitializedAsync()
+    {
+        _checks.Add(new(new("Radarr", "Authenticated system status"), GetRadarrStatusAsync));
+        _checks.Add(new(new("Sonarr", "Authenticated system status"), GetSonarrStatusAsync));
+        _checks.Add(new(new("Plex", "Server identity"), GetPlexStatusAsync));
+        _checks.Add(new(new("Tautulli", "Authenticated server information"), GetTautulliStatusAsync));
+        _checks.Add(new(new("Seerr", "Optional: server status and request permission"),
+            GetSeerrStatusAsync,
+            () => SeerrClient.IsConfigured,
+            "Seerr is optional. Set BaseUrl and ApiKey in the Seerr configuration section to check it."));
+
         await RefreshAsync();
+    }
 
     private async Task RefreshAsync()
     {
         _loading = true;
-        SetPending();
+
+        foreach (var check in _checks)
+        {
+            if (check.IsConfigured?.Invoke() == false)
+                check.Status.MarkNotConfigured(check.NotConfiguredDetail ?? "Not configured.");
+            else
+                check.Status.MarkPending();
+        }
+
         await InvokeAsync(StateHasChanged);
 
-        var checks = new[] { CheckServiceAsync(_services[0], GetRadarrStatusAsync), CheckServiceAsync(_services[1], GetSonarrStatusAsync), CheckServiceAsync(_services[2], GetPlexStatusAsync), CheckServiceAsync(_services[3], GetTautulliStatusAsync) };
+        await Task.WhenAll(_checks
+            .Where(static check => check.Status.State == ServiceState.Pending)
+            .Select(check => CheckServiceAsync(check.Status, check.Check)));
 
-        await Task.WhenAll(checks);
         _loading = false;
     }
 
@@ -135,17 +157,23 @@
         return $"Server {identity.Version} ({identity.MachineIdentifier})";
     }
 
+    private async Task<string> GetSeerrStatusAsync()
+    {
+        var status = await SeerrClient.GetStatusAsync();
+
+        // The auth/me user name is never read or shown; only whether the key can see every request.
+        if (!status.CanViewAllRequests)
+            throw new InvalidDataException(
+                "API key cannot view every request; request history would be incomplete.");
+
+        return $"Seerr {status.Version}; API key can view all requests";
+    }
+
     private async Task<string> GetTautulliStatusAsync()
     {
         var info = await TautulliClient.GetTautulliInfoAsync();
 
         return $"{info.TautulliVersion} on {info.TautulliPlatform ?? "unknown platform"}";
-    }
-
-    private void SetPending()
-    {
-        foreach (var service in _services)
-            service.MarkPending();
     }
 
     private static Color GetStatusColor(ServiceStatus service) =>
@@ -161,6 +189,7 @@
         {
             ServiceState.Healthy => Icons.Material.Filled.CheckCircle,
             ServiceState.Failed => Icons.Material.Filled.Error,
+            ServiceState.NotConfigured => Icons.Material.Filled.RemoveCircleOutline,
             _ => Icons.Material.Filled.HourglassTop,
         };
 
@@ -169,6 +198,7 @@
         {
             ServiceState.Healthy => "Available",
             ServiceState.Failed => "Unavailable",
+            ServiceState.NotConfigured => "Not configured",
             _ => "Checking",
         };
 
@@ -180,7 +210,11 @@
         Pending,
         Healthy,
         Failed,
+        NotConfigured,
     }
+
+    private sealed record ServiceCheck(ServiceStatus Status, Func<Task<string>> Check, Func<bool>? IsConfigured = null,
+        string? NotConfiguredDetail = null);
 
     private sealed class ServiceStatus(string name, string endpoint)
     {
@@ -201,6 +235,12 @@
         public void MarkHealthy(string detail)
         {
             State = ServiceState.Healthy;
+            Detail = detail;
+        }
+
+        public void MarkNotConfigured(string detail)
+        {
+            State = ServiceState.NotConfigured;
             Detail = detail;
         }
 

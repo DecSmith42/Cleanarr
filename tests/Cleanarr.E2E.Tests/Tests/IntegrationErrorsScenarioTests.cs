@@ -24,7 +24,7 @@ public sealed class IntegrationErrorsScenarioTests(IntegrationErrorsScenarioFixt
             {
                 var page = session.Page;
 
-                foreach (var service in new[] { "radarr", "sonarr", "plex", "tautulli" })
+                foreach (var service in new[] { "radarr", "sonarr", "plex", "tautulli", "seerr" })
                 {
                     var card = page.GetByTestId($"service-status-{service}");
 

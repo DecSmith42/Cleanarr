@@ -136,6 +136,7 @@ internal static class ScenarioCatalog
             TautulliClient =
                 new FakeTautulliClient(SyntheticServices.HealthyTautulliInfo(), history, metadataByRatingKey),
             TmdbClient = new FakeTmdbClient(credits, details),
+            SeerrClient = new FakeSeerrClient(utcNow, SyntheticServices.HealthySeerrStatus()),
             StorageMeasurementProvider = new FakeStorageMeasurementProvider(new()
             {
                 FreeBytes = 100_000_000_000,
@@ -272,6 +273,10 @@ internal static class ScenarioCatalog
                 EmptyDetails,
                 new HttpRequestException("Synthetic E2E failure: TMDb credits request failed."),
                 new HttpRequestException("Synthetic E2E failure: TMDb details request failed.")),
+            SeerrClient = new FakeSeerrClient(utcNow,
+                SyntheticServices.HealthySeerrStatus(),
+                new HttpRequestException("Synthetic E2E failure: Seerr status probe unreachable."),
+                new HttpRequestException("Synthetic E2E failure: Seerr request history unavailable.")),
             StorageMeasurementProvider = new FakeStorageMeasurementProvider(null,
                 new IOException("Synthetic E2E failure: storage volume is not ready.")),
             // Runs the real workflow: Radarr inventory still loads, but Tautulli/TMDb and storage
@@ -314,6 +319,7 @@ internal static class ScenarioCatalog
                 metadataByRatingKey,
                 delay: delay),
             TmdbClient = new FakeTmdbClient(credits, details, delay: delay),
+            SeerrClient = new FakeSeerrClient(utcNow, SyntheticServices.HealthySeerrStatus(), delay: delay),
             StorageMeasurementProvider = new FakeStorageMeasurementProvider(new()
             {
                 FreeBytes = 800_000_000_000,

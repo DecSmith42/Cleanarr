@@ -14,4 +14,7 @@ internal static class SyntheticServices
 
     public static TautulliInfo HealthyTautulliInfo() =>
         new("v2.15.2", "git", "master", "0000000000000000000000000000000000000", "Linux", "6.6.0", "3.12.0");
+
+    public static SeerrServerStatus HealthySeerrStatus() =>
+        new("2.7.3", true);
 }

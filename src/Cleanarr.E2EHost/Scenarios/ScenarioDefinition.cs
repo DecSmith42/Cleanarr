@@ -27,6 +27,9 @@ internal sealed record ScenarioDefinition
     public ITvStorageMeasurementProvider TvStorageMeasurementProvider { get; init; } =
         new FakeTvStorageMeasurementProvider(null);
 
+    /// <summary>Seerr is optional, so a scenario that does not set it gets an unconfigured client.</summary>
+    public ISeerrClient SeerrClient { get; init; } = new UnconfiguredSeerrClient();
+
     /// <summary>
     ///     Seeds this scenario's policy/protection/ranking state. Invoked once, after the host has started
     ///     and applied migrations, with a root <see cref="IServiceProvider" /> the delegate is responsible

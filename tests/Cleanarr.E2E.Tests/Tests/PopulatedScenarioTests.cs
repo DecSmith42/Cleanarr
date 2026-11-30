@@ -145,13 +145,19 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                 await Expect(refresh)
                     .ToBeEnabledAsync();
 
-                foreach (var service in new[] { "radarr", "sonarr", "plex", "tautulli" })
+                foreach (var service in new[] { "radarr", "sonarr", "plex", "tautulli", "seerr" })
                     await Expect(page.GetByTestId($"service-status-{service}"))
                         .ToContainTextAsync("Available");
 
+                await Expect(page.Locator("[data-testid^='service-status-']"))
+                    .ToHaveCountAsync(5);
+
+                await Expect(page.GetByTestId("service-status-seerr"))
+                    .ToContainTextAsync("API key can view all requests");
+
                 await refresh.ClickAsync();
 
-                foreach (var service in new[] { "radarr", "sonarr", "plex", "tautulli" })
+                foreach (var service in new[] { "radarr", "sonarr", "plex", "tautulli", "seerr" })
                     await Expect(page.GetByTestId($"service-status-{service}"))
                         .ToContainTextAsync("Available");
             });

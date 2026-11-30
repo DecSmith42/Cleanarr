@@ -82,6 +82,7 @@ public static class CleanarrE2EHostFactory
         builder.Services.AddSingleton(definition.PlexClient);
         builder.Services.AddSingleton(definition.TautulliClient);
         builder.Services.AddSingleton(definition.TmdbClient);
+        builder.Services.AddSingleton(definition.SeerrClient);
         builder.Services.AddSingleton(definition.StorageMeasurementProvider);
         builder.Services.AddSingleton(definition.TvStorageMeasurementProvider);
 

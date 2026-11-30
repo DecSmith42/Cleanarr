@@ -6,6 +6,7 @@
     <Project Path="src/Cleanarr.Persistence/Cleanarr.Persistence.csproj" />
     <Project Path="src/Cleanarr.Plex/Cleanarr.Plex.csproj" />
     <Project Path="src/Cleanarr.Radarr/Cleanarr.Radarr.csproj" />
+    <Project Path="src/Cleanarr.Seerr/Cleanarr.Seerr.csproj" />
     <Project Path="src/Cleanarr.Sonarr/Cleanarr.Sonarr.csproj" />
     <Project Path="src/Cleanarr.Tautulli/Cleanarr.Tautulli.csproj" />
     <Project Path="src/Cleanarr.Tmdb/Cleanarr.Tmdb.csproj" />

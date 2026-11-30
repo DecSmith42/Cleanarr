@@ -39,6 +39,9 @@ builder.Services.AddTmdbClient(options => builder
     .GetSection("Tmdb")
     .Bind(options));
 
+// Optional. Must come before AddCleanarrApplication, whose fallback registers UnconfiguredSeerrClient.
+builder.Services.AddCleanarrSeerr(builder.Configuration);
+
 var connectionString = builder.Configuration.GetConnectionString("Cleanarr") ?? "Data Source=cleanarr.db";
 builder.Services.AddCleanarrPersistence(connectionString);
 

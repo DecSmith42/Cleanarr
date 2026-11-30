@@ -52,7 +52,7 @@ not change that.
 
 ### 3. Seerr request history
 
-**Today:** there is no `Cleanarr.Seerr` project.
+**Today:** the read-only `Cleanarr.Seerr` client and its `/status` card exist. Nothing reads request history yet.
 
 **Interim, no new code:** enable request tagging in Seerr, which adds the requester as a Radarr or Sonarr tag, and
 protect requested items with the existing Radarr-tag and Sonarr-tag rules. Build the integration only if tags are not

@@ -20,6 +20,7 @@ global using Cleanarr.Domain.Time;
 global using Cleanarr.Persistence.DependencyInjection;
 global using Cleanarr.Plex;
 global using Cleanarr.Radarr;
+global using Cleanarr.Seerr;
 global using Cleanarr.Services;
 global using Cleanarr.Sonarr;
 global using Cleanarr.Tautulli;

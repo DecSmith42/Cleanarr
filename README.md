@@ -35,7 +35,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 - Explicitly delete one selected whole-series record and all its episode files through Sonarr after confirmation.
 - Record every confirmed deletion attempt, including refused ones, in a persisted audit trail and review it on the
   read-only deletion history page.
-- Check Radarr, Sonarr, Plex, and Tautulli independently on the service-status page.
+- Check Radarr, Sonarr, Plex, and Tautulli independently on the service-status page, and Seerr when it is configured.
 - Rank each Sonarr series as one candidate, including all its locally stored seasons, episodes, and specials.
 - Aggregate episode plays and distinct viewers across a show, with series-level TMDb ratings, creators, cast, and companies.
 - Configure separate TV scoring weights, normalization caps, grace periods, and hard-veto protections.
@@ -47,7 +47,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 | Route | Purpose |
 |---|---|
 | `/` | Product overview |
-| `/status` | Independent Radarr, Sonarr, Plex, and Tautulli health checks |
+| `/status` | Independent Radarr, Sonarr, Plex, and Tautulli health checks, plus an optional Seerr check |
 | `/radarr` | Radarr movie inventory joined with Tautulli watch counts and last-watched dates |
 | `/ranking/movies` | Movie ranking, credits, protection actions, preview recommendations, and confirmed Radarr deletion |
 | `/ranking/movies/settings` | Movie scoring weights, grace periods, storage policy, and protection rules |
@@ -147,9 +147,10 @@ a list very recently may not be protected yet. Check by hand that every enabled 
 | TMDb | Movie and TV details, credits, creators, production companies, and stable IDs |
 | Plex | Public server-identity probe |
 | Sonarr | Authenticated status, series/episode/file inventory, whole-series ranking, and explicit series deletion |
-| Seerr | Not implemented; request-history integration is planned |
+| Seerr | Optional. Authenticated status and paginated request history (read only); nothing uses the history yet |
 
-The `/status` page currently checks Radarr, Sonarr, Plex, and Tautulli. TMDb is used by the ranking workflow but does not
+The `/status` page currently checks Radarr, Sonarr, Plex, and Tautulli. It also checks Seerr, which reads "Not
+configured" when the `Seerr` section is unset, and "Unavailable" when the API key cannot view every request. TMDb is used by the ranking workflow but does not
 have a status card. Plex identity confirms reachability, not credential validity.
 
 Integration clients use typed options and typed `HttpClient` registrations. Each implemented client validates its base
@@ -276,6 +277,9 @@ The application reads these configuration sections:
 | Section | Purpose |
 |---|---|
 | `Radarr`, `Sonarr`, `Plex`, `Tautulli`, `Tmdb` | Integration base URLs and service-specific credentials |
+| `Seerr:BaseUrl`, `Seerr:ApiKey` | Optional Seerr address and API key; leave both empty to leave Seerr unconfigured |
+| `Seerr:PageSize`, `Seerr:MaxRequests` | Requests per page (1-500, default 100) and a safety cap per fetch (default 50,000) |
+| `Seerr:MaxRateLimitRetries`, `Seerr:Timeout` | Retries after HTTP 429 (0-5, default 2) and the request timeout (default 30 seconds) |
 | `Ranking:ScheduleInterval` | Scheduled recalculation interval; defaults to six hours |
 | `Ranking:RunOnStartup` | Whether to run ranking when the application starts; defaults to `false` |
 | `Ranking:CorrelationCacheFreshnessThreshold` | Stable-ID mapping revalidation interval; defaults to 30 days |
@@ -287,6 +291,10 @@ The application reads these configuration sections:
 | `Auth`, `AllowedHosts` | Admin login and allowed host names; see [First run](#first-run-set-up-the-admin-login) |
 | `ConnectionStrings:Cleanarr` | SQLite connection string; defaults to `Data Source=cleanarr.db` |
 | `Telemetry:Enabled` | Optional OpenTelemetry export switch; export is also enabled when an OTLP endpoint is configured |
+
+Seerr is optional. Once either `Seerr:BaseUrl` or `Seerr:ApiKey` is set, both are required and startup fails until
+they are valid. The key needs the Admin, Manage Requests, or View Requests permission, or the status card reports that
+request history would be incomplete. Keep the key in user secrets or the `Seerr__ApiKey` environment variable.
 
 Configure exactly one TMDb credential: `Tmdb:AccessToken` for a v4 read-access bearer token or `Tmdb:ApiKey` for a v3 API
 key. Never commit real API keys or tokens, and keep them out of files that ship:
