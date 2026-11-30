@@ -40,6 +40,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 - Aggregate episode plays and distinct viewers across a show, with series-level TMDb ratings, creators, cast, and companies.
 - Configure separate TV scoring weights, normalization caps, grace periods, and hard-veto protections.
 - Protect continuing shows by default and protect whole shows when episodes recently aired or files were recently added.
+- Optionally protect movies and whole series requested in Seerr within a configurable window.
 - Preview TV storage recommendations against a separately configured storage volume.
 
 ## Pages
@@ -77,6 +78,13 @@ more conservative stable-ID correlation described above.
   protection is enabled by default and can be disabled in ranking settings.
 - If import-list protection is enabled but Radarr cannot report list membership, the run records that source failure and
   protects movies whose membership is unknown rather than recommending them.
+- Seerr request protection is off by default. When it is on (in ranking settings, with a request window of 1 to 3650
+  days, 90 by default), a movie whose latest Seerr request falls inside the window is protected. Every request except a
+  declined one counts, including 4K and automatic requests. The rule is part of the policy version. While it is on, a
+  Seerr outage, or a Seerr that is not configured, protects every movie and refuses every deletion; the settings page
+  warns when Seerr is not configured. Deletion re-reads Seerr for the window immediately before each request, so a
+  request made after the last ranking still refuses it. Requests for blocklisted media are not returned by Seerr and do
+  not protect anything.
 - Ranking and storage selection are separate: ranking orders eligible movies, then selection stops after the configured
   free-space buffer would be reached.
 - Scheduled and manual runs are serialized. A scheduled run is skipped rather than queued when another run is active.
@@ -106,6 +114,11 @@ once toward reclaimable bytes. Continuing shows are protected by default; TV set
 grace period uses the latest aired episode, and the added grace period uses the later of the series-added date and latest
 episode-file addition. Unknown identities, lifecycle status, required timestamps, or incomplete watch/source data are
 explicit findings, never favorable cleanup signals.
+
+TV has its own Seerr request rule with the same behavior as the movie rule, off by default. A request for any season
+protects the whole series. A request whose TVDb and TMDb TV IDs point at different series marks every series involved
+with an identity conflict, and a series without a TMDb TV ID is protected while a request inside the window has no
+TVDb ID, because the request could belong to it.
 
 TV has independent versioned settings and separate series, manual, person/role, production-company, and Sonarr-tag
 protections. Defaults are not copied from the movie policy. Sonarr import-list protection is **not implemented**.
@@ -147,7 +160,7 @@ a list very recently may not be protected yet. Check by hand that every enabled 
 | TMDb | Movie and TV details, credits, creators, production companies, and stable IDs |
 | Plex | Public server-identity probe |
 | Sonarr | Authenticated status, series/episode/file inventory, whole-series ranking, and explicit series deletion |
-| Seerr | Optional. Authenticated status and paginated request history (read only); nothing uses the history yet |
+| Seerr | Optional. Authenticated status and paginated request history (read only), used by request protection |
 
 The `/status` page currently checks Radarr, Sonarr, Plex, and Tautulli. It also checks Seerr, which reads "Not
 configured" when the `Seerr` section is unset, and "Unavailable" when the API key cannot view every request. TMDb is used by the ranking workflow but does not
@@ -520,7 +533,7 @@ pixel-perfect baselines; never commit them.
 Cleanarr is not ready to manage a production library automatically. Movie and whole-series TV ranking, preview
 recommendations, explicitly confirmed deletion through Radarr or Sonarr, and an audit trail of deletion attempts are
 implemented. Per-season or per-episode ranking/deletion, Sonarr import-list protection, automated cleanup execution,
-and Seerr request context remain unimplemented. Access control is a single admin login by design; additional users,
+and Seerr requester names in ranking details remain unimplemented. Access control is a single admin login by design; additional users,
 roles, or viewer accounts are not planned.
 
 See [`ROADMAP.md`](ROADMAP.md) for planned work and what is deliberately out of scope.

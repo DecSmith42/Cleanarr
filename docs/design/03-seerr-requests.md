@@ -1084,6 +1084,22 @@ snapshot in its own layout.
 
 ### PR 3: Gathering, correlation and deletion revalidation, with the settings toggles
 
+**Status:** implemented. Where the code differs from the sections above:
+
+- `MediaRequestIndex.Build` takes the instant to stamp every summary with (the run's pinned instant, or the
+  revalidation instant) instead of callers applying `with { AsOfUtc = ... }`, so a fetch that finishes after the pinned
+  instant can never read as future-dated. `MatchSeries(catalog)` returns every series' match at once; `ForSeries`
+  uses it.
+- `ForSeries` also treats a request whose IDs name more than one series (duplicate IDs in the catalog) as a conflict,
+  and makes a series with no stable ID at all unverifiable while an in-window request matches no series.
+- The requester of the latest request travels beside the inputs (`RankingCandidate.LatestRequester` and
+  `TvGatheringResult.Requesters`), never on `MovieScoringInput` or `SeriesScoringInput`.
+- The revalidators are built by the management services with `new`, so each service gained one constructor
+  parameter, `ISeerrRequestHistoryProvider`, which it passes through. That is the only change to the services.
+- Requests for media not in the library are ignored, with no debug log of their count.
+- No earlier PR had added the X3 severity, so this PR adds `SourceFailureSeverity` and the
+  `AddSourceFailureSeverity` migration, which marks existing movie and TV failure rows `Blocking`.
+
 **Scope:**
 
 - §6.3: provider, index, both gatherers, DI.
