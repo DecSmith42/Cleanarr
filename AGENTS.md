@@ -303,7 +303,10 @@ with no cookie, and `GotoStaticAsync` for static pages such as `/login`, which n
 revoke sessions use `IsolatedHostFixture`, because logout ends every session on that host, and they call
 `ExpectStatusCode(401)` for the hub and disconnect requests that follow. Login attempts are rate limited per host, so
 HTTP-level tests start a host per test. `E2EHostOptions.TrustedProxies` is the only configuration a test can set; with
-`127.0.0.1` it simulates a proxy on the same machine. Host tests assert the raw `Location` header.
+`127.0.0.1` it simulates a proxy on the same machine. Host tests assert the raw `Location` header. `E2EHostOptions.LoggerProvider` only
+observes the host's logs, for privacy tests. The host clock is `ScenarioClock`, fixed at the scenario instant until a
+test advances it; advance it before running movie ranking a second time, because movie runs are ordered by start time
+alone and two runs at one instant tie.
 
 ## Configuration and security
 
