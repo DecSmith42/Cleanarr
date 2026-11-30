@@ -2,6 +2,7 @@ using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Storage;
 using Cleanarr.Application.Television;
 using Cleanarr.Application.Tests.Storage;
+using Cleanarr.Domain.Storage;
 using Cleanarr.Domain.Television;
 using Cleanarr.Domain.Time;
 using Cleanarr.Sonarr;
@@ -340,6 +341,35 @@ public sealed class TvWorkflowTests
         };
 
         Assert.False((await storage.RecommendAsync(snapshots, policy)).IsAvailable);
+    }
+
+    [Fact]
+    public async Task VolumeMode_WithholdsTheTvPreviewWithTheFixedReason()
+    {
+        var stores = new TvMemoryStores();
+        var clock = new FrozenClock(TvTestData.Now);
+
+        var policy = new TvPolicySettings
+        {
+            FreeSpaceBufferBytes = 100,
+        };
+
+        // The same inputs give a preview in legacy mode, so only the layout withholds it.
+        var legacy = new TvStorageRecommendationWorkflow(new Measurement(), stores, clock, StorageLayout.Empty);
+        Assert.True((await legacy.RecommendAsync([TvTestData.Item()], policy)).IsAvailable);
+
+        var volumeMode = new TvStorageRecommendationWorkflow(new Measurement(),
+            stores,
+            clock,
+            StorageRecommendationWorkflowTests.VolumeLayout());
+
+        var recommendation = await volumeMode.RecommendAsync([TvTestData.Item()], policy);
+
+        Assert.False(recommendation.IsAvailable);
+        Assert.Equal("Per-volume storage recommendations are not available in this version.",
+            recommendation.UnavailableReason);
+        Assert.Empty(recommendation.Items);
+        Assert.Null(recommendation.CurrentFreeBytes);
     }
 
     [Fact]

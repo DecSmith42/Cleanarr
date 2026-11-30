@@ -109,7 +109,8 @@
             {
                 case StorageMeasurementStatus.Unavailable:
                     <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
-                        Storage measurements are unavailable, so cleanup recommendations cannot be produced.
+                        @(_overview.Recommendations.WithheldReason ??
+                          "Storage measurements are unavailable, so cleanup recommendations cannot be produced.")
                     </MudAlert>
 
                     break;

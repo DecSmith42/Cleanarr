@@ -9,7 +9,10 @@ namespace Cleanarr.Application.Storage;
 ///     both present and fresh. Recommendations are also withheld when the ranking used another policy version, is
 ///     stale or future-dated, or predates a company or Radarr-tag rule, which snapshots hold no data to re-check.
 ///     Snapshots now covered by an active movie, manual, or person protection rule are left out of selection even
-///     when the rule was added after the ranking run.
+///     when the rule was added after the ranking run. In volume mode (a non-legacy <see cref="StorageLayout" />) every
+///     outcome is <see cref="StorageMeasurementStatus.Unavailable" /> with
+///     <see cref="StorageVolumeMode.RecommendationsUnavailableReason" />, because per-volume recommendations are not
+///     implemented yet; nothing is measured or selected.
 /// </summary>
 public sealed class StorageRecommendationWorkflow(
     IStorageMeasurementProvider measurementProvider,
@@ -17,9 +20,25 @@ public sealed class StorageRecommendationWorkflow(
     IScoringPolicyProvider policyProvider,
     IProtectionRuleStore protectionRuleStore,
     IStorageRecommendationSelector selector,
-    IClock clock
+    IClock clock,
+    StorageLayout storageLayout
 ) : IStorageRecommendationWorkflow
 {
+    /// <summary>A workflow for the legacy single-path layout.</summary>
+    public StorageRecommendationWorkflow(
+        IStorageMeasurementProvider measurementProvider,
+        IRankingSnapshotStore snapshotStore,
+        IScoringPolicyProvider policyProvider,
+        IProtectionRuleStore protectionRuleStore,
+        IStorageRecommendationSelector selector,
+        IClock clock) : this(measurementProvider,
+        snapshotStore,
+        policyProvider,
+        protectionRuleStore,
+        selector,
+        clock,
+        StorageLayout.Empty) { }
+
     public Task<StorageRecommendationOutcome> RecommendAsync(CancellationToken cancellationToken = default) =>
         RecommendCoreAsync(snapshotStore.GetLatestAsync, cancellationToken);
 
@@ -36,6 +55,10 @@ public sealed class StorageRecommendationWorkflow(
         Func<CancellationToken, Task<IReadOnlyList<RankingSnapshot>>> getSnapshots,
         CancellationToken cancellationToken)
     {
+        // Fail closed: volume mode has no single figure to recommend against until per-volume recommendations exist.
+        if (!storageLayout.IsLegacy)
+            return StorageRecommendationOutcome.Unavailable(StorageVolumeMode.RecommendationsUnavailableReason);
+
         StorageMeasurement? measurement;
 
         try

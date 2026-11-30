@@ -130,6 +130,16 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   `/proc/self/mountinfo` through `MountInfoParser` on Linux, and null elsewhere. Identity is opaque, never persisted,
   and only requested by `StorageVolumeMeasurer.Measure`; the single-path providers use `MeasureWithoutIdentity`, so an
   identity failure cannot fail them. Nothing groups volumes by identity yet.
+- `StorageLayout` (`Cleanarr.Domain.Storage`) holds the configured volumes and the Radarr and Sonarr path-prefix
+  mappings onto them. `CleanarrStorageConfiguration.AddCleanarrStorage` reads the `Storage` section,
+  `StorageLayoutFactory.Create` validates it, and the layout is registered once as a singleton, so a change needs a
+  restart. It runs before `AddCleanarrApplication`, whose `TryAddSingleton` fallback is the legacy
+  `StorageLayout.Empty`. With no `Storage:Volumes` the layout is legacy and registers exactly the single-path
+  providers. Volume mode registers no measurement provider, and both recommendation workflows return `Unavailable`
+  with "Per-volume storage recommendations are not available in this version." before measuring. `RemotePathPrefix`
+  and `StoragePathAllocator` (longest whole-segment prefix per source; the folder decides the volume and file paths
+  only check it) and the layout fingerprint exist, but nothing allocates items, stores a fingerprint, or measures
+  volumes yet. Nothing implements design 08's `IVolumeModeIndicator` yet.
 - Recommendations remain preview-only. The Radarr and Sonarr management services revalidate stable identities and then,
   immediately before each explicitly confirmed deletion request, re-run the ranking eligibility and protection evaluators
   against current manager data, current rules and policy, and TMDb metadata. Watch activity is not re-aggregated: the
@@ -299,6 +309,12 @@ The application binds `Radarr`, `Sonarr`, `Plex`, `Tautulli`, and `Tmdb` typed o
 options come from `Ranking`; free-space measurement comes from `Storage:Path`; persistence uses
 `ConnectionStrings:Cleanarr`.
 TV uses `Storage:TvPath` independently, with no movie-path fallback. An unset path withholds TV recommendations.
+Volume mode uses `Storage:Volumes:<name>:Path`, `Storage:PathMappings:<n>` (`Source`, `RemotePath`, `Volume`), and
+`Storage:MeasurementTimeout` instead. Startup fails, naming the key and never the value, when legacy and volume keys are
+combined, a volume name or path is invalid or duplicated, a mapping has an unknown source, a relative or dot-segment
+remote path, an unknown volume, or a duplicate prefix, there are more than 16 volumes or 64 mappings, the timeout is
+not above zero and at most 5 minutes, or volume mode has an unrecognised `Storage` key (legacy mode only logs a
+warning). Mappings with no volumes are refused in either mode. A missing or unmounted volume path never stops startup.
 The admin login comes from `Auth:Username` and `Auth:PasswordHash`, with optional `Auth:RequireSecureCookie`, and host
 filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReverseProxy:TrustedProxies`.
 

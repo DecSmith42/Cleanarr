@@ -22,6 +22,7 @@ global using Cleanarr.Domain.Recommendations;
 global using Cleanarr.Domain.Requests;
 global using Cleanarr.Domain.Scoring;
 global using Cleanarr.Domain.Scoring.Rules;
+global using Cleanarr.Domain.Storage;
 global using Cleanarr.Domain.Time;
 global using Cleanarr.Radarr;
 global using Cleanarr.Tautulli;
