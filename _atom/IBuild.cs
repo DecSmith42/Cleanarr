@@ -272,7 +272,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                 WorkflowTriggers.Manual,
                 new GitPushTrigger
                 {
-                    IncludedBranches = ["main", "feature/**", "patch/**"],
+                    IncludedBranches = ["main"],
                 },
                 new GitHubTrigger(new On.Release([On.Release.ReleaseType.released])),
             ],
