@@ -101,10 +101,12 @@ public static class StorageLayoutFactory
             if (!StorageVolumeName.TryCreate(option.Name, out var name))
                 throw Error($"{key} has an invalid name.");
 
-            if (!IsAbsoluteDirectoryPath(option.Path))
+            var path = ToHostSeparators(option.Path);
+
+            if (!IsAbsoluteDirectoryPath(path))
                 throw Error($"{key}:Path must be an absolute directory path.");
 
-            var volume = new StorageVolume(name!, option.Path!);
+            var volume = new StorageVolume(name!, path!);
 
             if (volumes.Any(existing => existing.CanonicalPath == volume.CanonicalPath))
                 throw Error($"{key}:Path duplicates another volume.");
@@ -114,6 +116,17 @@ public static class StorageLayoutFactory
 
         return volumes;
     }
+
+    /// <summary>
+    ///     A volume path is local to this host, so on Windows <c>/</c> is a directory separator: <c>//server/share</c> is
+    ///     the UNC path <c>\\server\share</c>, not a POSIX path. Normalizing first keeps its validation, duplicate
+    ///     detection, and fingerprint the same for every spelling. Remote prefixes are not normalized here; their style is
+    ///     their own app's.
+    /// </summary>
+    private static string? ToHostSeparators(string? path) =>
+        OperatingSystem.IsWindows()
+            ? path?.Replace('/', '\\')
+            : path;
 
     private static bool IsAbsoluteDirectoryPath(string? path) =>
         !string.IsNullOrWhiteSpace(path) &&

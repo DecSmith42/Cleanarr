@@ -229,6 +229,45 @@ public sealed class StorageLayoutFactoryTests
             Sentinel);
     }
 
+    [WindowsFact]
+    public void ForwardSlashUncSpelling_DuplicatesTheBackslashSpelling() =>
+        // On Windows, //server/share is the UNC path \\server\share, not a POSIX path.
+        AssertRefused(new StorageLayoutOptions
+            {
+                Volumes =
+                [
+                    new("disk_a", $@"\\nas.example\{Sentinel}"),
+                    new("disk_b", $"//nas.example/{Sentinel}/"),
+                ],
+            },
+            "Storage:Volumes:disk_b:Path duplicates another volume.",
+            Sentinel);
+
+    [WindowsFact]
+    public void EquivalentUncSpellings_HaveOneFingerprint()
+    {
+        var backslash = StorageLayoutFactory.Create(new StorageLayoutOptions
+        {
+            Volumes = [new("nas", @"\\nas.example\media")],
+        });
+
+        var forwardSlash = StorageLayoutFactory.Create(new StorageLayoutOptions
+        {
+            Volumes = [new("nas", "//nas.example/media")],
+        });
+
+        Assert.Equal(backslash.Fingerprint, forwardSlash.Fingerprint);
+    }
+
+    [WindowsTheory]
+    [InlineData(@"//nas.example/media\..\sentinel_x7q")]
+    [InlineData(@"//nas.example/media\.\sentinel_x7q")]
+    [InlineData(@"C:/media\..\sentinel_x7q")]
+    public void MixedSeparatorDotSegments_AreRefused(string path) =>
+        AssertRefused(new StorageLayoutOptions { Volumes = [new("disk_a", path)] },
+            "Storage:Volumes:disk_a:Path must be an absolute directory path.",
+            Sentinel);
+
     [Fact]
     public void NestedVolumePaths_AreAccepted() =>
         // A mounted folder inside another volume, such as D:\Media\Disk2 inside D:\Media.
@@ -405,5 +444,23 @@ public sealed class StorageLayoutFactoryTests
 
         Assert.Equal(["Storage:PathMapping is not a recognised storage setting and is ignored."],
             StorageLayoutFactory.GetStartupWarnings(options, StorageLayoutFactory.Create(options)));
+    }
+
+    private sealed class WindowsFactAttribute : FactAttribute
+    {
+        public WindowsFactAttribute()
+        {
+            if (!OperatingSystem.IsWindows())
+                Skip = "Windows path rules.";
+        }
+    }
+
+    private sealed class WindowsTheoryAttribute : TheoryAttribute
+    {
+        public WindowsTheoryAttribute()
+        {
+            if (!OperatingSystem.IsWindows())
+                Skip = "Windows path rules.";
+        }
     }
 }
