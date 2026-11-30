@@ -500,6 +500,7 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
                 cancellationToken);
 
             CheckComposeConfig(config.Output);
+            await CheckProxyOverrideAsync(sampleComposeFile, directory, composeFile, project, cancellationToken);
 
             ComposeProjects.Add(project);
             await DockerOrFailAsync([..project, "up", "--detach"], CommandTimeout, cancellationToken);
@@ -530,6 +531,44 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
             if (stopwatch.Elapsed >= ComposeStopGracePeriod || exitCode != 0)
                 Fail($"The Compose container did not stop gracefully: exit code {exitCode} after {stopwatch.Elapsed.TotalSeconds:F1} seconds.",
                     await LogsAsync(container));
+        }
+
+        /// <summary>
+        ///     The optional <c>compose.proxy.yaml</c> on top of the sample, resolved but not started: Cleanarr publishes no
+        ///     port of its own, and the proxy publishes on loopback by default.
+        /// </summary>
+        private async Task CheckProxyOverrideAsync(
+            string sampleComposeFile,
+            string directory,
+            string composeFile,
+            string[] project,
+            CancellationToken cancellationToken)
+        {
+            var sampleDirectory = FileSystem.Path.GetDirectoryName(sampleComposeFile)!;
+            var overrideFile = FileSystem.Path.Combine(directory, "compose.proxy.yaml");
+
+            FileSystem.File.Copy(FileSystem.Path.Combine(sampleDirectory, "compose.proxy.yaml"), overrideFile);
+            FileSystem.File.Copy(FileSystem.Path.Combine(sampleDirectory, "Caddyfile.example"),
+                FileSystem.Path.Combine(directory, "Caddyfile"));
+
+            var config = await DockerOrFailAsync([..project, "--file", overrideFile, "config", "--format", "json"],
+                CommandTimeout,
+                cancellationToken);
+
+            using var document = JsonDocument.Parse(config.Output);
+            var services = document.RootElement.GetProperty("services");
+
+            if (services.GetProperty("cleanarr").TryGetProperty("ports", out var cleanarrPorts) &&
+                cleanarrPorts.GetArrayLength() > 0)
+                Fail("With compose.proxy.yaml, Cleanarr still publishes its own port.");
+
+            var proxyPorts = services.GetProperty("proxy").TryGetProperty("ports", out var ports)
+                ? ports.EnumerateArray().ToList()
+                : [];
+
+            if (proxyPorts.Count == 0 ||
+                proxyPorts.Any(port => !port.TryGetProperty("host_ip", out var hostIp) || hostIp.GetString() != "127.0.0.1"))
+                Fail("With compose.proxy.yaml, the proxy does not publish only on 127.0.0.1 by default.");
         }
 
         /// <summary>The resolved sample: loopback publishing, read-only media, hardening, and no host wildcard.</summary>

@@ -41,7 +41,7 @@ the read-only Seerr client and its `/status` card exist), and automated cleanup 
 - `tests/Cleanarr.E2EHost.Tests/` - E2E host infrastructure tests
 - `tests/Cleanarr.E2E.Tests/` - Playwright browser tests
 - `_atom/` - C# build automation and generated solution model
-- `deploy/compose/` - sample Compose definition and example environment files, never filled in
+- `deploy/compose/` - sample Compose definition, optional TLS proxy override, and example files, never filled in
 - `.github/workflows/` - CI workflows; Atom-generated workflows come from `_atom\IBuild.cs`
 - `Directory.Build.props` - repository-wide compiler and package settings
 - `global.json` - .NET SDK selection
@@ -341,9 +341,12 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
 - `deploy/compose/` is the sample Compose deployment. Keep its invariants: it publishes on loopback by default; media
   mounts are read-only with `create_host_path: false`; configuration enters only through `cleanarr.env` and the
   sample's `environment:` block, never baked into the image; the templates hold placeholders only and no `AllowedHosts`
-  wildcard; there is no healthcheck that needs an anonymous endpoint or a loopback `AllowedHosts` entry. Only the
-  `*.example` files are tracked; `.gitignore` covers filled-in copies. `TestDockerImage` validates the sample and signs
-  in through it, so it must pass for any change to the image, the sample, startup validation, or the host filter.
+  wildcard; there is no healthcheck that needs an anonymous endpoint or a loopback `AllowedHosts` entry. The optional
+  `compose.proxy.yaml` override adds a Caddy TLS proxy at a fixed address on a fixed subnet, stops publishing Cleanarr's
+  own port, and publishes the proxy on `CLEANARR_BIND_ADDRESS`. Only the compose files and the `*.example` templates are
+  tracked; `.gitignore` covers filled-in copies (`.env`, `cleanarr.env`, `Caddyfile`, `data/`). `TestDockerImage`
+  validates the sample and signs in through it, and resolves the proxy override without starting it, so it must pass
+  for any change to the image, the sample, startup validation, or the host filter.
   `ComposeSampleTests` fails if `cleanarr.env.example` lists a key nothing reads.
 
 ## Engineering guidelines
