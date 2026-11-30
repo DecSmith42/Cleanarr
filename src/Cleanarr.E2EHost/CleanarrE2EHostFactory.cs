@@ -87,7 +87,7 @@ public static class CleanarrE2EHostFactory
 
         // Registered before persistence/application DI so their TryAddSingleton<IClock, SystemClock>
         // calls no-op and every layer (scoring, protection, migrations audit stamps) agrees on one
-        // fixed "now" for this scenario.
+        // "now" for this scenario: fixed at the scenario instant unless a test advances it.
         builder.Services.AddSingleton<IClock>(new ScenarioClock(definition.UtcNow));
 
         builder.Services.AddSingleton(definition.RadarrClient);

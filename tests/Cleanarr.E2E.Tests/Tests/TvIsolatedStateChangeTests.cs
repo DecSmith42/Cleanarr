@@ -36,6 +36,7 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                 await Ui.FillFieldAsync(page.GetByLabel("Latest-airing grace period (days)"), "21");
                 await Ui.FillFieldAsync(page.GetByLabel("Free-space buffer (GiB)"), "250");
                 await Ui.FillFieldAsync(page.GetByLabel("Episode plays cap"), "88");
+                await Ui.FillFieldAsync(page.GetByLabel("Request window (days)"), "45");
                 await Ui.FillFieldAsync(page.GetByLabel("Whole-series storage cap (GiB)"), "90");
 
                 await page
@@ -65,6 +66,9 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
 
                 await Expect(page.GetByLabel("Episode plays cap"))
                     .ToHaveValueAsync("88");
+
+                await Expect(page.GetByLabel("Request window (days)"))
+                    .ToHaveValueAsync("45");
 
                 await Expect(page.GetByLabel("Whole-series storage cap (GiB)"))
                     .ToHaveValueAsync("90");
@@ -97,6 +101,8 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                 Assert.Equal(TimeSpan.FromDays(21), persistedTv.LatestAiringGracePeriod);
                 Assert.False(persistedTv.ProtectContinuingSeries);
                 Assert.Equal(88, persistedTv.EpisodePlaysNormalizationCap);
+                Assert.Equal(TimeSpan.FromDays(45), persistedTv.RecentlyRequestedGracePeriod);
+                Assert.False(persistedTv.ProtectRecentlyRequestedSeries);
                 Assert.Equal(90L * 1024 * 1024 * 1024, persistedTv.StorageImpactNormalizationCapBytes);
             });
 

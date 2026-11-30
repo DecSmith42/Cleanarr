@@ -37,6 +37,7 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
 
                 await Ui.FillFieldAsync(page.GetByLabel("Post-release grace period (days)"), "21");
                 await Ui.FillFieldAsync(page.GetByLabel("Free-space buffer (GB)"), "250");
+                await Ui.FillFieldAsync(page.GetByLabel("Request window (days)"), "45");
 
                 await page
                     .GetByLabel("Protect movies on enabled Radarr import lists")
@@ -65,6 +66,9 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
 
                 await Expect(page.GetByLabel("Free-space buffer (GB)"))
                     .ToHaveValueAsync("250");
+
+                await Expect(page.GetByLabel("Request window (days)"))
+                    .ToHaveValueAsync("45");
 
                 await Expect(page.GetByLabel("Protect movies on enabled Radarr import lists"))
                     .Not
