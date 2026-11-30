@@ -295,6 +295,7 @@ public sealed class RankingSnapshotRepository(CleanarrDbContext db) : IRankingSn
     private static RankingSnapshot ToDomain(RankingSnapshotEntity entity)
     {
         var timestamps = entity.SourceDataTimestamps.ToDictionary(t => t.SourceName, t => t.TimestampUtc);
+        var requests = ToRequestSummary(entity, timestamps);
         var eligibility = entity.IsEligible
             ? EligibilityResult.Eligible()
             : EligibilityResult.Ineligible(entity
@@ -364,8 +365,10 @@ public sealed class RankingSnapshotRepository(CleanarrDbContext db) : IRankingSn
             ReclaimableBytes = entity.ReclaimableBytes,
             LastWatchedUtc = entity.LastWatchedUtc,
             DistinctViewersInLookback = entity.DistinctViewersInLookback,
-            Requests = ToRequestSummary(entity, timestamps),
-            SeerrLatestRequesterId = entity.SeerrLatestRequesterId,
+            Requests = requests,
+            SeerrLatestRequesterId = requests is null
+                ? null
+                : entity.SeerrLatestRequesterId,
             SourceDataTimestamps = timestamps,
             PolicyVersion = entity.PolicyVersion,
             CalculatedAtUtc = entity.CalculatedAtUtc,

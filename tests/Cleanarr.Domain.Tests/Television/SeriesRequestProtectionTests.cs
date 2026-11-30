@@ -166,6 +166,20 @@ public sealed class SeriesRequestProtectionTests
             finding.Message);
     }
 
+    [Theory]
+    [InlineData(-8)]
+    [InlineData(1)]
+    public void FlagOn_RecentRequestInAStaleOrFutureSummary_GivesOnlyRequestsUnavailable(int asOfDays)
+    {
+        var result = Evaluate(Input(new(1, Now.AddDays(-9), Now.AddDays(asOfDays))));
+
+        Assert.Equal("requests-unavailable",
+            Assert.Single(result.EligibilityFindings)
+                .Code);
+
+        Assert.Empty(result.ProtectionFindings);
+    }
+
     [Fact]
     public void FlagOn_ZeroRequests_GivesNoFinding()
     {

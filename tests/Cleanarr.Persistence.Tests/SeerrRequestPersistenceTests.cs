@@ -138,12 +138,14 @@ public sealed class SeerrRequestPersistenceTests : IDisposable
             var entity = await db.RankingSnapshots.SingleAsync();
             entity.SeerrRequestCount = 1;
             entity.SeerrLatestRequestedUtc = Now.AddDays(-1);
+            entity.SeerrLatestRequesterId = 42;
             await db.SaveChangesAsync();
         }
 
         var read = await new RankingSnapshotRepository(_fixture.CreateContext()).GetLatestForMovieAsync(5);
 
         Assert.Null(read!.Requests);
+        Assert.Null(read.SeerrLatestRequesterId);
     }
 
     private async Task<RankingSnapshot> SaveAndReadAsync(RankingSnapshot snapshot)

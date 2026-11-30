@@ -170,6 +170,18 @@ public sealed class RecentlyRequestedProtectionTests
         Assert.Contains("future-dated", finding.Explanation, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(-8)]
+    [InlineData(1)]
+    public void FlagOn_RecentRequestInAStaleOrFutureSummary_GivesOnlyMissingRequiredData(int asOfDays)
+    {
+        var result = Evaluate(Requested(AsOfUtc.AddDays(-9), AsOfUtc.AddDays(asOfDays)));
+
+        Assert.Equal(ProtectionReason.MissingRequiredData,
+            Assert.Single(result.Findings)
+                .Reason);
+    }
+
     [Fact]
     public void FlagOn_ZeroRequests_GivesNoFinding()
     {

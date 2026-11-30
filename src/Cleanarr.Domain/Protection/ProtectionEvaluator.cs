@@ -198,6 +198,10 @@ public sealed class ProtectionEvaluator : IProtectionEvaluator
         if (!policy.ProtectRecentlyRequestedMovies || input.Requests?.LatestRequestedUtc is not { } latestUtc)
             return;
 
+        // A stale or future-dated summary gives only MissingRequiredData, never a date derived from unverified data.
+        if (!IsUsableRequestSummary(input.Requests, policy, asOfUtc))
+            return;
+
         if (latestUtc > asOfUtc)
         {
             findings.Add(new()
@@ -220,6 +224,12 @@ public sealed class ProtectionEvaluator : IProtectionEvaluator
                     $"({policy.RecentlyRequestedGracePeriod.TotalDays:0}-day request window).",
             });
     }
+
+    private static bool IsUsableRequestSummary(
+        RequestHistorySummary requests,
+        ScoringPolicyContext policy,
+        DateTimeOffset asOfUtc) =>
+        requests.AsOfUtc <= asOfUtc && asOfUtc - requests.AsOfUtc <= policy.DataFreshnessThreshold;
 
     private static void EvaluateMissingRequiredData(
         MovieScoringInput input,

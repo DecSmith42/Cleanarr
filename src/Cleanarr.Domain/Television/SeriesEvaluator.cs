@@ -87,7 +87,11 @@ public sealed class SeriesProtectionEvaluator
             findings.Add(new("latest-addition-grace",
                 "A recent series or episode-file addition protects the entire series."));
 
-        if (policy.ProtectRecentlyRequestedSeries && input.Requests?.LatestRequestedUtc is { } requested)
+        // A stale or future-dated summary gives only the requests-unavailable eligibility finding.
+        if (policy.ProtectRecentlyRequestedSeries &&
+            input.Requests is { LatestRequestedUtc: { } requested } requests &&
+            requests.AsOfUtc <= now &&
+            now - requests.AsOfUtc <= policy.DataFreshnessThreshold)
         {
             if (requested > now)
             {
