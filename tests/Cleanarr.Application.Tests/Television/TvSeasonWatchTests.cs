@@ -23,6 +23,9 @@ public sealed class TvSeasonWatchTests
                 BaseUrl = "http://synthetic.invalid/sonarr",
             }));
 
+    private static IReadOnlyDictionary<int, SeasonWatchAggregate> Available(TvSeasonWatch watch) =>
+        Assert.IsAssignableFrom<IReadOnlyDictionary<int, SeasonWatchAggregate>>(watch.Aggregates);
+
     /// <summary>A client whose show 50 resolves to series 1 and numbers it exactly as Sonarr does.</summary>
     private static TvTautulliClient AgreeingClient(params TautulliEpisodeHistoryRecord[] rows)
     {
@@ -81,9 +84,7 @@ public sealed class TvSeasonWatchTests
         var result = await Watch(client)
             .GatherAsync([TvTestData.SeasonInput()], TvTestData.SeasonsOn, TvTestData.Now);
 
-        var aggregates = Assert.IsAssignableFrom<IReadOnlyDictionary<int, SeasonWatchAggregate>>(result
-            .Seasons[1]
-            .Aggregates);
+        var aggregates = Available(result.Seasons[1]);
 
         Assert.Equal(1, aggregates[1].EpisodePlays);
         Assert.Equal(1, aggregates[2].EpisodePlays);
@@ -130,9 +131,7 @@ public sealed class TvSeasonWatchTests
         var result = await Watch(client)
             .GatherAsync([TvTestData.SeasonInput()], TvTestData.SeasonsOn, TvTestData.Now);
 
-        var aggregates = Assert.IsAssignableFrom<IReadOnlyDictionary<int, SeasonWatchAggregate>>(result
-            .Seasons[1]
-            .Aggregates);
+        var aggregates = Available(result.Seasons[1]);
 
         Assert.Equal([1], aggregates.Keys);
         Assert.Equal(3, client.ChildrenCalls);
@@ -210,7 +209,7 @@ public sealed class TvSeasonWatchTests
         // The other series is checked on its own and still agrees.
         var other = result.Seasons[2];
         Assert.Empty(other.Findings);
-        Assert.Equal(1, Assert.IsAssignableFrom<IReadOnlyDictionary<int, SeasonWatchAggregate>>(other.Aggregates)[1].EpisodePlays);
+        Assert.Equal(1, Available(other)[1].EpisodePlays);
     }
 
     private static void Break(TvTautulliClient client, string mismatch)
@@ -330,7 +329,7 @@ public sealed class TvSeasonWatchTests
             .GatherAsync([input], TvTestData.SeasonsOn, TvTestData.Now);
 
         Assert.Empty(result.Seasons[1].Findings);
-        Assert.Equal(1, Assert.IsAssignableFrom<IReadOnlyDictionary<int, SeasonWatchAggregate>>(result.Seasons[1].Aggregates)[2].EpisodePlays);
+        Assert.Equal(1, Available(result.Seasons[1])[2].EpisodePlays);
     }
 
     [Fact]
@@ -348,7 +347,7 @@ public sealed class TvSeasonWatchTests
             .GatherAsync([input], TvTestData.SeasonsOn, TvTestData.Now);
 
         Assert.Empty(result.Seasons[1].Findings);
-        Assert.Equal(1, Assert.IsAssignableFrom<IReadOnlyDictionary<int, SeasonWatchAggregate>>(result.Seasons[1].Aggregates)[2].EpisodePlays);
+        Assert.Equal(1, Available(result.Seasons[1])[2].EpisodePlays);
     }
 
     [Theory]
@@ -388,7 +387,7 @@ public sealed class TvSeasonWatchTests
         Assert.Empty(result.Seasons[1].Findings);
 
         // The other series has no rows: complete and zero, with no children call needed.
-        Assert.Empty(Assert.IsAssignableFrom<IReadOnlyDictionary<int, SeasonWatchAggregate>>(result.Seasons[2].Aggregates));
+        Assert.Empty(Available(result.Seasons[2]));
         Assert.Equal(0, client.ChildrenCalls);
     }
 

@@ -176,7 +176,8 @@ public sealed class TvSeasonRankingTests
         Assert.All(seasons.Where(s => s.SonarrId == 1),
             s =>
             {
-                Assert.Contains(s.EligibilityFindings, f => f.Code == SeasonFindingCodes.WatchSeasonNumberingUnverified);
+                Assert.Contains(s.EligibilityFindings,
+                    f => f.Code == SeasonFindingCodes.WatchSeasonNumberingUnverified);
                 Assert.Contains(s.EligibilityFindings, f => f.Code == SeasonFindingCodes.WatchUnavailable);
                 Assert.Null(s.EpisodePlays);
                 Assert.Null(s.TotalScore);
@@ -326,7 +327,46 @@ public sealed class TvSeasonRankingTests
             JsonSerializer.Serialize(on.Stores.Snapshots[onRun.RunId]));
     }
 
-    private static async Task<(TvMemoryStores Stores, TvTautulliClient Tautulli)> RunRealPipelineAsync(bool seasons)
+    [Fact]
+    public async Task RealPipelineKeepsANumberingMismatchOnTheSeasonRowsOnly()
+    {
+        var off = await RunRealPipelineAsync(false);
+        var mismatch = await RunRealPipelineAsync(true, plexMissesAStoredEpisode: true);
+
+        var run = Assert.Single(mismatch.Stores.Runs);
+        Assert.Equal(RankingRunStatus.Completed, run.Status);
+        Assert.True(mismatch.Tautulli.ChildrenCalls > 0);
+
+        // A failed numbering check is a season finding, not a run source failure.
+        Assert.DoesNotContain(run.Failures, f => f.Source == "Tautulli");
+
+        var seasons = mismatch.Stores.Seasons[run.RunId];
+        Assert.Equal([1, 2], seasons.Select(s => s.SeasonNumber));
+
+        Assert.All(seasons,
+            s =>
+            {
+                Assert.Contains(s.EligibilityFindings,
+                    f => f.Code == SeasonFindingCodes.WatchSeasonNumberingUnverified);
+
+                Assert.Null(s.EpisodePlays);
+                Assert.False(s.CanRecommend);
+            });
+
+        // Both seasons are blocked by the numbering check alone; the two-season standard series adds no bytes.
+        Assert.Equal(new TvSeasonDiagnostics(2, 0, 0, 0), run.SeasonDiagnostics);
+
+        var series = Assert.Single(mismatch.Stores.Snapshots[run.RunId]);
+        Assert.True(series.IsEligible);
+        Assert.Equal(3, series.EpisodePlays);
+
+        Assert.Equal(JsonSerializer.Serialize(off.Stores.Snapshots[Assert.Single(off.Stores.Runs).RunId]),
+            JsonSerializer.Serialize(mismatch.Stores.Snapshots[run.RunId]));
+    }
+
+    private static async Task<(TvMemoryStores Stores, TvTautulliClient Tautulli)> RunRealPipelineAsync(
+        bool seasons,
+        bool plexMissesAStoredEpisode = false)
     {
         var stores = new TvMemoryStores();
 
@@ -387,7 +427,11 @@ public sealed class TvSeasonRankingTests
         };
 
         tautulli.Shows[50] = TvTestData.Show();
-        tautulli.AddShowChildren(50, TvTestData.SeasonEpisodes);
+        tautulli.AddShowChildren(50,
+            plexMissesAStoredEpisode
+                ? [(1, 1), (1, 2), (2, 1)]
+                : TvTestData.SeasonEpisodes);
+
         var progress = new TvRankingProgressTracker();
         var clock = new FrozenClock(TvTestData.Now);
 
@@ -689,8 +733,8 @@ public sealed class TvSeasonRankingTests
     }
 
     /// <summary>
-    ///     Season-owned bytes plus the bytes of every file no season owns, each once, equal the series bytes, and no file
-    ///     is owned by two seasons.
+    ///     Season-owned bytes plus the bytes of every file no season owns, each once, equal the series bytes, and no
+    ///     file is owned by two seasons.
     /// </summary>
     private static void AssertBytesBalance(
         SeriesScoringInput input,
