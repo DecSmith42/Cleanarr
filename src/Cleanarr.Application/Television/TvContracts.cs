@@ -354,7 +354,8 @@ public interface ITvRankingStore
     /// <summary>
     ///     Completes a run with its series snapshots, their storage allocations (volume mode), and its season rows, in
     ///     one transaction. Every season row needs a series snapshot in the same run and the run's policy version, and
-    ///     each (Sonarr ID, season number) occurs once. The run's <see cref="RankingRunRecord.SeasonDiagnostics" /> are
+    ///     each (Sonarr ID, season number) occurs once, with a non-negative season number and no episode file or episode
+    ///     listed twice. The run's <see cref="RankingRunRecord.SeasonDiagnostics" /> are
     ///     stored with it.
     /// </summary>
     Task CompleteRunAsync(
