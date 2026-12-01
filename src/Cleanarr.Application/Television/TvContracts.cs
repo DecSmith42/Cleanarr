@@ -192,9 +192,23 @@ public sealed record TvRankingItem
         InventoryComplete && IsEligible && !IsProtected && TotalScore.HasValue && StoredBytes > 0;
 }
 
+/// <summary>
+///     The single TV preview, or, in volume mode, the per-volume previews. In volume mode <see cref="IsAvailable" /> is
+///     always false and <see cref="Items" /> empty, so anything that needs the single preview refuses; the previews are in
+///     <see cref="Volumes" />.
+/// </summary>
 public sealed record TvStorageRecommendation
 {
     public bool IsAvailable { get; init; }
+
+    /// <summary>True when the previews are per volume group, in <see cref="Volumes" /> and <see cref="Unallocated" />.</summary>
+    public bool IsPerVolume { get; init; }
+
+    /// <summary>The per-volume previews and withheld volumes, ordered by group name; empty unless per volume.</summary>
+    public IReadOnlyList<TvVolumeGroupRecommendation> Volumes { get; init; } = [];
+
+    /// <summary>The recommendable series that no volume group counts; empty unless per volume.</summary>
+    public IReadOnlyList<TvUnallocatedSeries> Unallocated { get; init; } = [];
 
     public string? UnavailableReason { get; init; }
 
@@ -212,6 +226,56 @@ public sealed record TvStorageRecommendation
 
     public IReadOnlyList<TvRankingItem> Items { get; init; } = [];
 }
+
+/// <summary>
+///     One volume group's TV preview, or one withheld group or volume, with the same figures as the single preview.
+/// </summary>
+public sealed record TvVolumeGroupRecommendation
+{
+    /// <summary>The group name, or the volume name for a volume that formed no group.</summary>
+    public required string GroupName { get; init; }
+
+    /// <summary>The member volumes, ordered by name.</summary>
+    public required IReadOnlyList<StorageVolumeName> Members { get; init; }
+
+    public required StorageVolumeStatus Status { get; init; }
+
+    /// <summary>Why the group is withheld; null exactly when <see cref="Status" /> is available.</summary>
+    public StorageVolumeFailureCategory? FailureCategory { get; init; }
+
+    public long? CurrentFreeBytes { get; init; }
+
+    public long? StorageTotalBytes { get; init; }
+
+    public DateTimeOffset? StorageAsOfUtc { get; init; }
+
+    public long TargetFreeBytes { get; init; }
+
+    public long TotalReclaimedBytes { get; init; }
+
+    public bool TargetSatisfied { get; init; }
+
+    /// <summary>The group's selected series; empty unless <see cref="Status" /> is available.</summary>
+    public IReadOnlyList<TvRankingItem> Items { get; init; } = [];
+
+    /// <summary>True when another group reports exactly the same free and total bytes.</summary>
+    public bool IdenticalFiguresWarning { get; init; }
+}
+
+/// <summary>A recommendable series that no volume group counts.</summary>
+/// <param name="SonarrId">The series' Sonarr ID.</param>
+/// <param name="Code">
+///     Its allocation code. <see cref="StorageAllocationCode.Allocated" /> means it is on a volume that is withheld.
+/// </param>
+public sealed record TvUnallocatedSeries(int SonarrId, StorageAllocationCode Code);
+
+/// <summary>
+///     What volume mode needs from the run the snapshots belong to: its layout fingerprint and its storage allocations,
+///     keyed by Sonarr ID. A run being completed passes what it computed; the query passes what was stored.
+/// </summary>
+public sealed record TvStorageRunContext(
+    string? StorageLayoutFingerprint,
+    IReadOnlyDictionary<int, StorageAllocation> Allocations);
 
 public sealed record TvRankingOverview
 {

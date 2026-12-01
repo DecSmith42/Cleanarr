@@ -12,4 +12,14 @@ public interface IStorageRecommendationWorkflow
     Task<StorageRecommendationOutcome> RecommendAsync(
         IReadOnlyList<RankingSnapshot> snapshots,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Recommends from <paramref name="snapshots" /> against a measurement set the caller already took, so one set can
+    ///     serve both libraries without measuring again. Only volume mode reads the set; the legacy layout measures its
+    ///     single path as the other overloads do.
+    /// </summary>
+    Task<StorageRecommendationOutcome> RecommendAsync(
+        IReadOnlyList<RankingSnapshot> snapshots,
+        StorageVolumeMeasurementSet measurements,
+        CancellationToken cancellationToken = default);
 }

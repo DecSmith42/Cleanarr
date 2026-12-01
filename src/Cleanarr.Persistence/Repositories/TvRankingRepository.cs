@@ -103,6 +103,8 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
         ApplyRun(entity, run);
         db.AddRange(snapshots.Select((s, position) => ToEntity(run.RunId, s, position)));
 
+        db.AddRange(run.VolumeMeasurements.Select(measurement => ToEntity(run.RunId, measurement)));
+
         if (allocations is not null)
             db.AddRange(snapshots.Select(s =>
             {
@@ -316,10 +318,19 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
             .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        return entity is null
-            ? null
-            : new()
+        if (entity is null)
+            return null;
+
+        var volumes = await db
+            .Set<TvRunVolumeMeasurementEntity>()
+            .AsNoTracking()
+            .Where(m => m.RunId == entity.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return new()
             {
+                VolumeMeasurements = ReadVolumes(volumes),
                 RunId = entity.Id,
                 StartedUtc = entity.StartedUtc,
                 CompletedUtc = entity.CompletedUtc,
@@ -403,6 +414,38 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
                              s.Episodes.Count))
             throw new ArgumentException("A TV season row lists each episode file and episode once.", nameof(seasons));
     }
+
+    private static List<RunVolumeMeasurement> ReadVolumes(IEnumerable<TvRunVolumeMeasurementEntity> rows) =>
+    [
+        .. rows
+            .Select(m => StorageVolumeCodes.Read(m.VolumeName,
+                m.GroupName,
+                m.Status,
+                m.FailureCategory,
+                m.FreeBytes,
+                m.TotalBytes,
+                m.AsOfUtc,
+                m.RecommendationItemCount,
+                m.RecommendationReclaimedBytes))
+            .OfType<RunVolumeMeasurement>()
+            .OrderBy(m => m.VolumeName),
+    ];
+
+    private static TvRunVolumeMeasurementEntity ToEntity(Guid runId, RunVolumeMeasurement measurement) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            RunId = runId,
+            VolumeName = measurement.VolumeName.Value,
+            GroupName = measurement.GroupName,
+            Status = StorageVolumeCodes.ToStored(measurement.Status),
+            FailureCategory = StorageVolumeCodes.ToStored(measurement.FailureCategory),
+            FreeBytes = measurement.FreeBytes,
+            TotalBytes = measurement.TotalBytes,
+            AsOfUtc = measurement.AsOfUtc,
+            RecommendationItemCount = measurement.RecommendationItemCount,
+            RecommendationReclaimedBytes = measurement.RecommendationReclaimedBytes,
+        };
 
     private static void ValidateTerminalRun(RankingRunRecord run, RankingRunStatus status)
     {

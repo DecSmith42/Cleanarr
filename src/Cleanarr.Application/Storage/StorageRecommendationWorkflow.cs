@@ -9,10 +9,15 @@ namespace Cleanarr.Application.Storage;
 ///     both present and fresh. Recommendations are also withheld when the ranking used another policy version, is
 ///     stale or future-dated, or predates a company or Radarr-tag rule, which snapshots hold no data to re-check.
 ///     Snapshots now covered by an active movie, manual, or person protection rule are left out of selection even
-///     when the rule was added after the ranking run. In volume mode (a non-legacy <see cref="StorageLayout" />) every
-///     outcome is <see cref="StorageMeasurementStatus.Unavailable" /> with
-///     <see cref="StorageVolumeMode.RecommendationsUnavailableReason" />, because per-volume recommendations are not
-///     implemented yet; nothing is measured or selected.
+///     when the rule was added after the ranking run.
+///     <para>
+///         In volume mode (a non-legacy <see cref="StorageLayout" />) the outcome is
+///         <see cref="StorageMeasurementStatus.PerVolume" />, built by <see cref="MultiVolumeRecommendationPlanner" />
+///         from one measurement set and the allocations stored with the snapshots. The layout fingerprint and the
+///         allocations are read from the run the snapshots belong to, never from the latest run. Every library-level
+///         check withholds every group: no Radarr mapping, a run with no or another fingerprint, and each of the
+///         outdated-ranking checks above. The legacy branch is unchanged.
+///     </para>
 /// </summary>
 public sealed class StorageRecommendationWorkflow(
     IStorageMeasurementProvider measurementProvider,
@@ -21,10 +26,12 @@ public sealed class StorageRecommendationWorkflow(
     IProtectionRuleStore protectionRuleStore,
     IStorageRecommendationSelector selector,
     IClock clock,
-    StorageLayout storageLayout
+    StorageLayout storageLayout,
+    IRankingRunStore runStore,
+    IStorageVolumeMeasurementService volumeMeasurements
 ) : IStorageRecommendationWorkflow
 {
-    /// <summary>A workflow for the legacy single-path layout.</summary>
+    /// <summary>A workflow for the legacy single-path layout, which never reads a run store or measures volumes.</summary>
     public StorageRecommendationWorkflow(
         IStorageMeasurementProvider measurementProvider,
         IRankingSnapshotStore snapshotStore,
@@ -37,10 +44,12 @@ public sealed class StorageRecommendationWorkflow(
         protectionRuleStore,
         selector,
         clock,
-        StorageLayout.Empty) { }
+        StorageLayout.Empty,
+        LegacyOnlyRunStore.Instance,
+        new UnconfiguredStorageVolumeMeasurementService(StorageLayout.Empty)) { }
 
     public Task<StorageRecommendationOutcome> RecommendAsync(CancellationToken cancellationToken = default) =>
-        RecommendCoreAsync(snapshotStore.GetLatestAsync, cancellationToken);
+        RecommendCoreAsync(snapshotStore.GetLatestAsync, null, cancellationToken);
 
     public Task<StorageRecommendationOutcome> RecommendAsync(
         IReadOnlyList<RankingSnapshot> snapshots,
@@ -48,16 +57,68 @@ public sealed class StorageRecommendationWorkflow(
     {
         ArgumentNullException.ThrowIfNull(snapshots);
 
-        return RecommendCoreAsync(_ => Task.FromResult(snapshots), cancellationToken);
+        return RecommendCoreAsync(_ => Task.FromResult(snapshots), null, cancellationToken);
     }
+
+    public Task<StorageRecommendationOutcome> RecommendAsync(
+        IReadOnlyList<RankingSnapshot> snapshots,
+        StorageVolumeMeasurementSet measurements,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshots);
+        ArgumentNullException.ThrowIfNull(measurements);
+
+        return RecommendCoreAsync(_ => Task.FromResult(snapshots), measurements, cancellationToken);
+    }
+
+    /// <summary>
+    ///     Plans per-volume movie recommendations: each available group selects with
+    ///     <paramref name="recommendationSelector" /> over the candidates allocated to its members. A candidate with no
+    ///     allocation is <see cref="StorageAllocationCode.PathMissing" />.
+    /// </summary>
+    internal static VolumePlan<RankingSnapshot, StorageRecommendationSet> PlanMovies(
+        StorageLayout layout,
+        StorageVolumeMeasurementSet measurements,
+        IReadOnlyList<RankingSnapshot> candidates,
+        IReadOnlyDictionary<int, StorageAllocation> allocations,
+        ScoringPolicyContext policy,
+        IStorageRecommendationSelector recommendationSelector,
+        DateTimeOffset now) =>
+        MultiVolumeRecommendationPlanner.Plan(measurements,
+            layout.VolumesFor(StorageSource.Radarr),
+            candidates,
+            snapshot => allocations.GetValueOrDefault(snapshot.Movie.TmdbId) ?? MissingAllocation,
+            snapshot => snapshot.IsRankable,
+            policy.StorageMeasurementFreshnessThreshold,
+            now,
+            (items, group) => recommendationSelector.Select(items, group.FreeBytes, policy.FreeSpaceBufferBytes, now));
+
+    /// <summary>The count and reclaimable bytes of a group's selection that are allocated to one member volume.</summary>
+    internal static (int Count, long Bytes) SelectedOn(
+        StorageRecommendationSet set,
+        StorageVolumeName volume,
+        IReadOnlyDictionary<int, StorageAllocation> allocations)
+    {
+        var items = set
+            .Items
+            .Where(item => allocations.GetValueOrDefault(item.Movie.TmdbId)?.Volume == volume)
+            .ToList();
+
+        return (items.Count,
+            items.Aggregate(0L, (sum, item) => StorageVolumeRunRecords.AddSaturating(sum, item.ReclaimableBytes)));
+    }
+
+    private static StorageAllocation MissingAllocation =>
+        StorageAllocation.NotAllocated(StorageAllocationCode.PathMissing);
 
     private async Task<StorageRecommendationOutcome> RecommendCoreAsync(
         Func<CancellationToken, Task<IReadOnlyList<RankingSnapshot>>> getSnapshots,
+        StorageVolumeMeasurementSet? measurements,
         CancellationToken cancellationToken)
     {
-        // Fail closed: volume mode has no single figure to recommend against until per-volume recommendations exist.
         if (!storageLayout.IsLegacy)
-            return StorageRecommendationOutcome.Unavailable(StorageVolumeMode.RecommendationsUnavailableReason);
+            return await RecommendPerVolumeAsync(getSnapshots, measurements, cancellationToken)
+                .ConfigureAwait(false);
 
         StorageMeasurement? measurement;
 
@@ -106,6 +167,102 @@ public sealed class StorageRecommendationWorkflow(
         return StorageRecommendationOutcome.Available(recommendations);
     }
 
+    private async Task<StorageRecommendationOutcome> RecommendPerVolumeAsync(
+        Func<CancellationToken, Task<IReadOnlyList<RankingSnapshot>>> getSnapshots,
+        StorageVolumeMeasurementSet? measurements,
+        CancellationToken cancellationToken)
+    {
+        if (storageLayout.VolumesFor(StorageSource.Radarr).Count == 0)
+            return StorageRecommendationOutcome.Unavailable(StorageVolumeMode.NoRadarrMappingsReason);
+
+        var snapshots = await getSnapshots(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (snapshots.Count == 0)
+            return StorageRecommendationOutcome.PerVolume([], []);
+
+        var runIds = snapshots
+            .Select(snapshot => snapshot.RunId)
+            .Distinct()
+            .ToList();
+
+        if (runIds.Count != 1)
+            return StorageRecommendationOutcome.RankingOutdated(StorageVolumeMode.MixedRunsReason);
+
+        var runId = runIds[0];
+
+        var fingerprint = await runStore
+            .GetStorageLayoutFingerprintAsync(runId, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (fingerprint is null)
+            return StorageRecommendationOutcome.RankingOutdated(StorageVolumeMode.RankingPredatesLayoutReason);
+
+        if (!string.Equals(fingerprint, storageLayout.Fingerprint, StringComparison.Ordinal))
+            return StorageRecommendationOutcome.RankingOutdated(StorageVolumeMode.LayoutChangedReason);
+
+        var policy = await policyProvider
+            .GetCurrentAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var rules = await protectionRuleStore
+            .GetActiveRulesAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        // Checked before measuring, so an outdated ranking never waits for every volume, and again after it, because
+        // the freshness threshold moves with the clock.
+        if (GetOutdatedRankingReason(snapshots, policy, rules, clock.UtcNow) is { } earlyReason)
+            return StorageRecommendationOutcome.RankingOutdated(earlyReason);
+
+        var allocations = await snapshotStore
+            .GetAllocationsAsync(runId, cancellationToken)
+            .ConfigureAwait(false);
+
+        var set = measurements ??
+                  await volumeMeasurements
+                      .MeasureAsync(cancellationToken)
+                      .ConfigureAwait(false);
+
+        // Read after measuring, so a measurement taken during this call is never future-dated against it.
+        var now = clock.UtcNow;
+
+        // Reloaded after measuring, which can take a while, so a policy or rule saved meanwhile is never missed.
+        policy = await policyProvider
+            .GetCurrentAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        rules = await protectionRuleStore
+            .GetActiveRulesAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (GetOutdatedRankingReason(snapshots, policy, rules, now) is { } reason)
+            return StorageRecommendationOutcome.RankingOutdated(reason);
+
+        var protectionPolicy = ProtectionPolicyFactory.FromRules(rules);
+
+        var candidates = snapshots
+            .Where(snapshot => !IsProtectedByCurrentRules(snapshot, protectionPolicy))
+            .ToList();
+
+        var plan = PlanMovies(storageLayout, set, candidates, allocations, policy, selector, now);
+
+        return StorageRecommendationOutcome.PerVolume([
+                .. plan.Groups.Select(group => new VolumeGroupRecommendation
+                {
+                    GroupName = group.GroupName,
+                    Members = group.Members,
+                    Status = group.Status,
+                    FailureCategory = group.FailureCategory,
+                    FreeBytes = group.FreeBytes,
+                    TotalBytes = group.TotalBytes,
+                    AsOfUtc = group.AsOfUtc,
+                    Set = group.Set,
+                    IdenticalFiguresWarning = group.IdenticalFiguresWarning,
+                }),
+            ],
+            [.. plan.Unallocated.Select(item => new UnallocatedItem(item.Item.Movie.TmdbId, item.Code))]);
+    }
+
     private static string? GetOutdatedRankingReason(
         IReadOnlyList<RankingSnapshot> snapshots,
         ScoringPolicyContext policy,
@@ -145,5 +302,48 @@ public sealed class StorageRecommendationWorkflow(
         return !creditsKnown ||
                snapshot.People.Any(credit => protectionPolicy.AllowlistedPeople.Any(person =>
                    person.TmdbPersonId == credit.TmdbPersonId && person.Role == credit.Role));
+    }
+
+    /// <summary>
+    ///     The run store of the legacy constructor. The legacy branch never reads a run, so every call throws rather than
+    ///     inventing a run.
+    /// </summary>
+    private sealed class LegacyOnlyRunStore : IRankingRunStore
+    {
+        public static readonly LegacyOnlyRunStore Instance = new();
+
+        public Task<Guid> StartRunAsync(
+            int policyVersion,
+            DateTimeOffset startedUtc,
+            string? storageLayoutFingerprint,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<string?> GetStorageLayoutFingerprintAsync(
+            Guid runId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task CompleteRunAsync(
+            Guid runId,
+            DateTimeOffset completedUtc,
+            long? storageFreeBytes,
+            long? storageTotalBytes,
+            DateTimeOffset? storageAsOfUtc,
+            int? recommendationItemCount,
+            long? recommendationTotalReclaimedBytes,
+            IReadOnlyList<RankingRunSourceFailure>? failures = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task FailRunAsync(
+            Guid runId,
+            DateTimeOffset completedUtc,
+            IReadOnlyList<RankingRunSourceFailure> failures,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RankingRunRecord?> GetLatestAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 }

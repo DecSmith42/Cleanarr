@@ -1,3 +1,5 @@
+using Cleanarr.Domain.Storage;
+
 namespace Cleanarr.Domain.Recommendations;
 
 /// <summary>Whether storage measurements and the latest ranking were current enough to recommend from.</summary>
@@ -12,7 +14,51 @@ public enum StorageMeasurementStatus
 
     /// <summary>Storage was measured, but the latest ranking no longer reflects current data, policy, or rules.</summary>
     RankingOutdated,
+
+    /// <summary>
+    ///     Storage volumes are configured, so recommendations are per volume group: see
+    ///     <see cref="StorageRecommendationOutcome.Volumes" />. There is no single recommendation set, so anything that
+    ///     needs <see cref="Available" /> refuses.
+    /// </summary>
+    PerVolume,
 }
+
+/// <summary>
+///     One volume group's movie recommendations, or one withheld group or volume, in a
+///     <see cref="StorageMeasurementStatus.PerVolume" /> outcome.
+/// </summary>
+public sealed record VolumeGroupRecommendation
+{
+    /// <summary>The group name, or the volume name for a volume that formed no group.</summary>
+    public required string GroupName { get; init; }
+
+    /// <summary>The member volumes, ordered by name.</summary>
+    public required IReadOnlyList<StorageVolumeName> Members { get; init; }
+
+    public required StorageVolumeStatus Status { get; init; }
+
+    /// <summary>Why the group is withheld; null exactly when <see cref="Status" /> is available.</summary>
+    public StorageVolumeFailureCategory? FailureCategory { get; init; }
+
+    public long? FreeBytes { get; init; }
+
+    public long? TotalBytes { get; init; }
+
+    public DateTimeOffset? AsOfUtc { get; init; }
+
+    /// <summary>The group's own recommendation set; present only when <see cref="Status" /> is available.</summary>
+    public StorageRecommendationSet? Set { get; init; }
+
+    /// <summary>True when another group reports exactly the same free and total bytes.</summary>
+    public bool IdenticalFiguresWarning { get; init; }
+}
+
+/// <summary>A rankable movie that no volume group counts.</summary>
+/// <param name="TmdbId">The movie's TMDb ID.</param>
+/// <param name="Code">
+///     Its allocation code. <see cref="StorageAllocationCode.Allocated" /> means it is on a volume that is withheld.
+/// </param>
+public sealed record UnallocatedItem(int TmdbId, StorageAllocationCode Code);
 
 /// <summary>
 ///     The outcome of attempting to produce cleanup recommendations. A recommendation set is only
@@ -33,6 +79,43 @@ public sealed record StorageRecommendationOutcome
     ///     status.
     /// </summary>
     public string? WithheldReason { get; private init; }
+
+    /// <summary>
+    ///     The per-volume entries of a <see cref="StorageMeasurementStatus.PerVolume" /> outcome, ordered by group name;
+    ///     empty for every other status.
+    /// </summary>
+    public IReadOnlyList<VolumeGroupRecommendation> Volumes { get; private init; } = [];
+
+    /// <summary>
+    ///     The rankable movies that no group counts in a <see cref="StorageMeasurementStatus.PerVolume" /> outcome; empty
+    ///     for every other status.
+    /// </summary>
+    public IReadOnlyList<UnallocatedItem> Unallocated { get; private init; } = [];
+
+    /// <summary>
+    ///     Per-volume recommendations. Library-level withholding is never expressed here: it uses
+    ///     <see cref="RankingOutdated" /> or <see cref="Unavailable(string)" />, which apply to every group.
+    /// </summary>
+    public static StorageRecommendationOutcome PerVolume(
+        IReadOnlyList<VolumeGroupRecommendation> volumes,
+        IReadOnlyList<UnallocatedItem> unallocated)
+    {
+        ArgumentNullException.ThrowIfNull(volumes);
+        ArgumentNullException.ThrowIfNull(unallocated);
+
+        if (volumes.Any(volume => volume is null ||
+                                  (volume.Set is not null) != (volume.Status == StorageVolumeStatus.Available)))
+            throw new ArgumentException("Only an available volume group carries a recommendation set.",
+                nameof(volumes));
+
+        return new()
+        {
+            MeasurementStatus = StorageMeasurementStatus.PerVolume,
+            Recommendations = null,
+            Volumes = [.. volumes],
+            Unallocated = [.. unallocated],
+        };
+    }
 
     public static StorageRecommendationOutcome RankingOutdated(string reason) =>
         new()

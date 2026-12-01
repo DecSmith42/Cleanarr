@@ -77,6 +77,40 @@ public sealed class RankingRunRepository(CleanarrDbContext db) : IRankingRunStor
             .ConfigureAwait(false);
     }
 
+    public async Task CompleteVolumeRunAsync(
+        Guid runId,
+        DateTimeOffset completedUtc,
+        IReadOnlyList<RankingRunSourceFailure> failures,
+        IReadOnlyList<RunVolumeMeasurement> volumeMeasurements,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(failures);
+        ArgumentNullException.ThrowIfNull(volumeMeasurements);
+
+        // Check the run exists before tracking anything, so a missing run leaves no orphan rows in the context.
+        await GetRequiredAsync(runId, cancellationToken)
+            .ConfigureAwait(false);
+
+        // The volume rows are added to the same context, so one SaveChanges writes them with the completion.
+        db.Set<RankingRunVolumeMeasurementEntity>().AddRange(volumeMeasurements.Select(m => new RankingRunVolumeMeasurementEntity
+        {
+            Id = Guid.NewGuid(),
+            RunId = runId,
+            VolumeName = m.VolumeName.Value,
+            GroupName = m.GroupName,
+            Status = StorageVolumeCodes.ToStored(m.Status),
+            FailureCategory = StorageVolumeCodes.ToStored(m.FailureCategory),
+            FreeBytes = m.FreeBytes,
+            TotalBytes = m.TotalBytes,
+            AsOfUtc = m.AsOfUtc,
+            RecommendationItemCount = m.RecommendationItemCount,
+            RecommendationReclaimedBytes = m.RecommendationReclaimedBytes,
+        }));
+
+        await CompleteRunAsync(runId, completedUtc, null, null, null, null, null, failures, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public async Task FailRunAsync(
         Guid runId,
         DateTimeOffset completedUtc,
@@ -128,9 +162,34 @@ public sealed class RankingRunRepository(CleanarrDbContext db) : IRankingRunStor
             .OrderByDescending(r => r.StartedUtc)
             .FirstOrDefault();
 
-        return entity is null
-            ? null
-            : ToRecord(entity);
+        if (entity is null)
+            return null;
+
+        var volumes = await db
+            .Set<RankingRunVolumeMeasurementEntity>()
+            .AsNoTracking()
+            .Where(m => m.RunId == entity.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return ToRecord(entity) with
+        {
+            VolumeMeasurements =
+            [
+                .. volumes
+                    .Select(m => StorageVolumeCodes.Read(m.VolumeName,
+                        m.GroupName,
+                        m.Status,
+                        m.FailureCategory,
+                        m.FreeBytes,
+                        m.TotalBytes,
+                        m.AsOfUtc,
+                        m.RecommendationItemCount,
+                        m.RecommendationReclaimedBytes))
+                    .OfType<RunVolumeMeasurement>()
+                    .OrderBy(m => m.VolumeName),
+            ],
+        };
     }
 
     public Task<string?> GetStorageLayoutFingerprintAsync(

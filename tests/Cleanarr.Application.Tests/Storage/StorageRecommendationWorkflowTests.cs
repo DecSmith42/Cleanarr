@@ -429,35 +429,6 @@ public sealed class StorageRecommendationWorkflowTests
     }
 
     [Fact]
-    public async Task RecommendAsync_InVolumeMode_IsUnavailableWithoutMeasuringOrSelecting()
-    {
-        var selector = new RecordingSelector();
-
-        // A fresh measurement and snapshots that would otherwise produce a set: volume mode must still withhold.
-        var workflow = new StorageRecommendationWorkflow(
-            new ThrowingMeasurementProvider(new InvalidOperationException("Volume mode must not measure.")),
-            new FakeSnapshotStoreThatThrowsIfCalled(),
-            new FakePolicyProvider(CreatePolicy()),
-            new FakeProtectionRuleStore([]),
-            selector,
-            new FrozenClock(Now),
-            VolumeLayout());
-
-        var latest = await workflow.RecommendAsync();
-        var given = await workflow.RecommendAsync([CreateSnapshot()]);
-
-        foreach (var outcome in new[] { latest, given })
-        {
-            Assert.Equal(StorageMeasurementStatus.Unavailable, outcome.MeasurementStatus);
-            Assert.Null(outcome.Recommendations);
-            Assert.Equal("Per-volume storage recommendations are not available in this version.",
-                outcome.WithheldReason);
-        }
-
-        Assert.Null(selector.ReceivedCandidates);
-    }
-
-    [Fact]
     public async Task RecommendAsync_WithAnExplicitLegacyLayout_BehavesAsBefore()
     {
         var selector = new RecordingSelector();
@@ -468,7 +439,9 @@ public sealed class StorageRecommendationWorkflowTests
             new FakeProtectionRuleStore([]),
             selector,
             new FrozenClock(Now),
-            StorageLayout.Empty);
+            StorageLayout.Empty,
+            new ThrowingRunStore(),
+            new ThrowingVolumeMeasurementService());
 
         var outcome = await workflow.RecommendAsync();
 
@@ -486,6 +459,371 @@ public sealed class StorageRecommendationWorkflowTests
     [InlineData(" ")]
     public void Unavailable_RefusesABlankReason(string reason) =>
         Assert.Throws<ArgumentException>(() => StorageRecommendationOutcome.Unavailable(reason));
+
+    [Fact]
+    public async Task VolumeMode_WithNoRadarrMapping_IsUnavailableWithTheReasonBeforeReadingAnything()
+    {
+        var measurements = new CountingVolumeMeasurementService(DefaultVolumeSet());
+        var runStore = new FingerprintRunStore();
+
+        var workflow = new StorageRecommendationWorkflow(new ThrowingMeasurementProvider(new NotSupportedException()),
+            new FakeSnapshotStoreThatThrowsIfCalled(),
+            new FakePolicyProvider(CreatePolicy()),
+            new FakeProtectionRuleStore([]),
+            new MultiRecordingSelector(),
+            new FrozenClock(Now),
+            VolumeModeLayouts.SonarrOnly(),
+            runStore,
+            measurements);
+
+        var outcome = await workflow.RecommendAsync();
+
+        Assert.Equal(StorageMeasurementStatus.Unavailable, outcome.MeasurementStatus);
+        Assert.Equal(StorageVolumeMode.NoRadarrMappingsReason, outcome.WithheldReason);
+        Assert.Empty(outcome.Volumes);
+        Assert.Equal(0, measurements.Calls);
+        Assert.Empty(runStore.RequestedRunIds);
+    }
+
+    [Fact]
+    public async Task VolumeMode_WithNoSnapshots_IsPerVolumeWithNoGroups()
+    {
+        var fixture = new VolumeFixture([]);
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        Assert.Equal(StorageMeasurementStatus.PerVolume, outcome.MeasurementStatus);
+        Assert.Empty(outcome.Volumes);
+        Assert.Empty(outcome.Unallocated);
+        Assert.Null(outcome.Recommendations);
+        Assert.Equal(0, fixture.Measurements.Calls);
+        Assert.Empty(fixture.RunStore.RequestedRunIds);
+        Assert.Empty(fixture.Selector.Calls);
+    }
+
+    [Fact]
+    public async Task VolumeMode_WithSnapshotsFromTwoRuns_IsOutdatedWithTheMixedRunsReason()
+    {
+        var fixture = new VolumeFixture([
+            VolumeSnapshot(Guid.NewGuid(), 1),
+            VolumeSnapshot(Guid.NewGuid(), 2),
+        ]);
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        AssertVolumeOutdated(outcome, fixture, StorageVolumeMode.MixedRunsReason);
+        Assert.Empty(fixture.RunStore.RequestedRunIds);
+    }
+
+    [Theory]
+    [InlineData(null, StorageVolumeMode.RankingPredatesLayoutReason)]
+    [InlineData("0000", StorageVolumeMode.LayoutChangedReason)]
+    public async Task VolumeMode_WhenTheRunHasNoOrAnotherFingerprint_IsOutdatedWithTheReason(
+        string? runFingerprint,
+        string expectedReason)
+    {
+        var fixture = new VolumeFixture([VolumeSnapshot(RunA, 1)]);
+        fixture.RunStore.Fingerprints[RunA] = runFingerprint;
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        AssertVolumeOutdated(outcome, fixture, expectedReason);
+        Assert.Equal([RunA], fixture.RunStore.RequestedRunIds);
+        Assert.Empty(fixture.SnapshotStore.AllocationRunIds);
+    }
+
+    [Theory]
+    [InlineData(null, StorageVolumeMode.RankingPredatesLayoutReason)]
+    [InlineData("0000", StorageVolumeMode.LayoutChangedReason)]
+    public async Task VolumeMode_WhenOnlyANewerFailedRunHasTheCurrentFingerprint_IsStillOutdated(
+        string? completedRunFingerprint,
+        string expectedReason)
+    {
+        // The layout changed, then a run started under it and failed on inventory, so the latest snapshots still come
+        // from the older completed run. Only the newer, failed run carries the current fingerprint.
+        var failedRun = Guid.NewGuid();
+        var fixture = new VolumeFixture([VolumeSnapshot(RunA, 1)]);
+        fixture.RunStore.Fingerprints[RunA] = completedRunFingerprint;
+        fixture.RunStore.Fingerprints[failedRun] = fixture.Layout.Fingerprint;
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        AssertVolumeOutdated(outcome, fixture, expectedReason);
+        Assert.Equal([RunA], fixture.RunStore.RequestedRunIds);
+    }
+
+    [Fact]
+    public async Task VolumeMode_ReadsTheFingerprintAndAllocationsOfTheSnapshotsRun()
+    {
+        var fixture = new VolumeFixture([VolumeSnapshot(RunA, 1)]);
+        fixture.Allocate(1, VolumeModeLayouts.On("disk_a"));
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        Assert.Equal(StorageMeasurementStatus.PerVolume, outcome.MeasurementStatus);
+        Assert.Equal([RunA], fixture.RunStore.RequestedRunIds);
+        Assert.Equal([RunA], fixture.SnapshotStore.AllocationRunIds);
+    }
+
+    [Fact]
+    public async Task VolumeMode_AFailedVolumeFormsNoGroup_WhileASiblingSelectsFromItsOwnItemsOnly()
+    {
+        var onA = VolumeSnapshot(RunA, 1);
+        var onB = VolumeSnapshot(RunA, 2);
+        var fixture = new VolumeFixture([onA, onB]);
+        fixture.Allocate(1, VolumeModeLayouts.On("disk_a"));
+        fixture.Allocate(2, VolumeModeLayouts.On("disk_b"));
+
+        // Both volumes are on one physical disk, but disk_a failed, so its identity cannot be compared.
+        fixture.Measurements.Set = VolumeSet(
+            Withheld("disk_a", StorageVolumeStatus.Failed, StorageVolumeFailureCategory.MeasurementFailed),
+            Available("disk_b", "dev:8:1", 300));
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        Assert.Equal(StorageMeasurementStatus.PerVolume, outcome.MeasurementStatus);
+        Assert.Equal(["disk_a", "disk_b"], outcome.Volumes.Select(volume => volume.GroupName));
+
+        var failed = outcome.Volumes[0];
+        Assert.Equal(StorageVolumeStatus.Failed, failed.Status);
+        Assert.Equal(StorageVolumeFailureCategory.MeasurementFailed, failed.FailureCategory);
+        Assert.Null(failed.Set);
+
+        var sibling = outcome.Volumes[1];
+        Assert.Equal(StorageVolumeStatus.Available, sibling.Status);
+        Assert.NotNull(sibling.Set);
+
+        var call = Assert.Single(fixture.Selector.Calls);
+        Assert.Equal([onB], call.Candidates);
+        Assert.Equal(300, call.CurrentFreeBytes);
+
+        Assert.Equal([new UnallocatedItem(1, StorageAllocationCode.Allocated)], outcome.Unallocated);
+    }
+
+    [Fact]
+    public async Task VolumeMode_TwoVolumesOnOneIdentity_SelectFromBothTogether()
+    {
+        var onA = VolumeSnapshot(RunA, 1);
+        var onB = VolumeSnapshot(RunA, 2);
+        var fixture = new VolumeFixture([onA, onB]);
+        fixture.Allocate(1, VolumeModeLayouts.On("disk_a"));
+        fixture.Allocate(2, VolumeModeLayouts.On("disk_b"));
+        fixture.Measurements.Set = VolumeSet(Available("disk_a", "dev:8:1", 300), Available("disk_b", "dev:8:1", 300));
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        var group = Assert.Single(outcome.Volumes);
+        Assert.Equal("disk_a + disk_b", group.GroupName);
+        Assert.Equal([onA, onB], Assert.Single(fixture.Selector.Calls).Candidates);
+        Assert.Empty(outcome.Unallocated);
+    }
+
+    [Fact]
+    public async Task VolumeMode_WhenThePolicyChangedAfterTheRun_IsOutdated()
+    {
+        var fixture = new VolumeFixture([
+            VolumeSnapshot(RunA, 1) with
+            {
+                PolicyVersion = 2,
+            },
+        ]);
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        AssertVolumeOutdated(outcome, fixture, "The movie scoring policy changed after the latest ranking.");
+    }
+
+    [Theory]
+    [InlineData(-2)]
+    [InlineData(1)]
+    public async Task VolumeMode_WhenTheRankingIsStaleOrFutureDated_IsOutdated(int offsetDays)
+    {
+        var fixture = new VolumeFixture([
+            VolumeSnapshot(RunA, 1) with
+            {
+                CalculatedAtUtc = Now.AddDays(offsetDays),
+            },
+        ]);
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        AssertVolumeOutdated(outcome, fixture, "The latest ranking is stale or future-dated.");
+    }
+
+    [Theory]
+    [InlineData(ProtectionReason.AllowlistedCompany)]
+    [InlineData(ProtectionReason.RadarrTag)]
+    public async Task VolumeMode_WhenACompanyOrTagRuleChangedAfterTheRun_IsOutdated(ProtectionReason reason)
+    {
+        var fixture = new VolumeFixture([VolumeSnapshot(RunA, 1)]);
+        fixture.Rules.Add(Rule(reason, "9") with
+        {
+            UpdatedUtc = Now.AddMinutes(1),
+        });
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        AssertVolumeOutdated(outcome,
+            fixture,
+            "A company or Radarr-tag protection rule was added or updated after the latest ranking.");
+    }
+
+    [Theory]
+    [InlineData(ProtectionReason.AllowlistedMovie)]
+    [InlineData(ProtectionReason.Manual)]
+    public async Task VolumeMode_ExcludesMoviesProtectedAfterTheRunFromTheirGroup(ProtectionReason reason)
+    {
+        var protectedOnA = VolumeSnapshot(RunA, 603);
+        var otherOnA = VolumeSnapshot(RunA, 604);
+        var onB = VolumeSnapshot(RunA, 605);
+        var fixture = new VolumeFixture([protectedOnA, otherOnA, onB]);
+        fixture.Allocate(603, VolumeModeLayouts.On("disk_a"));
+        fixture.Allocate(604, VolumeModeLayouts.On("disk_a"));
+        fixture.Allocate(605, VolumeModeLayouts.On("disk_b"));
+        fixture.Rules.Add(Rule(reason, "603"));
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        Assert.Equal(StorageMeasurementStatus.PerVolume, outcome.MeasurementStatus);
+        Assert.Equal(2, fixture.Selector.Calls.Count);
+        Assert.Equal([otherOnA], fixture.Selector.Calls[0].Candidates);
+        Assert.Equal([onB], fixture.Selector.Calls[1].Candidates);
+        Assert.Empty(outcome.Unallocated);
+    }
+
+    [Fact]
+    public async Task VolumeMode_ARuleSavedWhileMeasuring_StillExcludesItsMovie()
+    {
+        var protectedOnA = VolumeSnapshot(RunA, 603);
+        var otherOnA = VolumeSnapshot(RunA, 604);
+        var fixture = new VolumeFixture([protectedOnA, otherOnA]);
+        fixture.Allocate(603, VolumeModeLayouts.On("disk_a"));
+        fixture.Allocate(604, VolumeModeLayouts.On("disk_a"));
+
+        // Another tab protects 603 while the volumes are being measured.
+        fixture.Measurements.OnMeasure = () => fixture.Rules.Add(Rule(ProtectionReason.Manual, "603"));
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        Assert.Equal(StorageMeasurementStatus.PerVolume, outcome.MeasurementStatus);
+        Assert.Equal([otherOnA], fixture.Selector.Calls[0].Candidates);
+    }
+
+    [Fact]
+    public async Task VolumeMode_ASnapshotWithNoAllocationRow_IsListedAsPathMissingAndNeverSelected()
+    {
+        var allocated = VolumeSnapshot(RunA, 1);
+        var missing = VolumeSnapshot(RunA, 7);
+        var unmapped = VolumeSnapshot(RunA, 8);
+        var fixture = new VolumeFixture([allocated, missing, unmapped]);
+        fixture.Allocate(1, VolumeModeLayouts.On("disk_a"));
+        fixture.Allocate(8, VolumeModeLayouts.Not(StorageAllocationCode.Unmapped));
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        Assert.Equal(
+        [
+            new UnallocatedItem(7, StorageAllocationCode.PathMissing),
+            new UnallocatedItem(8, StorageAllocationCode.Unmapped),
+        ], outcome.Unallocated);
+
+        Assert.All(fixture.Selector.Calls,
+            call => Assert.DoesNotContain(call.Candidates, snapshot => snapshot.Movie.TmdbId is 7 or 8));
+
+        Assert.Equal([allocated], fixture.Selector.Calls[0].Candidates);
+    }
+
+    [Fact]
+    public async Task VolumeMode_ANonRankableSnapshotWithNoAllocation_IsNotListed()
+    {
+        var fixture = new VolumeFixture([
+            VolumeSnapshot(RunA, 7) with
+            {
+                Score = null,
+            },
+        ]);
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        Assert.Equal(StorageMeasurementStatus.PerVolume, outcome.MeasurementStatus);
+        Assert.Empty(outcome.Unallocated);
+    }
+
+    [Fact]
+    public async Task VolumeMode_WithAGivenMeasurementSet_DoesNotMeasureAgain()
+    {
+        var snapshot = VolumeSnapshot(RunA, 1);
+        var fixture = new VolumeFixture([snapshot]);
+        fixture.Allocate(1, VolumeModeLayouts.On("disk_a"));
+        var given = VolumeSet(Available("disk_a", "dev:8:1", 777), Available("disk_b", "dev:8:2", 888));
+
+        var outcome = await fixture.Workflow().RecommendAsync([snapshot], given);
+
+        Assert.Equal(StorageMeasurementStatus.PerVolume, outcome.MeasurementStatus);
+        Assert.Equal(0, fixture.Measurements.Calls);
+        Assert.Equal(777, fixture.Selector.Calls[0].CurrentFreeBytes);
+        Assert.Equal(888, fixture.Selector.Calls[1].CurrentFreeBytes);
+    }
+
+    [Fact]
+    public async Task VolumeMode_WithoutAGivenMeasurementSet_MeasuresOnce()
+    {
+        var snapshot = VolumeSnapshot(RunA, 1);
+        var fixture = new VolumeFixture([snapshot]);
+        fixture.Allocate(1, VolumeModeLayouts.On("disk_a"));
+
+        await fixture.Workflow().RecommendAsync([snapshot]);
+
+        Assert.Equal(1, fixture.Measurements.Calls);
+    }
+
+    [Fact]
+    public async Task VolumeMode_AnAvailableGroupGetsASetBuiltWithTheMovieBuffer()
+    {
+        var snapshot = VolumeSnapshot(RunA, 1);
+        var fixture = new VolumeFixture([snapshot], CreatePolicy(1_234));
+        fixture.Allocate(1, VolumeModeLayouts.On("disk_a"));
+        fixture.Measurements.Set = VolumeSet(Available("disk_a", "dev:8:1", 250), Available("disk_b", "dev:8:2", 400));
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        var diskA = outcome.Volumes.Single(volume => volume.GroupName == "disk_a");
+        Assert.Equal(StorageVolumeStatus.Available, diskA.Status);
+        Assert.Null(diskA.FailureCategory);
+        Assert.Equal(250, diskA.FreeBytes);
+        Assert.Equal(1_000_000, diskA.TotalBytes);
+        Assert.Equal(Now, diskA.AsOfUtc);
+        Assert.NotNull(diskA.Set);
+        Assert.Equal(250, diskA.Set!.CurrentFreeBytes);
+        Assert.Equal(1_234, diskA.Set.FreeSpaceBufferBytes);
+        Assert.Equal(Now, diskA.Set.GeneratedAtUtc);
+
+        Assert.All(fixture.Selector.Calls, call => Assert.Equal(1_234, call.FreeSpaceBufferBytes));
+        Assert.Equal([snapshot], fixture.Selector.Calls[0].Candidates);
+        Assert.Empty(fixture.Selector.Calls[1].Candidates);
+    }
+
+    [Fact]
+    public async Task VolumeMode_AStaleGroupIsWithheldAndItsItemsAreListed()
+    {
+        var snapshot = VolumeSnapshot(RunA, 1);
+        var fixture = new VolumeFixture([snapshot]);
+        fixture.Allocate(1, VolumeModeLayouts.On("disk_a"));
+        fixture.Measurements.Set = VolumeSet(Available("disk_a", "dev:8:1", 250) with
+            {
+                AsOfUtc = Now.AddHours(-2),
+            },
+            Available("disk_b", "dev:8:2", 400));
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        var diskA = outcome.Volumes.Single(volume => volume.GroupName == "disk_a");
+        Assert.Equal(StorageVolumeStatus.Stale, diskA.Status);
+        Assert.Equal(StorageVolumeFailureCategory.Stale, diskA.FailureCategory);
+        Assert.Null(diskA.Set);
+        Assert.Equal([new UnallocatedItem(1, StorageAllocationCode.Allocated)], outcome.Unallocated);
+        Assert.DoesNotContain(fixture.Selector.Calls, call => call.Candidates.Contains(snapshot));
+    }
 
     internal static StorageLayout VolumeLayout()
     {
@@ -570,6 +908,51 @@ public sealed class StorageRecommendationWorkflowTests
             throw new NotSupportedException();
 
         public Task DeactivateAsync(Guid id, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>A run store that the legacy branch must never read.</summary>
+    private sealed class ThrowingRunStore : IRankingRunStore
+    {
+        public Task<Guid> StartRunAsync(
+            int policyVersion,
+            DateTimeOffset startedUtc,
+            string? storageLayoutFingerprint,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<string?> GetStorageLayoutFingerprintAsync(
+            Guid runId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task CompleteRunAsync(
+            Guid runId,
+            DateTimeOffset completedUtc,
+            long? storageFreeBytes,
+            long? storageTotalBytes,
+            DateTimeOffset? storageAsOfUtc,
+            int? recommendationItemCount,
+            long? recommendationTotalReclaimedBytes,
+            IReadOnlyList<RankingRunSourceFailure>? failures = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task FailRunAsync(
+            Guid runId,
+            DateTimeOffset completedUtc,
+            IReadOnlyList<RankingRunSourceFailure> failures,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RankingRunRecord?> GetLatestAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>A measurement service that the legacy branch must never call.</summary>
+    private sealed class ThrowingVolumeMeasurementService : IStorageVolumeMeasurementService
+    {
+        public Task<StorageVolumeMeasurementSet> MeasureAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
 
@@ -667,6 +1050,237 @@ public sealed class StorageRecommendationWorkflowTests
             ReceivedCandidates = candidates;
             ReceivedCurrentFreeBytes = currentFreeBytes;
             ReceivedFreeSpaceBufferBytes = freeSpaceBufferBytes;
+
+            return new()
+            {
+                GeneratedAtUtc = generatedAtUtc,
+                CurrentFreeBytes = currentFreeBytes,
+                FreeSpaceBufferBytes = freeSpaceBufferBytes,
+                Items = [],
+            };
+        }
+    }
+
+    private static readonly Guid RunA = new("6f1d0c3e-0000-4000-8000-000000000001");
+
+    private static RankingSnapshot VolumeSnapshot(Guid runId, int tmdbId) =>
+        CreateSnapshot(tmdbId) with
+        {
+            RunId = runId,
+            MovieTitle = "Sample Film",
+        };
+
+    private static StorageVolumeMeasurementEntry Available(string name, string identity, long freeBytes) =>
+        new()
+        {
+            Name = StorageVolumeName.Create(name),
+            Status = StorageVolumeStatus.Available,
+            FreeBytes = freeBytes,
+            TotalBytes = 1_000_000,
+            AsOfUtc = Now,
+            Identity = identity,
+        };
+
+    private static StorageVolumeMeasurementEntry Withheld(
+        string name,
+        StorageVolumeStatus status,
+        StorageVolumeFailureCategory category) =>
+        new()
+        {
+            Name = StorageVolumeName.Create(name),
+            Status = status,
+            FailureCategory = category,
+        };
+
+    private static StorageVolumeMeasurementSet VolumeSet(params StorageVolumeMeasurementEntry[] entries) =>
+        new(entries);
+
+    private static StorageVolumeMeasurementSet DefaultVolumeSet() =>
+        VolumeSet(Available("disk_a", "dev:8:1", 250), Available("disk_b", "dev:8:2", 400));
+
+    private static void AssertVolumeOutdated(
+        StorageRecommendationOutcome outcome,
+        VolumeFixture fixture,
+        string expectedReason)
+    {
+        Assert.Equal(StorageMeasurementStatus.RankingOutdated, outcome.MeasurementStatus);
+        Assert.Equal(expectedReason, outcome.WithheldReason);
+        Assert.Null(outcome.Recommendations);
+        Assert.Empty(outcome.Volumes);
+        Assert.Empty(outcome.Unallocated);
+        Assert.Empty(fixture.Selector.Calls);
+    }
+
+    /// <summary>
+    ///     A volume-mode workflow over <see cref="VolumeModeLayouts.TwoVolumes" /> whose snapshots' run,
+    ///     <see cref="RunA" />, carries the current fingerprint unless a test changes it. The legacy measurement provider
+    ///     throws an exception that is not a measurement failure, so volume mode must never call it.
+    /// </summary>
+    private sealed class VolumeFixture
+    {
+        private readonly ScoringPolicyContext _policy;
+
+        public VolumeFixture(IReadOnlyList<RankingSnapshot> snapshots, ScoringPolicyContext? policy = null)
+        {
+            _policy = policy ?? CreatePolicy();
+            SnapshotStore = new(snapshots);
+            RunStore.Fingerprints[RunA] = Layout.Fingerprint;
+        }
+
+        public StorageLayout Layout { get; } = VolumeModeLayouts.TwoVolumes();
+
+        public FingerprintRunStore RunStore { get; } = new();
+
+        public AllocationSnapshotStore SnapshotStore { get; }
+
+        public CountingVolumeMeasurementService Measurements { get; } = new(DefaultVolumeSet());
+
+        public MultiRecordingSelector Selector { get; } = new();
+
+        public List<ProtectionRuleDefinition> Rules { get; } = [];
+
+        /// <summary>Stores an allocation row for <paramref name="tmdbId" /> on <see cref="RunA" />.</summary>
+        public void Allocate(int tmdbId, StorageAllocation allocation) =>
+            SnapshotStore.Allocations[tmdbId] = allocation;
+
+        public StorageRecommendationWorkflow Workflow() =>
+            new(new ThrowingMeasurementProvider(new NotSupportedException("Volume mode must not measure a single path.")),
+                SnapshotStore,
+                new FakePolicyProvider(_policy),
+                new FakeProtectionRuleStore(Rules),
+                Selector,
+                new FrozenClock(Now),
+                Layout,
+                RunStore,
+                Measurements);
+    }
+
+    /// <summary>A run store that returns a fingerprint per run (null for an unknown run) and records each read.</summary>
+    private sealed class FingerprintRunStore : IRankingRunStore
+    {
+        public Dictionary<Guid, string?> Fingerprints { get; } = [];
+
+        public List<Guid> RequestedRunIds { get; } = [];
+
+        public Task<Guid> StartRunAsync(
+            int policyVersion,
+            DateTimeOffset startedUtc,
+            string? storageLayoutFingerprint,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<string?> GetStorageLayoutFingerprintAsync(
+            Guid runId,
+            CancellationToken cancellationToken = default)
+        {
+            RequestedRunIds.Add(runId);
+
+            return Task.FromResult(Fingerprints.GetValueOrDefault(runId));
+        }
+
+        public Task CompleteRunAsync(
+            Guid runId,
+            DateTimeOffset completedUtc,
+            long? storageFreeBytes,
+            long? storageTotalBytes,
+            DateTimeOffset? storageAsOfUtc,
+            int? recommendationItemCount,
+            long? recommendationTotalReclaimedBytes,
+            IReadOnlyList<RankingRunSourceFailure>? failures = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task FailRunAsync(
+            Guid runId,
+            DateTimeOffset completedUtc,
+            IReadOnlyList<RankingRunSourceFailure> failures,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RankingRunRecord?> GetLatestAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>
+    ///     A snapshot store whose latest snapshots are fixed and whose allocation rows belong to <see cref="RunA" />;
+    ///     any other run has none. Records each allocation read.
+    /// </summary>
+    private sealed class AllocationSnapshotStore(IReadOnlyList<RankingSnapshot> snapshots) : IRankingSnapshotStore
+    {
+        public Dictionary<int, StorageAllocation> Allocations { get; } = [];
+
+        public List<Guid> AllocationRunIds { get; } = [];
+
+        public Task SaveAsync(
+            Guid runId,
+            IReadOnlyList<RankingSnapshot> snapshots2,
+            IReadOnlyDictionary<int, StorageAllocation> allocations,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyDictionary<int, StorageAllocation>> GetAllocationsAsync(
+            Guid runId,
+            CancellationToken cancellationToken = default)
+        {
+            AllocationRunIds.Add(runId);
+
+            return Task.FromResult<IReadOnlyDictionary<int, StorageAllocation>>(runId == RunA
+                ? new Dictionary<int, StorageAllocation>(Allocations)
+                : new Dictionary<int, StorageAllocation>());
+        }
+
+        public Task SaveAsync(
+            Guid runId,
+            IReadOnlyList<RankingSnapshot> snapshots2,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<RankingSnapshot>> GetLatestAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(snapshots);
+
+        public Task<RankingSnapshot?> GetLatestForMovieAsync(
+            int tmdbId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>Returns a fixed measurement set and counts how often it was asked to measure.</summary>
+    private sealed class CountingVolumeMeasurementService(StorageVolumeMeasurementSet set)
+        : IStorageVolumeMeasurementService
+    {
+        public StorageVolumeMeasurementSet Set { get; set; } = set;
+
+        public int Calls { get; private set; }
+
+        /// <summary>Runs during each measurement, to change state while the volumes are being measured.</summary>
+        public Action? OnMeasure { get; set; }
+
+        public Task<StorageVolumeMeasurementSet> MeasureAsync(CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            OnMeasure?.Invoke();
+
+            return Task.FromResult(Set);
+        }
+    }
+
+    private sealed record SelectorCall(
+        IReadOnlyList<RankingSnapshot> Candidates,
+        long CurrentFreeBytes,
+        long FreeSpaceBufferBytes);
+
+    /// <summary>Records every call, one per available volume group, and selects nothing.</summary>
+    private sealed class MultiRecordingSelector : IStorageRecommendationSelector
+    {
+        public List<SelectorCall> Calls { get; } = [];
+
+        public StorageRecommendationSet Select(
+            IReadOnlyList<RankingSnapshot> candidates,
+            long currentFreeBytes,
+            long freeSpaceBufferBytes,
+            DateTimeOffset generatedAtUtc)
+        {
+            Calls.Add(new([.. candidates], currentFreeBytes, freeSpaceBufferBytes));
 
             return new()
             {

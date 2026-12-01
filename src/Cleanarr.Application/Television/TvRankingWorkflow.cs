@@ -6,7 +6,11 @@ namespace Cleanarr.Application.Television;
 ///     Runs one whole-series TV ranking. In volume mode (a non-legacy <see cref="StorageLayout" />) the run records the
 ///     layout fingerprint when it starts, allocates each series to a volume from Sonarr's series folder, with its episode
 ///     file paths as a consistency check, and saves one allocation per snapshot with the snapshots. Any unallocated
-///     series adds one <c>Informational</c> <see cref="StorageSourceNames.StorageAllocation" /> failure.
+///     series adds one <c>Informational</c> <see cref="StorageSourceNames.StorageAllocation" /> failure. It then takes
+///     one measurement set, plans the per-volume preview from the run's own allocations, and records one entry per
+///     configured volume, plus one <see cref="StorageSourceNames.Storage" /> failure with fixed text for each volume that
+///     is not available: <c>Blocking</c> for a volume a Sonarr mapping targets, <c>Informational</c> otherwise. The single
+///     storage columns stay null. A legacy run records no storage failure, as before.
 /// </summary>
 public sealed class TvRankingWorkflow(
     ITvPolicyStore policies,
@@ -17,7 +21,8 @@ public sealed class TvRankingWorkflow(
     IClock clock,
     ITvStorageRecommendationWorkflow recommendations,
     ISeerrRequesterDirectory requesterDirectory,
-    StorageLayout storageLayout
+    StorageLayout storageLayout,
+    IStorageVolumeMeasurementService? volumeMeasurements = null
 ) : ITvRankingWorkflow
 {
     /// <summary>A workflow for the legacy single-path layout.</summary>
@@ -167,9 +172,39 @@ public sealed class TvRankingWorkflow(
                     };
             }
 
-            var preview = await recommendations
-                .RecommendAsync(snapshots, settings, cancellationToken)
-                .ConfigureAwait(false);
+            TvStorageRecommendation preview;
+
+            if (allocations is null)
+                preview = await recommendations
+                    .RecommendAsync(snapshots, settings, cancellationToken)
+                    .ConfigureAwait(false);
+            else
+            {
+                var measurements =
+                    await (volumeMeasurements ?? new UnconfiguredStorageVolumeMeasurementService(storageLayout))
+                        .MeasureAsync(cancellationToken)
+                        .ConfigureAwait(false);
+
+                preview = await recommendations
+                    .RecommendAsync(snapshots,
+                        settings,
+                        new TvStorageRunContext(storageLayout.Fingerprint, allocations),
+                        measurements,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+
+                var (records, volumeFailures) = StorageVolumeRunRecords.Build(measurements,
+                    TvStorageRecommendationWorkflow.ToPlan(preview),
+                    storageLayout.VolumesFor(StorageSource.Sonarr),
+                    (group, volume) => TvStorageRecommendationWorkflow.SelectedOn(group, volume, allocations),
+                    now);
+
+                run = run with
+                {
+                    Failures = [.. run.Failures, .. volumeFailures],
+                    VolumeMeasurements = records,
+                };
+            }
 
             run = run with
             {
