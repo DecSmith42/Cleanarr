@@ -1,3 +1,4 @@
+using Cleanarr.Application.Storage;
 using Cleanarr.Application.DependencyInjection;
 using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Requests;
@@ -212,20 +213,21 @@ public sealed class TvRequestGatheringTests
                 .ToArray());
 
         // Sonarr reports the TVDb ID only; TMDb TV comes from metadata, as in production.
-        public Task<SeriesScoringInput> GetInputAsync(
+        public Task<SonarrSeriesInput> GetInputAsync(
             SonarrSeries series,
             DateTimeOffset now,
             CancellationToken cancellationToken = default)
         {
             var input = TvTestData.Input(series.Id);
 
-            return Task.FromResult(input with
-            {
-                Identity = input.Identity with
+            return Task.FromResult(new SonarrSeriesInput(input with
                 {
-                    TmdbId = null,
+                    Identity = input.Identity with
+                    {
+                        TmdbId = null,
+                    },
                 },
-            });
+                ArrStorageLocation.Missing));
         }
     }
 

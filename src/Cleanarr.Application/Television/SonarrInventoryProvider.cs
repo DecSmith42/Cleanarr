@@ -3,11 +3,21 @@ using Cleanarr.Sonarr;
 
 namespace Cleanarr.Application.Television;
 
+/// <summary>
+///     One series' scoring input and, beside it, where Sonarr reports its files. The location never enters the scoring
+///     input, so the evaluator never sees a path.
+/// </summary>
+public sealed record SonarrSeriesInput(SeriesScoringInput Input, ArrStorageLocation StorageLocation);
+
 public interface ISonarrInventoryProvider
 {
     Task<IReadOnlyList<SonarrSeries>> GetSeriesAsync(CancellationToken cancellationToken = default);
 
-    Task<SeriesScoringInput> GetInputAsync(
+    /// <summary>
+    ///     Builds the series' scoring input and its storage location: the series folder and the path of every
+    ///     ID-deduplicated episode file. When the episode files cannot be read, the location holds the folder only.
+    /// </summary>
+    Task<SonarrSeriesInput> GetInputAsync(
         SonarrSeries series,
         DateTimeOffset now,
         CancellationToken cancellationToken = default);
@@ -32,7 +42,7 @@ public sealed class SonarrInventoryProvider(ISonarrClient client) : ISonarrInven
         return series;
     }
 
-    public async Task<SeriesScoringInput> GetInputAsync(
+    public async Task<SonarrSeriesInput> GetInputAsync(
         SonarrSeries series,
         DateTimeOffset now,
         CancellationToken cancellationToken = default)
@@ -103,7 +113,7 @@ public sealed class SonarrInventoryProvider(ISonarrClient client) : ISonarrInven
                 throw new InvalidOperationException(
                     "Sonarr summary indicates the returned episode/file inventory is incomplete.");
 
-            return input with
+            return new(input with
             {
                 InventoryComplete = true,
                 Files = uniqueFiles
@@ -118,7 +128,11 @@ public sealed class SonarrInventoryProvider(ISonarrClient client) : ISonarrInven
                             ? e.EpisodeFileId
                             : null))
                     .ToArray(),
-            };
+            },
+                new ArrStorageLocation(series.Path,
+                [
+                    .. uniqueFiles.Select(f => f.Path),
+                ]));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -126,14 +140,15 @@ public sealed class SonarrInventoryProvider(ISonarrClient client) : ISonarrInven
         }
         catch (Exception ex) when (TvSourceFailure.IsExpected(ex))
         {
-            return input with
-            {
-                SourceFindings =
-                [
-                    new("sonarr-series-incomplete",
-                        "Sonarr episode/file inventory is unavailable or inconsistent for this series."),
-                ],
-            };
+            return new(input with
+                {
+                    SourceFindings =
+                    [
+                        new("sonarr-series-incomplete",
+                            "Sonarr episode/file inventory is unavailable or inconsistent for this series."),
+                    ],
+                },
+                new ArrStorageLocation(series.Path, []));
         }
     }
 }

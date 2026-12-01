@@ -42,6 +42,10 @@ public sealed class EntitySafetyTests
         typeof(DeletionAuditEntity),
         typeof(DeletionAuditReasonEntity),
         typeof(DeletionAuditContributionEntity),
+        typeof(RankingSnapshotStorageAllocationEntity),
+        typeof(TvSnapshotStorageAllocationEntity),
+        typeof(RankingRunVolumeMeasurementEntity),
+        typeof(TvRunVolumeMeasurementEntity),
     ];
 
     public static IEnumerable<object[]> EntityTypeCases() =>

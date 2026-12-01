@@ -572,6 +572,121 @@ public sealed class TvWorkflowTests
             policy)).IsAvailable);
     }
 
+    [Fact]
+    public async Task VolumeModeRunPersistsOneAllocationPerSnapshotTheFingerprintAndAnInformationalFailure()
+    {
+        var stores = new TvMemoryStores();
+        var layout = VolumeModeLayouts.TwoVolumes();
+
+        var gatherer = new Gatherer
+        {
+            Result = new([TvTestData.Input(1), TvTestData.Input(2), TvTestData.Input(3)], [])
+            {
+                StorageLocations = new Dictionary<int, ArrStorageLocation>
+                {
+                    [1] = new("/remote/tv/Sample Series A", ["/remote/tv/Sample Series A/s01e01.mkv", null]),
+                    [2] = new("/remote/movies/Sample Series B", []),
+                },
+            },
+        };
+
+        var clock = new FrozenClock(TvTestData.Now);
+
+        var workflow = new TvRankingWorkflow(stores,
+            stores,
+            gatherer,
+            stores,
+            new TvRankingProgressTracker(),
+            clock,
+            new TvStorageRecommendationWorkflow(new Measurement(), stores, clock, layout),
+            new SeerrRequesterDirectory(),
+            layout);
+
+        await workflow.RunAsync();
+
+        var run = Assert.Single(stores.Runs);
+        Assert.Equal(RankingRunStatus.Completed, run.Status);
+        Assert.NotNull(run.StorageLayoutFingerprint);
+        Assert.Equal(layout.Fingerprint, run.StorageLayoutFingerprint);
+
+        Assert.Equal(new Dictionary<int, StorageAllocation>
+            {
+                [1] = VolumeModeLayouts.On("disk_b"),
+                [2] = VolumeModeLayouts.Not(StorageAllocationCode.Unmapped),
+                [3] = VolumeModeLayouts.Not(StorageAllocationCode.PathMissing),
+            },
+            stores.Allocations[run.RunId]);
+
+        var failure = Assert.Single(run.Failures);
+        Assert.Equal(StorageSourceNames.StorageAllocation, failure.Source);
+        Assert.Equal(SourceFailureSeverity.Informational, failure.Severity);
+        Assert.Equal("2 series could not be assigned to a storage volume.", failure.ErrorMessage);
+
+        // Volume mode still withholds every TV preview, so no series is selected, allocated or not.
+        Assert.Null(run.RecommendationItemCount);
+        Assert.Null(run.RecommendationTotalReclaimedBytes);
+        Assert.Null(run.StorageFreeBytes);
+    }
+
+    [Fact]
+    public async Task VolumeModeRunWithEverySeriesAllocatedRecordsNoAllocationFailure()
+    {
+        var stores = new TvMemoryStores();
+        var layout = VolumeModeLayouts.TwoVolumes();
+
+        var gatherer = new Gatherer
+        {
+            Result = new([TvTestData.Input(1)], [])
+            {
+                StorageLocations = new Dictionary<int, ArrStorageLocation>
+                {
+                    [1] = new("/remote/tv/Sample Series A", []),
+                },
+            },
+        };
+
+        var clock = new FrozenClock(TvTestData.Now);
+
+        await new TvRankingWorkflow(stores,
+                stores,
+                gatherer,
+                stores,
+                new TvRankingProgressTracker(),
+                clock,
+                new TvStorageRecommendationWorkflow(new Measurement(), stores, clock, layout),
+                new SeerrRequesterDirectory(),
+                layout)
+            .RunAsync();
+
+        var run = Assert.Single(stores.Runs);
+        Assert.Empty(run.Failures);
+        Assert.Equal(VolumeModeLayouts.On("disk_b"), stores.Allocations[run.RunId][1]);
+    }
+
+    [Fact]
+    public async Task LegacyRunStoresNoFingerprintAndNoAllocations()
+    {
+        var stores = new TvMemoryStores();
+
+        var gatherer = new Gatherer
+        {
+            Result = new([TvTestData.Input(1)], [])
+            {
+                StorageLocations = new Dictionary<int, ArrStorageLocation>
+                {
+                    [1] = new("/remote/elsewhere/Sample Series A", []),
+                },
+            },
+        };
+
+        await Workflow(stores, gatherer, new()).RunAsync();
+
+        var run = Assert.Single(stores.Runs);
+        Assert.Null(run.StorageLayoutFingerprint);
+        Assert.Empty(stores.Allocations);
+        Assert.Empty(run.Failures);
+    }
+
     private static TvStorageRecommendationWorkflow Storage(TvMemoryStores stores) =>
         new(new Measurement(), stores, new FrozenClock(TvTestData.Now));
 

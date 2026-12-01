@@ -15,7 +15,7 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261130134410_AddSourceFailureSeverity";
+    public override string LastMigrationId => "20261201000715_AddMultiVolumeStorage";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -315,6 +315,10 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.Property<long?>("StorageFreeBytes")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("StorageLayoutFingerprint")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
                 b.Property<long?>("StorageTotalBytes")
                     .HasColumnType("INTEGER");
 
@@ -357,6 +361,53 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("RunId");
 
                 b.ToTable("RankingRunSourceFailures");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.RankingRunVolumeMeasurementEntity", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTimeOffset?>("AsOfUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("FailureCategory")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("FreeBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("GroupName")
+                    .HasMaxLength(600)
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("RecommendationItemCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("RecommendationReclaimedBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("RunId")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("Status")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("TotalBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("VolumeName")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RunId", "VolumeName")
+                    .IsUnique();
+
+                b.ToTable("RankingRunVolumeMeasurements");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.RankingSnapshotEntity", b =>
@@ -434,6 +485,23 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("TmdbId");
 
                 b.ToTable("RankingSnapshots");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.RankingSnapshotStorageAllocationEntity", b =>
+            {
+                b.Property<Guid>("SnapshotId")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("Code")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("VolumeName")
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("SnapshotId");
+
+                b.ToTable("RankingSnapshotStorageAllocations");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.ScoreContributionEntity", b =>
@@ -918,6 +986,10 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.Property<long?>("StorageFreeBytes")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("StorageLayoutFingerprint")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
                 b.Property<long?>("StorageTotalBytes")
                     .HasColumnType("INTEGER");
 
@@ -958,6 +1030,53 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("RunId", "Position");
 
                 b.ToTable("TvRunFailures");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvRunVolumeMeasurementEntity", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTimeOffset?>("AsOfUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("FailureCategory")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("FreeBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("GroupName")
+                    .HasMaxLength(600)
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("RecommendationItemCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("RecommendationReclaimedBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("RunId")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("Status")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("TotalBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("VolumeName")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RunId", "VolumeName")
+                    .IsUnique();
+
+                b.ToTable("TvRunVolumeMeasurements");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSnapshotContributionEntity", b =>
@@ -1156,6 +1275,26 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("TvSnapshotFindings");
             });
 
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSnapshotStorageAllocationEntity", b =>
+            {
+                b.Property<Guid>("RunId")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("SonarrId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Code")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("VolumeName")
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("RunId", "SonarrId");
+
+                b.ToTable("TvSnapshotStorageAllocations");
+            });
+
         modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSnapshotTimestampEntity", b =>
             {
                 b.Property<Guid>("RunId")
@@ -1227,6 +1366,24 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Run");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.RankingRunVolumeMeasurementEntity", b =>
+            {
+                b.HasOne("Cleanarr.Persistence.Entities.RankingRunEntity", null)
+                    .WithMany()
+                    .HasForeignKey("RunId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.RankingSnapshotStorageAllocationEntity", b =>
+            {
+                b.HasOne("Cleanarr.Persistence.Entities.RankingSnapshotEntity", null)
+                    .WithOne()
+                    .HasForeignKey("Cleanarr.Persistence.Entities.RankingSnapshotStorageAllocationEntity", "SnapshotId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.ScoreContributionEntity", b =>
@@ -1337,6 +1494,16 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvRunVolumeMeasurementEntity", b =>
+            {
+                b.HasOne("Cleanarr.Persistence.Entities.TvRunEntity", null)
+                    .WithMany()
+                    .HasForeignKey("RunId")
+                    .HasPrincipalKey("Id")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSnapshotContributionEntity", b =>
             {
                 b.HasOne("Cleanarr.Persistence.Entities.TvSnapshotEntity", null)
@@ -1370,6 +1537,15 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Cleanarr.Persistence.Entities.TvSnapshotEntity", null)
                     .WithMany("Findings")
                     .HasForeignKey("RunId", "SonarrId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSnapshotStorageAllocationEntity", b =>
+            {
+                b.HasOne("Cleanarr.Persistence.Entities.TvSnapshotEntity", null)
+                    .WithOne()
+                    .HasForeignKey("Cleanarr.Persistence.Entities.TvSnapshotStorageAllocationEntity", "RunId", "SonarrId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

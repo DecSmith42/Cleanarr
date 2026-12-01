@@ -60,6 +60,21 @@ public static partial class RadarrMovieMapper
     }
 
     /// <summary>
+    ///     The movie folder and the embedded movie file's path, as Radarr reports them, for storage allocation. The
+    ///     folder decides the volume. A movie with no file reports no file path, and a null file path is kept as null,
+    ///     which the allocator ignores.
+    /// </summary>
+    public static ArrStorageLocation MapStorageLocation(RadarrMovie movie)
+    {
+        ArgumentNullException.ThrowIfNull(movie);
+
+        return new(movie.Path,
+            movie.MovieFile is { } file
+                ? [file.Path]
+                : []);
+    }
+
+    /// <summary>
     ///     The later of when the Radarr record was created and when its current file was imported, so a movie
     ///     monitored for years but downloaded yesterday still gets the recently-added grace period. Either date
     ///     being unknown, including a reported file without file details, makes the result unknown rather than

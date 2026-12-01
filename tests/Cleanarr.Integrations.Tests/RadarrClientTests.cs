@@ -84,6 +84,32 @@ public sealed class RadarrClientTests
     }
 
     [Fact]
+    public async Task GetMoviesAsync_ParsesTheMovieFolderAndTheEmbeddedFilePath_WithOrWithoutIt()
+    {
+        var handler = SnapshotHttpMessageHandler.Returning("""
+                                                            [{ "title": "Sample Film A", "id": 3, "tmdbId": 30, "hasFile": true,
+                                                               "path": "/remote/movies/Sample Film A (2001)",
+                                                               "rootFolderPath": "/remote/movies/",
+                                                               "movieFile": { "size": 1000, "relativePath": "a.mkv",
+                                                                 "path": "/remote/movies/Sample Film A (2001)/a.mkv" } },
+                                                             { "title": "Sample Film B", "id": 4, "tmdbId": 40, "hasFile": true,
+                                                               "path": "/remote/movies/Sample Film B (2002)",
+                                                               "movieFile": { "size": 1000, "relativePath": "b.mkv" } }]
+                                                            """);
+
+        await using var provider = CreateProvider(handler);
+
+        var movies = await provider
+            .GetRequiredService<IRadarrClient>()
+            .GetMoviesAsync();
+
+        Assert.Equal("/remote/movies/Sample Film A (2001)", movies[0].Path);
+        Assert.Equal("/remote/movies/Sample Film A (2001)/a.mkv", movies[0].MovieFile!.Path);
+        Assert.Equal("/remote/movies/Sample Film B (2002)", movies[1].Path);
+        Assert.Null(movies[1].MovieFile!.Path);
+    }
+
+    [Fact]
     public async Task GetImportListMoviesAsync_DeserializesAndSendsExpectedRequest()
     {
         const string json = """

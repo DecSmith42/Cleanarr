@@ -86,5 +86,11 @@ public sealed record RankingRunRecord
 
     public long? RecommendationTotalReclaimedBytes { get; init; }
 
+    /// <summary>
+    ///     The storage layout fingerprint the run ranked under, set when the run starts; null in legacy mode and for runs
+    ///     made before fingerprints existed.
+    /// </summary>
+    public string? StorageLayoutFingerprint { get; init; }
+
     public required IReadOnlyList<RankingRunSourceFailure> Failures { get; init; }
 }

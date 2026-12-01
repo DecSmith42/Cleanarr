@@ -171,6 +171,7 @@ public sealed class RankingInputGatherer(
                 Input = input,
                 SourceDataTimestamps = sourceDataTimestamps,
                 LatestRequester = requestIndex?.MovieLatestRequester(identity.TmdbId),
+                StorageLocation = RadarrMovieMapper.MapStorageLocation(movie),
             });
         }
 
@@ -357,7 +358,6 @@ public sealed class RankingInputGatherer(
         public const string RadarrImportLists = "Radarr import lists";
         public const string Tautulli = "Tautulli";
         public const string Tmdb = "Tmdb";
-        public const string Storage = "Storage";
 
         /// <summary>The Seerr failure source and the <c>"Seerr"</c> source-timestamp key.</summary>
         public const string Seerr = SeerrRequestFailures.Source;

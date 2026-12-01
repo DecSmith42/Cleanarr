@@ -1,4 +1,5 @@
 using Cleanarr.Application.Television;
+using Cleanarr.Domain.Storage;
 
 namespace Cleanarr.Persistence.Repositories;
 
@@ -21,6 +22,7 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
             Id = run.RunId,
             StartedUtc = run.StartedUtc,
             PolicyVersion = run.PolicyVersion,
+            StorageLayoutFingerprint = run.StorageLayoutFingerprint,
         };
 
         ApplyRun(entity, run);
@@ -31,9 +33,16 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
             .ConfigureAwait(false);
     }
 
+    public Task CompleteRunAsync(
+        RankingRunRecord run,
+        IReadOnlyList<TvRankingItem> snapshots,
+        CancellationToken cancellationToken = default) =>
+        CompleteRunAsync(run, snapshots, null, cancellationToken);
+
     public async Task CompleteRunAsync(
         RankingRunRecord run,
         IReadOnlyList<TvRankingItem> snapshots,
+        IReadOnlyDictionary<int, StorageAllocation>? allocations,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(run);
@@ -50,6 +59,13 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
                 .Count() !=
             snapshots.Count)
             throw new ArgumentException("A TV run can contain only one snapshot per Sonarr series.", nameof(snapshots));
+
+        if (allocations is not null)
+            StorageAllocationCodes.EnsureMatches(allocations,
+                snapshots
+                    .Select(s => s.SonarrId)
+                    .ToArray(),
+                nameof(allocations));
 
         await using var db = await factory
             .CreateDbContextAsync(cancellationToken)
@@ -71,6 +87,20 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
 
         ApplyRun(entity, run);
         db.AddRange(snapshots.Select((s, position) => ToEntity(run.RunId, s, position)));
+
+        if (allocations is not null)
+            db.AddRange(snapshots.Select(s =>
+            {
+                var (code, volumeName) = StorageAllocationCodes.ToStored(allocations[s.SonarrId]);
+
+                return new TvSnapshotStorageAllocationEntity
+                {
+                    RunId = run.RunId,
+                    SonarrId = s.SonarrId,
+                    Code = code,
+                    VolumeName = volumeName,
+                };
+            }));
 
         await db
             .SaveChangesAsync(cancellationToken)
@@ -132,6 +162,30 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
         CancellationToken cancellationToken = default) =>
         (await GetCompletedSnapshotsAsync(runId, sonarrId, cancellationToken)
             .ConfigureAwait(false)).SingleOrDefault();
+
+    public async Task<IReadOnlyDictionary<int, StorageAllocation>> GetAllocationsAsync(
+        Guid runId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!await db
+                .Set<TvRunEntity>()
+                .AnyAsync(r => r.Id == runId && r.Status == nameof(RankingRunStatus.Completed), cancellationToken)
+                .ConfigureAwait(false))
+            return new Dictionary<int, StorageAllocation>();
+
+        var rows = await db
+            .Set<TvSnapshotStorageAllocationEntity>()
+            .AsNoTracking()
+            .Where(a => a.RunId == runId)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return rows.ToDictionary(a => a.SonarrId, a => StorageAllocationCodes.Read(a.Code, a.VolumeName));
+    }
 
     private async Task<IReadOnlyList<TvRankingItem>> GetCompletedSnapshotsAsync(
         Guid runId,
@@ -205,6 +259,7 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
                 StorageAsOfUtc = entity.StorageAsOfUtc,
                 RecommendationItemCount = entity.RecommendationItemCount,
                 RecommendationTotalReclaimedBytes = entity.RecommendationTotalReclaimedBytes,
+                StorageLayoutFingerprint = entity.StorageLayoutFingerprint,
                 Failures = entity
                     .Failures
                     .OrderBy(f => f.Position)
@@ -243,6 +298,9 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
 
         if (entity.PolicyVersion != run.PolicyVersion || entity.StartedUtc != run.StartedUtc)
             throw new InvalidOperationException("A TV run's policy and start time cannot be changed.");
+
+        if (!string.Equals(entity.StorageLayoutFingerprint, run.StorageLayoutFingerprint, StringComparison.Ordinal))
+            throw new InvalidOperationException("A TV run's storage layout fingerprint cannot be changed.");
 
         return entity;
     }
