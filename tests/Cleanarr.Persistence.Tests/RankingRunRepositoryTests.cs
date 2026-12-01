@@ -85,6 +85,77 @@ public sealed class RankingRunRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task GetLatestCompletedAsync_SkipsNewerRunningAndFailedRunsAndKeepsFailureSeverities()
+    {
+        var repository = CreateRepository();
+        var started = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        var olderCompleted = await repository.StartRunAsync(1, started);
+        await repository.CompleteRunAsync(olderCompleted, started.AddMinutes(1), 1, 2, started, 0, 0);
+
+        var completed = await repository.StartRunAsync(2, started.AddHours(1));
+
+        await repository.CompleteRunAsync(completed,
+            started.AddHours(1).AddMinutes(5),
+            500,
+            1_000,
+            started.AddHours(1),
+            1,
+            100,
+            [
+                new()
+                {
+                    Source = "Seerr",
+                    ErrorMessage = "Unreachable",
+                    OccurredUtc = started.AddHours(1),
+                    Severity = SourceFailureSeverity.Informational,
+                },
+                new()
+                {
+                    Source = "Tmdb",
+                    ErrorMessage = "Unreachable",
+                    OccurredUtc = started.AddHours(1),
+                    Severity = SourceFailureSeverity.Blocking,
+                },
+            ]);
+
+        var failed = await repository.StartRunAsync(3, started.AddHours(2));
+        await repository.FailRunAsync(failed, started.AddHours(2).AddMinutes(1), []);
+        await repository.StartRunAsync(4, started.AddHours(3));
+
+        var latest = await repository.GetLatestCompletedAsync();
+
+        Assert.NotNull(latest);
+        Assert.Equal(completed, latest.RunId);
+        Assert.Equal(RankingRunStatus.Completed, latest.Status);
+        Assert.Equal(2, latest.PolicyVersion);
+
+        Assert.Equal([("Seerr", SourceFailureSeverity.Informational), ("Tmdb", SourceFailureSeverity.Blocking)],
+            latest
+                .Failures
+                .OrderBy(f => f.Source, StringComparer.Ordinal)
+                .Select(f => (f.Source, f.Severity)));
+
+        // The latest of any status is still the running one.
+        Assert.Equal(RankingRunStatus.Running, (await repository.GetLatestAsync())!.Status);
+    }
+
+    [Fact]
+    public async Task GetLatestCompletedAsync_WhenNoRunCompleted_ReturnsNull()
+    {
+        var repository = CreateRepository();
+        var started = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        Assert.Null(await repository.GetLatestCompletedAsync());
+
+        var failed = await repository.StartRunAsync(1, started);
+        await repository.FailRunAsync(failed, started.AddMinutes(1), []);
+        await repository.StartRunAsync(2, started.AddHours(1));
+
+        Assert.Null(await repository.GetLatestCompletedAsync());
+    }
+
+    [Fact]
     public async Task CompleteRunAsync_WhenRunDoesNotExist_Throws()
     {
         var repository = CreateRepository();

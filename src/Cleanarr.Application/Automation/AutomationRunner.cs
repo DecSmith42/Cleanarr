@@ -415,8 +415,10 @@ internal sealed class AutomationRunner
                 }
             }
 
-            // Step 12: the end. Items the run did not reach are NotAttempted.
-            var reason = stopReason ?? (recorded == items.Count
+            // Step 12: the end. Items the run did not reach are NotAttempted. A plan cut at the projected target whose
+            // projection fell short (an item was refused) processed every item, so it is exhausted, not projected: a
+            // projection that reached the target has already set the stop reason above.
+            var reason = stopReason ?? (recorded == items.Count && plan.EndReason != AutomationStopReason.TargetProjected
                 ? plan.EndReason
                 : AutomationStopReason.PlanExhausted);
 

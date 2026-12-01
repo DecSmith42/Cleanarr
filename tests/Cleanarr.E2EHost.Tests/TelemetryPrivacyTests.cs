@@ -1,11 +1,13 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
+using Cleanarr.Application.Automation;
 using Cleanarr.Application.Deletion;
 using Cleanarr.Application.Protection;
 using Cleanarr.Application.Radarr;
 using Cleanarr.Application.Settings;
 using Cleanarr.Application.Television;
 using Cleanarr.Authentication;
+using Cleanarr.Domain.Automation;
 using Cleanarr.Domain.Time;
 using Cleanarr.E2EHost.Fakes;
 using Cleanarr.E2EHost.Scenarios;
@@ -120,6 +122,115 @@ public sealed class TelemetryPrivacyTests
 
         Assert.DoesNotContain("X-Api-Key", everything, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Seerr:ApiKey", everything, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    ///     Design 08 section 16.5: automation dry-runs of both libraries emit the <c>cleanarr.automation.run</c> span and
+    ///     the <c>cleanarr.automation.*</c> metrics, and none of their spans, metrics or log lines carries a title.
+    /// </summary>
+    [Fact]
+    public async Task AutomationDryRuns_EmitNoTitlesInSpansMetricsOrLogs()
+    {
+        var captured = new ConcurrentQueue<string>();
+
+        using var activityListener = new ActivityListener
+        {
+            ShouldListenTo = _ => true,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => captured.Enqueue(DescribeActivity(activity)),
+        };
+
+        ActivitySource.AddActivityListener(activityListener);
+
+        using var meterListener = new MeterListener
+        {
+            InstrumentPublished = (instrument, listener) => listener.EnableMeasurementEvents(instrument),
+        };
+
+        meterListener.SetMeasurementEventCallback<long>((instrument, _, tags, _) =>
+            captured.Enqueue(DescribeMeasurement(instrument, tags)));
+
+        meterListener.Start();
+
+        var logs = new CapturingLoggerProvider();
+
+        await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated,
+            new E2EHostOptions
+            {
+                LoggerProvider = logs,
+            });
+
+        await using var scope = CreateSignedInScope(host);
+
+        // Fresh rankings of both libraries, after the seeded run's frozen instant.
+        Assert
+            .IsType<ScenarioClock>(host.Services.GetRequiredService<IClock>())
+            .Advance(TimeSpan.FromMinutes(1));
+
+        var scheduler = host.Services.GetRequiredService<IRankingScheduler>();
+        await scheduler.TriggerManualRunAsync(RankingMediaKind.Movies);
+        await scheduler.TriggerManualRunAsync(RankingMediaKind.Television);
+
+        var settings = scope.ServiceProvider.GetRequiredService<IAutomationSettingsService>();
+        var automation = host.Services.GetRequiredService<IAutomationScheduler>();
+        var outcomes = new List<AutomationRunOutcome>();
+
+        foreach (var library in Enum.GetValues<AutomationLibrary>())
+        {
+            var view = await settings.GetAsync(library);
+
+            await settings.SaveAsync(library,
+                new()
+                {
+                    Mode = AutomationMode.DryRun,
+                    Limits = new()
+                    {
+                        MaxItemsPerRun = AutomationLimits.MaximumItemsPerRun,
+                        MaxBytesPerRun = AutomationLimits.MaximumBytesPerRun,
+                    },
+                    TargetFreeBytes = view.RankingFreeSpaceBufferBytes,
+                });
+
+            outcomes.Add(await automation.TriggerAutomationDryRunAsync(library));
+        }
+
+        meterListener.RecordObservableInstruments();
+
+        var titles = (await scope
+                .ServiceProvider
+                .GetRequiredService<IRankingQueryService>()
+                .GetOverviewAsync())
+            .Snapshots
+            .Select(snapshot => snapshot.MovieTitle)
+            .Concat((await scope
+                    .ServiceProvider
+                    .GetRequiredService<ITvRankingQueryService>()
+                    .GetOverviewAsync())
+                .Snapshots
+                .Select(snapshot => snapshot.Title))
+            .OfType<string>()
+            .Where(title => title.Length > 0)
+            .ToList();
+
+        // Negative assertions over an empty capture would prove nothing.
+        Assert.NotEmpty(titles);
+        Assert.All(outcomes, outcome => Assert.NotNull(outcome.RunId));
+        Assert.Contains(outcomes, outcome => outcome.Status is AutomationRunStatus.Completed or AutomationRunStatus.Stopped);
+
+        var automationLines = captured
+            .Where(line => line.Contains("cleanarr.automation", StringComparison.Ordinal))
+            .Concat(logs.Lines.Where(line => line.Contains("Automation", StringComparison.Ordinal)))
+            .ToList();
+
+        Assert.Contains(automationLines, line => line.StartsWith("span cleanarr.automation.run", StringComparison.Ordinal));
+        Assert.Contains(automationLines, line => line.StartsWith("metric cleanarr.automation.runs.started", StringComparison.Ordinal));
+        Assert.Contains(automationLines, line => line.StartsWith("metric cleanarr.automation.items", StringComparison.Ordinal));
+        Assert.Contains(automationLines, line => line.StartsWith("metric cleanarr.automation.bytes.expected", StringComparison.Ordinal));
+
+        var everything = string.Join('\n', automationLines);
+
+        foreach (var title in titles)
+            Assert.DoesNotContain(title, everything, StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task EnableBothRequestRulesAsync(AsyncServiceScope scope)

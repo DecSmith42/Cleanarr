@@ -259,6 +259,26 @@ public sealed class AutomationRunRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task RecordSkippedAsync_ByteLimitNotSet_RoundTripsThroughGetRecent()
+    {
+        var start = Start(mode: AutomationMode.DryRun) with
+        {
+            Trigger = AutomationRunTrigger.ManualDryRun,
+            MaxBytesPerRun = null,
+        };
+
+        var id = await Repository.RecordSkippedAsync(start, AutomationSkipReason.ByteLimitNotSet);
+
+        var run = Assert.Single(await Repository.GetRecentAsync(10));
+
+        Assert.Equal(id, run.Id);
+        Assert.Equal(AutomationRunStatus.Skipped, run.Status);
+        Assert.Equal(AutomationSkipReason.ByteLimitNotSet, run.SkipReason);
+        Assert.Null(run.SkipDetail);
+        Assert.Null(run.MaxBytesPerRun);
+    }
+
+    [Fact]
     public async Task RecordSkippedAsync_DetailOverFiveHundredCharacters_Throws()
     {
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>

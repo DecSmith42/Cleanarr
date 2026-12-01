@@ -186,6 +186,48 @@ public sealed class StorageRecommendationWorkflowTests
     }
 
     [Fact]
+    public async Task RecommendAsync_LegacyAvailableSet_CarriesTheMeasurementTotalAndAsOfTime()
+    {
+        // Automation checks the preview's own measurement (design 08 section 8.2 step 8).
+        var measurement = new StorageMeasurement
+        {
+            FreeBytes = 250,
+            TotalBytes = 1_000,
+            AsOfUtc = Now.AddMinutes(-5),
+        };
+
+        var workflow = new StorageRecommendationWorkflow(new FakeMeasurementProvider(measurement),
+            new FakeSnapshotStore([CreateSnapshot()]),
+            new FakePolicyProvider(CreatePolicy()),
+            new FakeProtectionRuleStore([]),
+            new StorageRecommendationSelector(),
+            new FrozenClock(Now));
+
+        var outcome = await workflow.RecommendAsync();
+
+        Assert.Equal(StorageMeasurementStatus.Available, outcome.MeasurementStatus);
+        Assert.NotNull(outcome.Recommendations);
+        Assert.Equal(250, outcome.Recommendations.CurrentFreeBytes);
+        Assert.Equal(1_000, outcome.Recommendations.StorageTotalBytes);
+        Assert.Equal(Now.AddMinutes(-5), outcome.Recommendations.StorageAsOfUtc);
+    }
+
+    [Fact]
+    public void StorageRecommendationSet_WithoutAMeasurement_HasNoTotalOrAsOfTime()
+    {
+        var set = new StorageRecommendationSet
+        {
+            GeneratedAtUtc = Now,
+            CurrentFreeBytes = 250,
+            FreeSpaceBufferBytes = 1_000,
+            Items = [],
+        };
+
+        Assert.Null(set.StorageTotalBytes);
+        Assert.Null(set.StorageAsOfUtc);
+    }
+
+    [Fact]
     public async Task RecommendAsync_WithProvidedSnapshots_DoesNotQuerySnapshotStore()
     {
         var measurement = new StorageMeasurement
