@@ -67,6 +67,11 @@ public sealed class DeletionAuditor
         ArgumentNullException.ThrowIfNull(revalidateAsync);
         ArgumentNullException.ThrowIfNull(deleteAsync);
 
+        // The manual path passes the session gate; an automated attempt must never use it, or claim to be manual.
+        if (audit.Trigger == DeletionTrigger.Automated || audit.AutomationRunId is not null)
+            throw new ArgumentException("An automated deletion attempt cannot use the manual deletion path.",
+                nameof(audit));
+
         var id = Guid.NewGuid();
         var attemptedUtc = _clock.UtcNow;
         IAsyncDisposable targetLock;

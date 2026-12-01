@@ -35,6 +35,12 @@ public sealed class DeletionAuditEntity
 
     public int? RevalidationPolicyVersion { get; set; }
 
+    /// <summary>Set only for an automated attempt; null on every row written before automation existed.</summary>
+    public Guid? AutomationRunId { get; set; }
+
+    /// <summary>Set only for an automated attempt.</summary>
+    public int? AutomationPolicyVersion { get; set; }
+
     public string Outcome { get; set; } = string.Empty;
 
     public bool DeleteRequestSent { get; set; }

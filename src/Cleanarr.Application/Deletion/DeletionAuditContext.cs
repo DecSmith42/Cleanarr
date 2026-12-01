@@ -5,14 +5,54 @@ namespace Cleanarr.Application.Deletion;
 ///     revalidation fills in the title, ranking snapshot, and current policy version as it loads them, so an attempt
 ///     that stops early is still audited with whatever was known.
 /// </summary>
-public sealed class DeletionAuditContext(DeletionMediaKind mediaKind, int managerId, DeletionTrigger trigger)
+public sealed class DeletionAuditContext
 {
-    public DeletionMediaKind MediaKind { get; } = mediaKind;
+    /// <summary>A context for a manual attempt. <see cref="DeletionTrigger.Automated" /> is refused.</summary>
+    public DeletionAuditContext(DeletionMediaKind mediaKind, int managerId, DeletionTrigger trigger)
+    {
+        if (!Enum.IsDefined(trigger))
+            throw new ArgumentOutOfRangeException(nameof(trigger), trigger, "Unknown deletion trigger.");
+
+        if (trigger == DeletionTrigger.Automated)
+            throw new ArgumentException("Only an automation run can record an automated deletion attempt.",
+                nameof(trigger));
+
+        MediaKind = mediaKind;
+        ManagerId = managerId;
+        Trigger = trigger;
+    }
+
+    /// <summary>A context for an automated attempt, pinned to its run and automation policy version.</summary>
+    internal DeletionAuditContext(
+        DeletionMediaKind mediaKind,
+        int managerId,
+        Guid automationRunId,
+        int automationPolicyVersion)
+    {
+        if (automationRunId == Guid.Empty)
+            throw new ArgumentException("An automation run ID is required.", nameof(automationRunId));
+
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(automationPolicyVersion);
+
+        MediaKind = mediaKind;
+        ManagerId = managerId;
+        Trigger = DeletionTrigger.Automated;
+        AutomationRunId = automationRunId;
+        AutomationPolicyVersion = automationPolicyVersion;
+    }
+
+    public DeletionMediaKind MediaKind { get; }
 
     /// <summary>The Radarr movie ID or Sonarr series ID the DELETE request targets.</summary>
-    public int ManagerId { get; } = managerId;
+    public int ManagerId { get; }
 
-    public DeletionTrigger Trigger { get; } = trigger;
+    public DeletionTrigger Trigger { get; }
+
+    /// <summary>The automation run that made the attempt; set only for an automated attempt.</summary>
+    public Guid? AutomationRunId { get; }
+
+    /// <summary>The automation policy version the run was pinned to; set only for an automated attempt.</summary>
+    public int? AutomationPolicyVersion { get; }
 
     public int? TmdbId { get; init; }
 
@@ -37,6 +77,8 @@ public sealed class DeletionAuditContext(DeletionMediaKind mediaKind, int manage
             AttemptedUtc = attemptedUtc,
             Ranking = Ranking,
             RevalidationPolicyVersion = RevalidationPolicyVersion,
+            AutomationRunId = AutomationRunId,
+            AutomationPolicyVersion = AutomationPolicyVersion,
             Outcome = outcome,
         };
 }

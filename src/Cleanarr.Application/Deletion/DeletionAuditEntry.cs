@@ -6,7 +6,7 @@ public enum DeletionMediaKind
     Series,
 }
 
-/// <summary>The explicitly confirmed ranking-page action that requested a deletion.</summary>
+/// <summary>What requested a deletion.</summary>
 public enum DeletionTrigger
 {
     /// <summary>The delete button on a single ranking row.</summary>
@@ -14,6 +14,13 @@ public enum DeletionTrigger
 
     /// <summary>"Delete recommendations" through a selected rank.</summary>
     Bulk,
+
+    /// <summary>
+    ///     A scheduled automation run under an Execute-mode automation policy. The public delete methods and
+    ///     <see cref="DeletionAuditor.ExecuteAsync" /> refuse it: only the automation runner may record it, and no
+    ///     version of Cleanarr has that runner yet.
+    /// </summary>
+    Automated,
 }
 
 public enum DeletionAuditOutcome
@@ -123,6 +130,14 @@ public sealed record DeletionAuditEntry
     /// <summary>The current policy version execution-time revalidation evaluated, when it was loaded.</summary>
     public int? RevalidationPolicyVersion { get; init; }
 
+    /// <summary>The automation run that made the attempt; null unless <see cref="Trigger" /> is Automated.</summary>
+    public Guid? AutomationRunId { get; init; }
+
+    /// <summary>
+    ///     The automation policy version the run was pinned to; null unless <see cref="Trigger" /> is Automated.
+    /// </summary>
+    public int? AutomationPolicyVersion { get; init; }
+
     public required DeletionAuditOutcome Outcome { get; init; }
 
     /// <summary>
@@ -137,4 +152,7 @@ public sealed record DeletionAuditEntry
     ///     The revalidation vetoes when <see cref="Outcome" /> is <see cref="DeletionAuditOutcome.Refused" />.
     /// </summary>
     public IReadOnlyList<string> RefusalReasons { get; init; } = [];
+
+    /// <summary>The admin's review of an unresolved attempt; null when it has none. Reading only.</summary>
+    public DeletionAuditReview? Review { get; init; }
 }

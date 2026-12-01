@@ -1,0 +1,108 @@
+@implements IDisposable
+@inject IDeletionReviewService ReviewService
+@inject NavigationManager Navigation
+@inject ILogger<NeedsReviewBanner> Logger
+
+@* Reads the audit trail only, never Radarr or Sonarr, so it is cheap enough to run on every navigation. *@
+@if (_count > 0)
+{
+    <MudAlert Severity="Severity.Warning"
+              Variant="Variant.Outlined"
+              Class="mb-6"
+              data-testid="needs-review-banner">
+        @(_count == 1
+            ? "1 deletion attempt needs review."
+            : $"{_count} deletion attempts need review.")
+        <MudLink Href="/deletions#needs-review"
+                 Typo="Typo.body2"
+                 Class="ml-1"
+                 Style="white-space: nowrap"
+                 Underline="Underline.Always">
+            Review them
+        </MudLink>
+    </MudAlert>
+}
+else if (_checkFailed)
+{
+    <MudAlert Severity="Severity.Normal"
+              Variant="Variant.Text"
+              Dense="true"
+              Class="mb-6"
+              data-testid="needs-review-banner-unavailable">
+        Could not check for deletion attempts that need review.
+    </MudAlert>
+}
+
+@code
+{
+    private readonly CancellationTokenSource _lifetime = new();
+    private int _count;
+    private bool _checkFailed;
+    private int _version;
+    private bool _disposed;
+
+    [CascadingParameter]
+    public NeedsReviewRefresh? Refresh { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        // The layout stays in the circuit across in-app navigation, so this runs once per circuit and every later
+        // navigation refreshes through LocationChanged. Prerendering does not query: the circuit does it at once.
+        if (!RendererInfo.IsInteractive)
+            return;
+
+        Navigation.LocationChanged += OnLocationChanged;
+        Refresh?.Attach(RefreshAsync);
+
+        await RefreshAsync();
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) =>
+        _ = InvokeAsync(RefreshAsync);
+
+    /// <summary>
+    ///     Reads the unresolved set. Never throws: a failure shows a neutral notice and logs the type only.
+    /// </summary>
+    private async Task RefreshAsync()
+    {
+        if (_disposed)
+            return;
+
+        var version = ++_version;
+        int? count;
+
+        try
+        {
+            var entries = await ReviewService.GetUnresolvedAsync(null, _lifetime.Token);
+            count = entries.Count;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Could not read the deletion attempts that need review ({ExceptionType}).",
+                ex.GetType().Name);
+
+            count = null;
+        }
+
+        // A newer refresh started while this one waited, so its result is the current one.
+        if (_disposed || version != _version)
+            return;
+
+        _count = count ?? 0;
+        _checkFailed = count is null;
+        StateHasChanged();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Navigation.LocationChanged -= OnLocationChanged;
+        Refresh?.Detach(RefreshAsync);
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

@@ -385,11 +385,64 @@ public sealed class DeletionAuditorTests
         Assert.False(entry.DeleteRequestSent);
     }
 
-    private DeletionAuditor Auditor(IDeletionSessionGate? gate = null) =>
+    [Fact]
+    public async Task ExecuteAsync_AutomatedContext_ThrowsBeforeTakingTheLockOrDoingAnything()
+    {
+        // The target's lock is already held with a short wait: taking it would end in a busy refusal instead.
+        var locks = new DeletionTargetLocks(TimeSpan.FromMilliseconds(50));
+        var live = new LiveDeletionAttempts();
+
+        await using var held = await locks.AcquireAsync(DeletionTargetKey.For(DeletionMediaKind.Movie, 42),
+            CancellationToken.None);
+
+        var revalidations = 0;
+        var gateCalls = 0;
+
+        var thrown = await Assert.ThrowsAsync<ArgumentException>(() =>
+            Auditor(new CallbackGate(() => gateCalls++), locks, live)
+                .ExecuteAsync(new(DeletionMediaKind.Movie, 42, Guid.NewGuid(), 3),
+                    () =>
+                    {
+                        revalidations++;
+
+                        return Task.CompletedTask;
+                    },
+                    DeleteAsync,
+                    CancellationToken.None));
+
+        Assert.Equal("audit", thrown.ParamName);
+        Assert.Equal(0, revalidations);
+        Assert.Equal(0, gateCalls);
+        Assert.Equal(0, _deleteRequests);
+        Assert.Empty(_store.Entries);
+        Assert.Empty(live.Snapshot());
+        Assert.Equal(1, locks.TrackedTargetCount);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_AutomatedContextOnAnotherTarget_StillThrowsAndAuditsNothing()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() => Auditor()
+            .ExecuteAsync(new(DeletionMediaKind.Series, 7, Guid.NewGuid(), 1)
+                {
+                    TvdbId = 101,
+                },
+                Pass,
+                DeleteAsync,
+                CancellationToken.None));
+
+        Assert.Equal(0, _deleteRequests);
+        Assert.Empty(_store.Entries);
+    }
+
+    private DeletionAuditor Auditor(
+        IDeletionSessionGate? gate = null,
+        DeletionTargetLocks? locks = null,
+        LiveDeletionAttempts? live = null) =>
         new(_store,
             gate ?? new AllowingDeletionSessionGate(),
-            new DeletionTargetLocks(),
-            new LiveDeletionAttempts(),
+            locks ?? new DeletionTargetLocks(),
+            live ?? new LiveDeletionAttempts(),
             new FrozenClock(Now),
             NullLogger<DeletionAuditor>.Instance);
 
