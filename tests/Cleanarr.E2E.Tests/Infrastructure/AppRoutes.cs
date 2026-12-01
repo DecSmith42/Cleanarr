@@ -23,7 +23,7 @@ public static class AppRoutes
     public const string TvRanking = "/ranking/tv";
     public const string TvRankingSettings = "/ranking/tv/settings";
 
-    /// <summary>The read-only deletion audit trail.</summary>
+    /// <summary>The deletion audit trail and its Needs review section.</summary>
     public const string DeletionHistory = "/deletions";
 
     /// <summary>An intentionally unknown route, used to exercise the not-found experience.</summary>

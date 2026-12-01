@@ -11,14 +11,222 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Cleanarr.Persistence.Migrations;
 
 [DbContext(typeof(CleanarrDbContext))]
-[Migration("20261201104749_AddSeasonRanking")]
-partial class _20261201104749_AddSeasonRanking
+[Migration("20261201122041_AddAutomatedCleanup")]
+partial class _20261201122041_AddAutomatedCleanup
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
         modelBuilder.HasAnnotation("ProductVersion", "11.0.0");
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationControlEventEntity", b =>
+            {
+                b.Property<long>("Sequence")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTimeOffset>("ChangedUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Paused")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Sequence");
+
+                b.ToTable("AutomationControlEvents");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunEntity", b =>
+            {
+                b.Property<long>("Sequence")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("AutomationPolicyVersion")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTimeOffset?>("CompletedUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("EndFreeBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("ExpectedBytesDeleted")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("Id")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("ItemsDeleted")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ItemsPlanned")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Library")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("MaxBytesPerRun")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("MaxItemsPerRun")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Mode")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("RankingPolicyVersion")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid?>("RankingRunId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SkipDetail")
+                    .HasMaxLength(500)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SkipReason")
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("StartFreeBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTimeOffset?>("StartMeasuredUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("StartTotalBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("StartedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("StopReason")
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("TargetFreeBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Trigger")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Warnings")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Sequence");
+
+                b.HasIndex("Status");
+
+                b.HasIndex("Library", "Mode", "StartedUtc");
+
+                b.ToTable("AutomationRuns");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunItemEntity", b =>
+            {
+                b.Property<Guid>("RunId")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("Position")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("CumulativeExpectedBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid?>("DeletionAuditId")
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("ExpectedBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("FreeBytesAfter")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ManagerId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("MediaKind")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Outcome")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("ProjectedFreeBytesAfter")
+                    .HasColumnType("INTEGER");
+
+                b.Property<double>("RankingScore")
+                    .HasColumnType("REAL");
+
+                b.Property<DateTimeOffset>("RecordedUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Title")
+                    .HasMaxLength(500)
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("TmdbId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("TvdbId")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("RunId", "Position");
+
+                b.ToTable("AutomationRunItems");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunItemReasonEntity", b =>
+            {
+                b.Property<Guid>("RunId")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("Position")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Index")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Reason")
+                    .IsRequired()
+                    .HasMaxLength(2000)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("RunId", "Position", "Index");
+
+                b.ToTable("AutomationRunItemReasons");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunReviewEntity", b =>
+            {
+                b.Property<Guid>("RunId")
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTimeOffset>("AcknowledgedUtc")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("RunId");
+
+                b.ToTable("AutomationRunReviews");
+            });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditContributionEntity", b =>
             {
@@ -60,6 +268,12 @@ partial class _20261201104749_AddSeasonRanking
 
                 b.Property<long>("AttemptedUtc")
                     .HasColumnType("INTEGER");
+
+                b.Property<int?>("AutomationPolicyVersion")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid?>("AutomationRunId")
+                    .HasColumnType("TEXT");
 
                 b.Property<DateTimeOffset?>("CompletedUtc")
                     .HasColumnType("TEXT");
@@ -118,6 +332,12 @@ partial class _20261201104749_AddSeasonRanking
 
                 b.HasIndex("AttemptedUtc");
 
+                b.HasIndex("MediaKind", "TmdbId");
+
+                b.HasIndex("MediaKind", "TvdbId");
+
+                b.HasIndex("Outcome", "DeleteRequestSent", "MediaKind");
+
                 b.ToTable("DeletionAudits");
             });
 
@@ -137,6 +357,25 @@ partial class _20261201104749_AddSeasonRanking
                 b.HasKey("AuditId", "Position");
 
                 b.ToTable("DeletionAuditReasons");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditReviewEntity", b =>
+            {
+                b.Property<Guid>("AuditId")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Resolution")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTimeOffset>("ReviewedUtc")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("AuditId");
+
+                b.ToTable("DeletionAuditReviews");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.EligibilityFindingEntity", b =>
@@ -163,6 +402,40 @@ partial class _20261201104749_AddSeasonRanking
                 b.HasIndex("SnapshotId");
 
                 b.ToTable("RankingSnapshotEligibilityFindings");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.MovieAutomationPolicyEntity", b =>
+            {
+                b.Property<int>("Version")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ApprovedRankingPolicyVersion")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTimeOffset>("CreatedUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("MaxBytesPerRun")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("MaxItemsPerRun")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("MinimumGapTicks")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Mode")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("TargetFreeBytes")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Version");
+
+                b.ToTable("MovieAutomationPolicies");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.MovieIdentityMappingEntity", b =>
@@ -720,6 +993,40 @@ partial class _20261201104749_AddSeasonRanking
                 b.ToTable("TmdbMovieProductionCompanies");
             });
 
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvAutomationPolicyEntity", b =>
+            {
+                b.Property<int>("Version")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ApprovedRankingPolicyVersion")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTimeOffset>("CreatedUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("MaxBytesPerRun")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("MaxItemsPerRun")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("MinimumGapTicks")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Mode")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("TargetFreeBytes")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Version");
+
+                b.ToTable("TvAutomationPolicies");
+            });
+
         modelBuilder.Entity("Cleanarr.Persistence.Entities.TvIdentityMappingEntity", b =>
             {
                 b.Property<string>("SourceInstance")
@@ -835,9 +1142,6 @@ partial class _20261201104749_AddSeasonRanking
                 b.Property<int>("DistinctViewersNormalizationCap")
                     .HasColumnType("INTEGER");
 
-                b.Property<bool>("EnableSeasonCandidates")
-                    .HasColumnType("INTEGER");
-
                 b.Property<int>("EpisodePlaysNormalizationCap")
                     .HasColumnType("INTEGER");
 
@@ -865,22 +1169,10 @@ partial class _20261201104749_AddSeasonRanking
                 b.Property<bool>("ProtectRecentlyRequestedSeries")
                     .HasColumnType("INTEGER");
 
-                b.Property<bool>("ProtectSpecialsFromSeasonCleanup")
-                    .HasColumnType("INTEGER");
-
                 b.Property<long>("RecentlyAddedGracePeriodTicks")
                     .HasColumnType("INTEGER");
 
                 b.Property<long>("RecentlyRequestedGracePeriodTicks")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("SeasonDistinctViewersNormalizationCap")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("SeasonEpisodePlaysNormalizationCap")
-                    .HasColumnType("INTEGER");
-
-                b.Property<long>("SeasonStorageImpactNormalizationCapBytes")
                     .HasColumnType("INTEGER");
 
                 b.Property<long>("StorageImpactNormalizationCapBytes")
@@ -972,18 +1264,6 @@ partial class _20261201104749_AddSeasonRanking
 
                 b.Property<DateTimeOffset?>("CompletedUtc")
                     .HasColumnType("TEXT");
-
-                b.Property<long?>("DiagBytesSingleSeasonOrDaily")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int?>("DiagSeasonsNumberingOnly")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int?>("DiagSeasonsPlaysInOneEpisode")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int?>("DiagSeasonsSharedFileOnly")
-                    .HasColumnType("INTEGER");
 
                 b.Property<Guid>("Id")
                     .HasColumnType("TEXT");
@@ -1102,216 +1382,6 @@ partial class _20261201104749_AddSeasonRanking
                     .IsUnique();
 
                 b.ToTable("TvRunVolumeMeasurements");
-            });
-
-        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSeasonRuleWeightEntity", b =>
-            {
-                b.Property<int>("PolicyVersion")
-                    .HasColumnType("INTEGER");
-
-                b.Property<string>("RuleId")
-                    .HasMaxLength(100)
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("DisplayName")
-                    .IsRequired()
-                    .HasMaxLength(200)
-                    .HasColumnType("TEXT");
-
-                b.Property<bool>("IsEnabled")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("Position")
-                    .HasColumnType("INTEGER");
-
-                b.Property<double>("Weight")
-                    .HasColumnType("REAL");
-
-                b.HasKey("PolicyVersion", "RuleId");
-
-                b.ToTable("TvSeasonRuleWeights");
-            });
-
-        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSeasonSnapshotContributionEntity", b =>
-            {
-                b.Property<Guid>("RunId")
-                    .HasColumnType("TEXT");
-
-                b.Property<int>("SonarrId")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("SeasonNumber")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("Position")
-                    .HasColumnType("INTEGER");
-
-                b.Property<string>("DisplayName")
-                    .IsRequired()
-                    .HasMaxLength(200)
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("Explanation")
-                    .IsRequired()
-                    .HasColumnType("TEXT");
-
-                b.Property<double>("NormalizedValue")
-                    .HasColumnType("REAL");
-
-                b.Property<string>("RuleId")
-                    .IsRequired()
-                    .HasMaxLength(100)
-                    .HasColumnType("TEXT");
-
-                b.Property<double>("Weight")
-                    .HasColumnType("REAL");
-
-                b.Property<double>("WeightedValue")
-                    .HasColumnType("REAL");
-
-                b.HasKey("RunId", "SonarrId", "SeasonNumber", "Position");
-
-                b.ToTable("TvSeasonSnapshotContributions");
-            });
-
-        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSeasonSnapshotEntity", b =>
-            {
-                b.Property<Guid>("RunId")
-                    .HasColumnType("TEXT");
-
-                b.Property<int>("SonarrId")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("SeasonNumber")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int?>("DistinctViewers")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int?>("EpisodePlays")
-                    .HasColumnType("INTEGER");
-
-                b.Property<DateTimeOffset>("EvaluatedUtc")
-                    .HasColumnType("TEXT");
-
-                b.Property<bool>("IsEligible")
-                    .HasColumnType("INTEGER");
-
-                b.Property<bool>("IsProtected")
-                    .HasColumnType("INTEGER");
-
-                b.Property<DateTimeOffset?>("LastWatchedUtc")
-                    .HasColumnType("TEXT");
-
-                b.Property<DateTimeOffset?>("LatestAddedUtc")
-                    .HasColumnType("TEXT");
-
-                b.Property<DateTimeOffset?>("LatestAiredUtc")
-                    .HasColumnType("TEXT");
-
-                b.Property<int>("PolicyVersion")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("Position")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int?>("SeriesTvdbId")
-                    .HasColumnType("INTEGER");
-
-                b.Property<long>("StoredBytes")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("StoredEpisodeCount")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("StoredFileCount")
-                    .HasColumnType("INTEGER");
-
-                b.Property<double?>("TotalScore")
-                    .HasColumnType("REAL");
-
-                b.Property<DateTimeOffset?>("WatchWindowStartUtc")
-                    .HasColumnType("TEXT");
-
-                b.HasKey("RunId", "SonarrId", "SeasonNumber");
-
-                b.ToTable("TvSeasonSnapshots");
-            });
-
-        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSeasonSnapshotEpisodeEntity", b =>
-            {
-                b.Property<Guid>("RunId")
-                    .HasColumnType("TEXT");
-
-                b.Property<int>("SonarrId")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("SeasonNumber")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("EpisodeId")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int?>("EpisodeFileId")
-                    .HasColumnType("INTEGER");
-
-                b.HasKey("RunId", "SonarrId", "SeasonNumber", "EpisodeId");
-
-                b.ToTable("TvSeasonSnapshotEpisodes");
-            });
-
-        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSeasonSnapshotFileEntity", b =>
-            {
-                b.Property<Guid>("RunId")
-                    .HasColumnType("TEXT");
-
-                b.Property<int>("SonarrId")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("SeasonNumber")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("EpisodeFileId")
-                    .HasColumnType("INTEGER");
-
-                b.Property<long>("SizeBytes")
-                    .HasColumnType("INTEGER");
-
-                b.HasKey("RunId", "SonarrId", "SeasonNumber", "EpisodeFileId");
-
-                b.ToTable("TvSeasonSnapshotFiles");
-            });
-
-        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSeasonSnapshotFindingEntity", b =>
-            {
-                b.Property<Guid>("RunId")
-                    .HasColumnType("TEXT");
-
-                b.Property<int>("SonarrId")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("SeasonNumber")
-                    .HasColumnType("INTEGER");
-
-                b.Property<string>("Stage")
-                    .HasMaxLength(30)
-                    .HasColumnType("TEXT");
-
-                b.Property<int>("Position")
-                    .HasColumnType("INTEGER");
-
-                b.Property<string>("Code")
-                    .IsRequired()
-                    .HasMaxLength(100)
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("Message")
-                    .IsRequired()
-                    .HasColumnType("TEXT");
-
-                b.HasKey("RunId", "SonarrId", "SeasonNumber", "Stage", "Position");
-
-                b.ToTable("TvSeasonSnapshotFindings");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSnapshotContributionEntity", b =>
@@ -1550,6 +1620,35 @@ partial class _20261201104749_AddSeasonRanking
                 b.ToTable("TvSnapshotSourceTimestamps");
             });
 
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunItemEntity", b =>
+            {
+                b.HasOne("Cleanarr.Persistence.Entities.AutomationRunEntity", null)
+                    .WithMany()
+                    .HasForeignKey("RunId")
+                    .HasPrincipalKey("Id")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunItemReasonEntity", b =>
+            {
+                b.HasOne("Cleanarr.Persistence.Entities.AutomationRunItemEntity", null)
+                    .WithMany("Reasons")
+                    .HasForeignKey("RunId", "Position")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunReviewEntity", b =>
+            {
+                b.HasOne("Cleanarr.Persistence.Entities.AutomationRunEntity", null)
+                    .WithOne()
+                    .HasForeignKey("Cleanarr.Persistence.Entities.AutomationRunReviewEntity", "RunId")
+                    .HasPrincipalKey("Cleanarr.Persistence.Entities.AutomationRunEntity", "Id")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditContributionEntity", b =>
             {
                 b.HasOne("Cleanarr.Persistence.Entities.DeletionAuditEntity", null)
@@ -1739,60 +1838,6 @@ partial class _20261201104749_AddSeasonRanking
                     .IsRequired();
             });
 
-        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSeasonRuleWeightEntity", b =>
-            {
-                b.HasOne("Cleanarr.Persistence.Entities.TvPolicyEntity", null)
-                    .WithMany("SeasonRuleWeights")
-                    .HasForeignKey("PolicyVersion")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
-
-        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSeasonSnapshotContributionEntity", b =>
-            {
-                b.HasOne("Cleanarr.Persistence.Entities.TvSeasonSnapshotEntity", null)
-                    .WithMany("Contributions")
-                    .HasForeignKey("RunId", "SonarrId", "SeasonNumber")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
-
-        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSeasonSnapshotEntity", b =>
-            {
-                b.HasOne("Cleanarr.Persistence.Entities.TvSnapshotEntity", null)
-                    .WithMany()
-                    .HasForeignKey("RunId", "SonarrId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
-
-        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSeasonSnapshotEpisodeEntity", b =>
-            {
-                b.HasOne("Cleanarr.Persistence.Entities.TvSeasonSnapshotEntity", null)
-                    .WithMany("Episodes")
-                    .HasForeignKey("RunId", "SonarrId", "SeasonNumber")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
-
-        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSeasonSnapshotFileEntity", b =>
-            {
-                b.HasOne("Cleanarr.Persistence.Entities.TvSeasonSnapshotEntity", null)
-                    .WithMany("Files")
-                    .HasForeignKey("RunId", "SonarrId", "SeasonNumber")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
-
-        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSeasonSnapshotFindingEntity", b =>
-            {
-                b.HasOne("Cleanarr.Persistence.Entities.TvSeasonSnapshotEntity", null)
-                    .WithMany("Findings")
-                    .HasForeignKey("RunId", "SonarrId", "SeasonNumber")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
-
         modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSnapshotContributionEntity", b =>
             {
                 b.HasOne("Cleanarr.Persistence.Entities.TvSnapshotEntity", null)
@@ -1848,6 +1893,11 @@ partial class _20261201104749_AddSeasonRanking
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunItemEntity", b =>
+            {
+                b.Navigation("Reasons");
+            });
+
         modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditEntity", b =>
             {
                 b.Navigation("Contributions");
@@ -1895,8 +1945,6 @@ partial class _20261201104749_AddSeasonRanking
         modelBuilder.Entity("Cleanarr.Persistence.Entities.TvPolicyEntity", b =>
             {
                 b.Navigation("RuleWeights");
-
-                b.Navigation("SeasonRuleWeights");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.TvRunEntity", b =>
@@ -1904,17 +1952,6 @@ partial class _20261201104749_AddSeasonRanking
                 b.Navigation("Failures");
 
                 b.Navigation("Snapshots");
-            });
-
-        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSeasonSnapshotEntity", b =>
-            {
-                b.Navigation("Contributions");
-
-                b.Navigation("Episodes");
-
-                b.Navigation("Files");
-
-                b.Navigation("Findings");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.TvSnapshotEntity", b =>

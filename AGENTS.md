@@ -9,14 +9,16 @@ implemented workflows combine Radarr/Sonarr inventory, Tautulli watch activity, 
 scoring and protection rules, persisted ranking snapshots, and preview-only free-space recommendations.
 
 Cleanarr supports explicitly confirmed deletion of selected Radarr movie or whole-series Sonarr records and their media
-files from the ranking pages, and records every deletion attempt in a persisted audit trail shown at `/deletions`.
+files from the ranking pages, and records every deletion attempt in a persisted audit trail shown at `/deletions`, where
+the admin records a review of each attempt whose outcome is unknown or may have been applied.
 Every route except a short anonymous allowlist requires one configured admin, through a cookie session. There are no
 other users, roles, or stores of users.
 
 TV runs can also rank every season of every series for review (design 06 PR 2), off by default and read only.
 Per-season/per-episode deletion, season storage previews, Season protection rules, Sonarr import-list protection, the
-Seerr requester watch signal, clearing Seerr records after a deletion, and automated cleanup execution are not
-implemented.
+Seerr requester watch signal, clearing Seerr records after a deletion, and automated cleanup are not implemented.
+Design 08 PR 2 added automation's domain types, stores and tables, but no runner, scheduler hook, settings page or
+execution: nothing writes automation runs or saves an automation policy except tests.
 `deploy/compose/` is a supported sample Compose deployment for a LAN host. Keep user-facing claims and tests explicit about that boundary.
 
 ## Repository layout
@@ -25,7 +27,7 @@ implemented.
 - `src/` - runtime and library projects
 - `src/Cleanarr/` - Blazor web application, composition root, pages, theme, and static assets
 - `src/Cleanarr/Authentication/` - single-admin login, sessions, circuit guard, request guards, and startup validation
-- `src/Cleanarr.Domain/` - eligibility, protection, scoring, recommendation, and time abstractions
+- `src/Cleanarr.Domain/` - eligibility, protection, scoring, recommendation, automation planning, and time abstractions
 - `src/Cleanarr.Application/` - ranking orchestration, data gathering, correlation, scheduling, and storage workflows
 - `src/Cleanarr.Persistence/` - EF Core SQLite context, repositories, entities, and migrations
 - `src/Cleanarr.Radarr/` - Radarr API client
@@ -69,7 +71,7 @@ deletion are not implemented.
 | `/ranking/movies/settings` | Versioned movie scoring policy and protection-rule editing |
 | `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations, confirmed Sonarr deletion, and read-only season tables in the details |
 | `/ranking/tv/settings` | Independent TV policy, normalization caps, season-candidate settings, and protection-rule editing |
-| `/deletions` | Read-only deletion audit trail (most recent attempts first) |
+| `/deletions` | Deletion audit trail (most recent attempts first), with a Needs review section and review dialog |
 | `/login` | Static sign-in page, anonymous, no circuit |
 | `POST /account/login` | Credential check; anonymous, rate limited, explicit antiforgery |
 | `POST /account/logout` | Ends every session; anonymous route that acts only for a signed-in caller with a valid token |
@@ -210,7 +212,35 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   must check for it first. An uncontended lock is taken without checking the caller's token; a contended one queues.
 - `ILiveDeletionAttempts` holds the audit IDs of attempts still running in this process. The auditor registers an
   attempt inside the lock just before the pending write and removes it after the final audit write, so a pending entry
-  that is not live belongs to an attempt that ended without recording its outcome. Nothing reads it yet.
+  that is not live belongs to an attempt that ended without recording its outcome. Only `DeletionReviewService` reads
+  it.
+- Unresolved attempts (design 08 X4): a Pending entry not held by a live attempt (whatever its age, with no threshold),
+  or a Failed entry with `DeleteRequestSent=true`, with no review. `DeletionAttemptResolution.MayNeedReview` states the
+  outcome rule and `DeletionAuditRepository` repeats it in SQL; keep them in step. `DeletionAttemptResolution.KindsFor`
+  maps a library to media kinds (TV is `Series`); when design 06 adds `Season` and `Incomplete`, both must be extended
+  so TV covers `Season` and every `Incomplete` entry is unresolved. `IDeletionAuditStore.GetUnresolvedSentAttemptsAsync`
+  returns raw rows with no limit; every reader goes through `IDeletionReviewService`, which drops live Pending entries
+  using a live-set snapshot taken after the query. The `/deletions` Needs review section and the layout banner use only
+  that service, and the banner reads only the database, never Radarr or Sonarr.
+- A review (`DeletionAuditReviews`: `ConfirmedDeleted`, `ConfirmedPartial`, `ConfirmedNotDeleted`) is insert only, one
+  per audit entry by primary key, with no free-text column. It never changes the audit row and never retries anything.
+  `AddReviewAsync` checks and inserts in one transaction and refuses an entry that needs no review or already has one;
+  the service also refuses a live attempt. Review hints read each manager's catalog once, only when the section is not
+  empty, and any failure is "could not check". `HasDeletedIdentityAsync` (anti-churn, for automation) counts a Deleted
+  outcome or a `ConfirmedDeleted` review on an entry of the asked media kind.
+- `DeletionTrigger.Automated` exists for design 08's runner. The public `DeletionAuditContext` constructor, so both
+  public delete methods, and `DeletionAuditor.ExecuteAsync` refuse it with `ArgumentException` before the lock, any
+  source call or any audit write. Only the internal context constructor sets `AutomationRunId` and
+  `AutomationPolicyVersion`, which the audit stores (null on manual rows).
+- Automation persistence (design 08 PR 2, no runner yet): `Cleanarr.Domain.Automation` holds `AutomationMode`,
+  `AutomationLimits`, `AutomationPlanner` (a strict prefix of the preview, never skipping ahead) and
+  `AutomationStopRules`. `Cleanarr.Application.Automation` holds the stores: separate insert-only
+  `MovieAutomationPolicies` and `TvAutomationPolicies` (a missing row reads as the default Off version), the append-only
+  `AutomationControlEvents` kill switch, and `AutomationRuns` with items, item reasons and `AutomationRunReviews`. A run
+  row changes only from Running to a final status, once, by conditional UPDATE, or in the startup Interrupted sweep.
+  `AutomationPolicySettings.Validate` refuses `Execute`, so no stored policy can ask for execution; a non-Off policy
+  needs a target, a byte limit (which has no default) and an approved ranking policy version. Nothing registers a
+  runner, so a host needs no new service.
 
 Do not bypass these project boundaries by passing integration DTOs into domain logic, querying EF Core directly from
 components, or moving policy decisions into Razor pages.

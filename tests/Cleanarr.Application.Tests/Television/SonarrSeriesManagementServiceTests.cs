@@ -28,6 +28,21 @@ public sealed class SonarrSeriesManagementServiceTests
     }
 
     [Fact]
+    public async Task DeleteSeriesAsync_AutomatedTrigger_ThrowsBeforeAnySourceCallOrAuditEntry()
+    {
+        var harness = new Harness();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.Automated));
+
+        Assert.Equal(0, harness.Sonarr.GetSeriesCalls);
+        Assert.Null(harness.Sonarr.DeletedSeriesId);
+        Assert.Empty(harness.Seerr.Calls);
+        Assert.Empty(harness.Audit.Entries);
+    }
+
+    [Fact]
     public async Task DeleteSeriesAsync_RejectsChangedIdentity()
     {
         var harness = new Harness();

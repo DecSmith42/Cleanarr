@@ -9,6 +9,8 @@ public interface IRadarrMovieManagementService
     ///     execution-time revalidation finds the movie ineligible, protected, or unverifiable, and
     ///     <see cref="DeletionAuditUnavailableException" /> when the attempt cannot be audited before the DELETE.
     ///     Nothing is deleted in any of those cases. Every attempt is recorded through <see cref="DeletionAuditor" />.
+    ///     <see cref="DeletionTrigger.Automated" /> throws <see cref="ArgumentException" /> before any source call or
+    ///     audit entry.
     /// </summary>
     Task DeleteMovieAsync(
         int radarrId,

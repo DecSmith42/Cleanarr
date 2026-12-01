@@ -1,3 +1,4 @@
+using Cleanarr.Application.Automation;
 using Cleanarr.Application.Deletion;
 using Cleanarr.Persistence.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection;
@@ -165,6 +166,24 @@ public sealed class DeletionAuditRepositoryTests : IDisposable
 
         Assert.IsType<DeletionAuditRepository>(store);
         Assert.Same(store, scope.ServiceProvider.GetRequiredService<IDeletionAuditHistory>());
+    }
+
+    [Fact]
+    public void AddCleanarrPersistence_RegistersTheAutomationStores()
+    {
+        var services = new ServiceCollection();
+        services.AddCleanarrPersistence("Data Source=:memory:");
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+
+        Assert.IsType<MovieAutomationPolicyRepository>(
+            scope.ServiceProvider.GetRequiredService<IMovieAutomationPolicyStore>());
+
+        Assert.IsType<TvAutomationPolicyRepository>(
+            scope.ServiceProvider.GetRequiredService<ITvAutomationPolicyStore>());
+
+        Assert.IsType<AutomationControlRepository>(scope.ServiceProvider.GetRequiredService<IAutomationControlStore>());
+        Assert.IsType<AutomationRunRepository>(scope.ServiceProvider.GetRequiredService<IAutomationRunStore>());
     }
 
     private static DeletionAuditEntry Entry() =>

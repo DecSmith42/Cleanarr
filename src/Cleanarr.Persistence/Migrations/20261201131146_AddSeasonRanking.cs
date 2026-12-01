@@ -13,7 +13,7 @@ namespace Cleanarr.Persistence.Migrations;
 ///     season rule rows; the repository appends each season rule disabled when it loads them. Existing runs read back
 ///     with no season rows and no season diagnostics. No column holds a path or a title.
 /// </remarks>
-public partial class _20261201104749_AddSeasonRanking : Migration
+public partial class _20261201131146_AddSeasonRanking : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

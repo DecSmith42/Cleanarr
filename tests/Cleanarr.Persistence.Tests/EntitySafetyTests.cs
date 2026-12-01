@@ -52,6 +52,14 @@ public sealed class EntitySafetyTests
         typeof(TvSnapshotStorageAllocationEntity),
         typeof(RankingRunVolumeMeasurementEntity),
         typeof(TvRunVolumeMeasurementEntity),
+        typeof(MovieAutomationPolicyEntity),
+        typeof(TvAutomationPolicyEntity),
+        typeof(AutomationControlEventEntity),
+        typeof(AutomationRunEntity),
+        typeof(AutomationRunItemEntity),
+        typeof(AutomationRunItemReasonEntity),
+        typeof(AutomationRunReviewEntity),
+        typeof(DeletionAuditReviewEntity),
     ];
 
     public static IEnumerable<object[]> EntityTypeCases() =>
@@ -89,6 +97,14 @@ public sealed class EntitySafetyTests
     [InlineData(typeof(DeletionAuditEntity))]
     [InlineData(typeof(DeletionAuditReasonEntity))]
     [InlineData(typeof(DeletionAuditContributionEntity))]
+    [InlineData(typeof(DeletionAuditReviewEntity))]
+    [InlineData(typeof(MovieAutomationPolicyEntity))]
+    [InlineData(typeof(TvAutomationPolicyEntity))]
+    [InlineData(typeof(AutomationControlEventEntity))]
+    [InlineData(typeof(AutomationRunEntity))]
+    [InlineData(typeof(AutomationRunItemEntity))]
+    [InlineData(typeof(AutomationRunItemReasonEntity))]
+    [InlineData(typeof(AutomationRunReviewEntity))]
     public void DeletionAuditEntities_HaveNoRawErrorOrUserActivityFields(Type entityType)
     {
         var forbidden = new[] { "message", "exception", "uri", "url", "user", "viewer", "watch", "plays" };
@@ -155,5 +171,21 @@ public sealed class EntitySafetyTests
         var property = Assert.Single(offending);
         Assert.Equal("SeerrLatestRequesterId", property.Name);
         Assert.Equal(typeof(int?), property.PropertyType);
+    }
+
+    /// <summary>
+    ///     A review records only which of three fixed resolutions an admin picked. Any other string column would let
+    ///     free text, and with it unsafe detail, into the audit trail.
+    /// </summary>
+    [Fact]
+    public void DeletionAuditReviewEntity_HasNoFreeTextColumn()
+    {
+        var strings = typeof(DeletionAuditReviewEntity)
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.PropertyType == typeof(string))
+            .Select(p => p.Name)
+            .ToList();
+
+        Assert.Equal([nameof(DeletionAuditReviewEntity.Resolution)], strings);
     }
 }

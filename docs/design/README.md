@@ -180,5 +180,5 @@ and 06 both follow this.
     and Sonarr paths, allocation during movie and TV runs, and the `AddMultiVolumeStorage` migration (fingerprints,
     allocations, and the volume measurement tables PR 4 writes). 08 PR 3 wires
     `IVolumeModeIndicator` to the registered `StorageLayout`.
-12. 08 PR 2 (persistence and review), 08 PR 3 (dry run).
+12. Done: 08 PR 2 (persistence, domain models, and the deletion review flow). 08 PR 3 (dry run).
 13. 08 PR 4 (execution) last, with X3-X6 in place. The TV reload fix (defect 5) has shipped.
