@@ -32,7 +32,26 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                 var body = page.Locator("body");
 
                 await Expect(body)
-                    .ToHaveCSSAsync("background-color", "rgb(249, 249, 255)");
+                    .ToHaveCSSAsync("background-color", "rgb(252, 248, 255)");
+
+                await Expect(page.Locator(".cleanarr-appbar"))
+                    .ToHaveCSSAsync("background-color", "rgb(79, 70, 229)");
+
+                // Headings and body text use the bundled fonts, so a missing or unservable font file fails here.
+                await Expect(Ui.Heading(page, AppRoutes.GetExpectedHeading(AppRoutes.Home)))
+                    .ToHaveCSSAsync("font-family", new Regex("^\"?Plus Jakarta Sans"));
+
+                var fontsLoaded = await page.EvaluateAsync<bool>(
+                    """
+                    async () => {
+                        await document.fonts.ready;
+                        const loaded = family => [...document.fonts].some(face =>
+                            face.family.replaceAll('"', '') === family && face.status === 'loaded');
+                        return loaded('Plus Jakarta Sans') && loaded('Inter');
+                    }
+                    """);
+
+                Assert.True(fontsLoaded, "The bundled Plus Jakarta Sans and Inter fonts did not load.");
 
                 await page.EmulateMediaAsync(new()
                 {
@@ -40,18 +59,18 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                 });
 
                 await Expect(body)
-                    .ToHaveCSSAsync("background-color", "rgb(17, 19, 24)");
+                    .ToHaveCSSAsync("background-color", "rgb(19, 18, 24)");
 
                 await session.GotoAsync(AppRoutes.Home);
 
                 await Expect(body)
-                    .ToHaveCSSAsync("background-color", "rgb(17, 19, 24)");
+                    .ToHaveCSSAsync("background-color", "rgb(19, 18, 24)");
 
                 // The body colour above also comes from the static prefers-color-scheme fallback. The app bar
                 // colour comes only from the MudBlazor dark palette, so it shows the reloaded circuit has
                 // applied the system preference and is observing changes before the preference flips back.
                 await Expect(page.Locator(".cleanarr-appbar"))
-                    .ToHaveCSSAsync("background-color", "rgb(29, 32, 39)");
+                    .ToHaveCSSAsync("background-color", "rgb(42, 37, 137)");
 
                 await page.EmulateMediaAsync(new()
                 {
@@ -59,7 +78,7 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                 });
 
                 await Expect(body)
-                    .ToHaveCSSAsync("background-color", "rgb(249, 249, 255)");
+                    .ToHaveCSSAsync("background-color", "rgb(252, 248, 255)");
             });
 
     [Theory]
@@ -115,6 +134,15 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                          })
                     await Expect(Ui.NavigationLink(page, name))
                         .ToBeVisibleAsync();
+
+                await Expect(Ui.NavigationMenu(page).GetByTestId("nav-section"))
+                    .ToHaveTextAsync(["Libraries", "Cleanup", "Settings", "System"]);
+
+                // Each heading names its links' group for assistive technology.
+                await Expect(Ui.NavigationMenu(page)
+                        .GetByRole(AriaRole.Group, new() { Name = "Cleanup", Exact = true })
+                        .GetByRole(AriaRole.Link))
+                    .ToHaveTextAsync(["Movie ranking", "TV ranking", "Deletion history"]);
 
                 var rankingLink = Ui.NavigationLink(page, "Movie ranking");
                 await rankingLink.FocusAsync();

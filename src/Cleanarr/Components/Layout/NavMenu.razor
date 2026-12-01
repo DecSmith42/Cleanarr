@@ -1,37 +1,53 @@
-﻿<MudNavMenu aria-label="Primary navigation" data-testid="primary-navigation">
+﻿<MudNavMenu aria-label="Primary navigation" data-testid="primary-navigation" Class="cleanarr-nav">
     <MudNavLink Href="/"
                 Match="NavLinkMatch.All"
                 Icon="@Icons.Material.Filled.Dashboard">
         Overview
     </MudNavLink>
-    <MudNavLink Href="/status"
-                Icon="@Icons.Material.Filled.CloudDone">
-        Service status
-    </MudNavLink>
-    <MudNavLink Href="/radarr"
-                Icon="@Icons.Material.Filled.Movie">
-        Radarr
-    </MudNavLink>
-    <MudNavLink Href="/ranking/movies"
-                Match="NavLinkMatch.All"
-                Icon="@Icons.Material.Filled.Leaderboard">
-        Movie ranking
-    </MudNavLink>
-    <MudNavLink Href="/ranking/movies/settings"
-                Icon="@Icons.Material.Filled.Tune">
-        Movie ranking settings
-    </MudNavLink>
-    <MudNavLink Href="/ranking/tv"
-                Match="NavLinkMatch.All"
-                Icon="@Icons.Material.Filled.LiveTv">
-        TV ranking
-    </MudNavLink>
-    <MudNavLink Href="/ranking/tv/settings"
-                Icon="@Icons.Material.Filled.Tune">
-        TV ranking settings
-    </MudNavLink>
-    <MudNavLink Href="/deletions"
-                Icon="@Icons.Material.Filled.History">
-        Deletion history
-    </MudNavLink>
+
+    <div role="group" aria-labelledby="nav-section-libraries">
+        <MudText Typo="Typo.overline" Class="cleanarr-nav-section" id="nav-section-libraries" data-testid="nav-section">Libraries</MudText>
+        <MudNavLink Href="/radarr"
+                    Icon="@Icons.Material.Filled.Movie">
+            Radarr
+        </MudNavLink>
+    </div>
+
+    <div role="group" aria-labelledby="nav-section-cleanup">
+        <MudText Typo="Typo.overline" Class="cleanarr-nav-section" id="nav-section-cleanup" data-testid="nav-section">Cleanup</MudText>
+        <MudNavLink Href="/ranking/movies"
+                    Match="NavLinkMatch.All"
+                    Icon="@Icons.Material.Filled.Leaderboard">
+            Movie ranking
+        </MudNavLink>
+        <MudNavLink Href="/ranking/tv"
+                    Match="NavLinkMatch.All"
+                    Icon="@Icons.Material.Filled.LiveTv">
+            TV ranking
+        </MudNavLink>
+        <MudNavLink Href="/deletions"
+                    Icon="@Icons.Material.Filled.History">
+            Deletion history
+        </MudNavLink>
+    </div>
+
+    <div role="group" aria-labelledby="nav-section-settings">
+        <MudText Typo="Typo.overline" Class="cleanarr-nav-section" id="nav-section-settings" data-testid="nav-section">Settings</MudText>
+        <MudNavLink Href="/ranking/movies/settings"
+                    Icon="@Icons.Material.Filled.Tune">
+            Movie ranking settings
+        </MudNavLink>
+        <MudNavLink Href="/ranking/tv/settings"
+                    Icon="@Icons.Material.Filled.Tune">
+            TV ranking settings
+        </MudNavLink>
+    </div>
+
+    <div role="group" aria-labelledby="nav-section-system">
+        <MudText Typo="Typo.overline" Class="cleanarr-nav-section" id="nav-section-system" data-testid="nav-section">System</MudText>
+        <MudNavLink Href="/status"
+                    Icon="@Icons.Material.Filled.CloudDone">
+            Service status
+        </MudNavLink>
+    </div>
 </MudNavMenu>

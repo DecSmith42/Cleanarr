@@ -1,7 +1,7 @@
 ﻿@inherits LayoutComponentBase
 
 <MudThemeProvider @ref="_themeProvider"
-                  Theme="Theme"
+                  Theme="CleanarrTheme.Theme"
                   IsDarkMode="_isDarkMode"
                   IsDarkModeChanged="OnDarkModeChanged"
                   ObserveSystemDarkModeChange="true"/>
@@ -19,18 +19,18 @@
                        aria-expanded="@_drawerOpen.ToString().ToLowerInvariant()"
                        aria-controls="primary-navigation-drawer"
                        data-testid="nav-drawer-toggle"/>
-        <MudIcon Icon="@Icons.Material.Filled.AutoAwesomeMosaic"
-                 Class="cleanarr-brand-icon ml-2 mr-3"
-                 aria-hidden="true"/>
+        <span class="cleanarr-brand-mark ml-2 mr-3" aria-hidden="true">
+            <MudIcon Icon="@Icons.Material.Filled.CleaningServices" Size="Size.Small"/>
+        </span>
         <MudText Typo="Typo.h6" Class="cleanarr-brand">Cleanarr</MudText>
-        <MudSpacer/>
         <MudChip T="string"
                  Size="Size.Small"
-                 Variant="Variant.Filled"
-                 Color="Color.Secondary"
-                 Class="cleanarr-stage-chip">
+                 Variant="Variant.Outlined"
+                 Color="Color.Inherit"
+                 Class="cleanarr-stage-chip ml-3 d-none d-sm-flex">
             Early development
         </MudChip>
+        <MudSpacer/>
         <form class="cleanarr-sign-out" method="post" action="/account/logout">
             <AntiforgeryToken/>
             <MudIconButton Icon="@Icons.Material.Filled.Logout"
@@ -47,9 +47,6 @@
                Variant="DrawerVariant.Responsive"
                Class="cleanarr-drawer"
                id="primary-navigation-drawer">
-        <MudDrawerHeader>
-            <MudText Typo="Typo.overline" Color="Color.Secondary">Library management</MudText>
-        </MudDrawerHeader>
         <NavMenu/>
     </MudDrawer>
 
@@ -68,44 +65,6 @@
 
 @code
 {
-    private static readonly MudTheme Theme = new()
-    {
-        PaletteLight = new PaletteLight
-        {
-            Primary = "#415F91",
-            Secondary = "#565F71",
-            Tertiary = "#705575",
-            Background = "#F9F9FF",
-            Surface = "#F9F9FF",
-            AppbarBackground = "#E9EEFA",
-            AppbarText = "#191C20",
-            DrawerBackground = "#F0F3FA",
-            DrawerText = "#2B3038",
-            TextPrimary = "#191C20",
-            TextSecondary = "#44474E",
-            LinesDefault = "#C4C6D0",
-        },
-        PaletteDark = new PaletteDark
-        {
-            Primary = "#AAC7FF",
-            Secondary = "#BEC6DC",
-            Tertiary = "#DEBCDF",
-            Background = "#111318",
-            Surface = "#111318",
-            AppbarBackground = "#1D2027",
-            AppbarText = "#E2E2E9",
-            DrawerBackground = "#191C20",
-            DrawerText = "#E2E2E9",
-            TextPrimary = "#E2E2E9",
-            TextSecondary = "#C4C6D0",
-            LinesDefault = "#44474E",
-        },
-        LayoutProperties = new()
-        {
-            DefaultBorderRadius = "16px",
-        },
-    };
-
     private bool _drawerOpen = true;
     private bool _isDarkMode;
     private bool _darkModeObserved;

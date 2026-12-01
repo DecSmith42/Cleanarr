@@ -1,105 +1,100 @@
+/* Bundled fonts (SIL OFL 1.1; licences beside the files). The app is LAN-only, so nothing loads from a CDN. */
+@font-face {
+    font-family: "Inter";
+    font-style: normal;
+    font-display: swap;
+    font-weight: 100 900;
+    src: url(fonts/inter-latin-wght-normal.woff2) format("woff2-variations");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Plus Jakarta Sans";
+    font-style: normal;
+    font-display: swap;
+    font-weight: 200 800;
+    src: url(fonts/plus-jakarta-sans-latin-wght-normal.woff2) format("woff2-variations");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 html, body {
     margin: 0;
     min-height: 100%;
     background-color: var(--mud-palette-background);
 }
 
-body {
-    letter-spacing: 0.01em;
-}
-
-.cleanarr-appbar {
-    border-bottom: 1px solid color-mix(in srgb, var(--mud-palette-lines-default) 65%, transparent);
-    backdrop-filter: blur(18px);
-}
+/* Colours, typography and radius come from CleanarrTheme. The rules below cover what MudTheme cannot express. */
 
 .cleanarr-brand {
-    font-weight: 650;
+    font-weight: 800;
     letter-spacing: -0.02em;
 }
 
-.cleanarr-brand-icon {
-    color: var(--mud-palette-primary);
+/* An inverted tile, so it reads on the coloured app bar in both modes. */
+.cleanarr-brand-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 10px;
+    background-color: var(--mud-palette-appbar-text);
+    color: var(--mud-palette-appbar-background);
 }
 
 .cleanarr-stage-chip {
     font-weight: 600;
+    opacity: 0.9;
 }
 
 .cleanarr-drawer {
-    border-right: 1px solid color-mix(in srgb, var(--mud-palette-lines-default) 65%, transparent);
+    border-right: 1px solid var(--mud-palette-lines-default);
 }
 
-.cleanarr-drawer .mud-drawer-header {
-    min-height: 3.5rem;
-    padding-inline: 1.5rem;
+.cleanarr-nav {
+    padding: 0.75rem 0.75rem 1.5rem;
+}
+
+.cleanarr-nav .cleanarr-nav-section {
+    display: block;
+    padding: 1rem 1rem 0.25rem;
+    color: var(--mud-palette-text-secondary);
 }
 
 .cleanarr-drawer .mud-nav-link {
-    margin: 0.2rem 0.75rem;
+    margin: 0.125rem 0;
     border-radius: 999px;
+    font-weight: 500;
 }
 
 .cleanarr-drawer .mud-nav-link.active:not(.mud-nav-link-disabled) {
-    background-color: color-mix(in srgb, var(--mud-palette-primary) 18%, transparent);
+    background-color: color-mix(in srgb, var(--mud-palette-primary) 16%, transparent);
     color: var(--mud-palette-primary);
     font-weight: 600;
 }
 
 .cleanarr-main {
     min-height: 100vh;
-    background:
-        radial-gradient(circle at 85% 5%, color-mix(in srgb, var(--mud-palette-primary) 7%, transparent), transparent 28rem),
-        var(--mud-palette-background);
 }
 
 .cleanarr-content {
-    animation: cleanarr-content-enter 240ms ease-out;
+    animation: cleanarr-content-enter 200ms ease-out;
 }
 
-.cleanarr-content h1,
-.cleanarr-content h2,
-.cleanarr-content h3,
-.cleanarr-content h4,
-.cleanarr-content h5,
-.cleanarr-content h6 {
-    letter-spacing: -0.025em;
-}
-
+/* Flat, outlined surfaces instead of shadows. */
 .cleanarr-content .mud-paper,
 .cleanarr-content .mud-card {
-    border: 1px solid color-mix(in srgb, var(--mud-palette-lines-default) 70%, transparent);
-    box-shadow: 0 1px 2px color-mix(in srgb, var(--mud-palette-text-primary) 8%, transparent),
-                0 8px 24px color-mix(in srgb, var(--mud-palette-text-primary) 5%, transparent);
-}
-
-.cleanarr-content .mud-card {
-    transition: transform 160ms ease, box-shadow 160ms ease;
-}
-
-.cleanarr-content .mud-card:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 2px 4px color-mix(in srgb, var(--mud-palette-text-primary) 10%, transparent),
-                0 12px 30px color-mix(in srgb, var(--mud-palette-text-primary) 8%, transparent);
-}
-
-.cleanarr-content .mud-alert {
+    border: 1px solid var(--mud-palette-lines-default);
     border-radius: 16px;
+    box-shadow: none;
 }
 
-.cleanarr-content .mud-button-root {
+.cleanarr-content .mud-button-root:not(.mud-icon-button) {
     border-radius: 999px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-    text-transform: none;
 }
 
 .cleanarr-content .mud-chip {
     font-weight: 600;
-}
-
-.cleanarr-content .mud-table-container {
-    border-radius: 16px;
 }
 
 @keyframes cleanarr-content-enter {
@@ -132,10 +127,6 @@ body {
 @media (prefers-reduced-motion: reduce) {
     .cleanarr-content {
         animation: none;
-    }
-
-    .cleanarr-content .mud-card {
-        transition: none;
     }
 }
 
@@ -198,12 +189,12 @@ h1:focus {
 }
 
 .cleanarr-auth {
-    --cleanarr-auth-background: #F9F9FF;
+    --cleanarr-auth-background: #FCF8FF;
     --cleanarr-auth-surface: #FFFFFF;
-    --cleanarr-auth-text: #191C20;
-    --cleanarr-auth-muted: #44474E;
-    --cleanarr-auth-line: #C4C6D0;
-    --cleanarr-auth-primary: #415F91;
+    --cleanarr-auth-text: #1C1B22;
+    --cleanarr-auth-muted: #47464F;
+    --cleanarr-auth-line: #C9C4D6;
+    --cleanarr-auth-primary: #4F46E5;
     --cleanarr-auth-on-primary: #FFFFFF;
     --cleanarr-auth-error: #BA1A1A;
     display: flex;
@@ -214,17 +205,18 @@ h1:focus {
     padding: 16px;
     background-color: var(--cleanarr-auth-background);
     color: var(--cleanarr-auth-text);
+    font-family: "Inter", system-ui, sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
     .cleanarr-auth {
-        --cleanarr-auth-background: #111318;
-        --cleanarr-auth-surface: #1D2027;
-        --cleanarr-auth-text: #E2E2E9;
-        --cleanarr-auth-muted: #C4C6D0;
-        --cleanarr-auth-line: #44474E;
-        --cleanarr-auth-primary: #AAC7FF;
-        --cleanarr-auth-on-primary: #0A305F;
+        --cleanarr-auth-background: #131218;
+        --cleanarr-auth-surface: #1C1B22;
+        --cleanarr-auth-text: #E5E1EB;
+        --cleanarr-auth-muted: #C9C4D6;
+        --cleanarr-auth-line: #47464F;
+        --cleanarr-auth-primary: #C3C0FF;
+        --cleanarr-auth-on-primary: #23179A;
         --cleanarr-auth-error: #FFB4AB;
     }
 }
@@ -241,14 +233,17 @@ h1:focus {
 
 .cleanarr-auth-card h1 {
     margin: 0 0 24px;
-    font-size: 1.5rem;
-    font-weight: 500;
+    font-family: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+    font-size: 1.75rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
 }
 
 .cleanarr-auth-card h2 {
     margin: 24px 0 8px;
+    font-family: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
     font-size: 1.125rem;
-    font-weight: 500;
+    font-weight: 700;
 }
 
 .cleanarr-auth-card a {
@@ -281,7 +276,7 @@ h1:focus {
     margin-bottom: 8px;
     padding: 10px 12px;
     border: 1px solid var(--cleanarr-auth-line);
-    border-radius: 8px;
+    border-radius: 12px;
     background-color: transparent;
     color: inherit;
     font: inherit;
@@ -291,11 +286,11 @@ h1:focus {
     margin-top: 8px;
     padding: 10px 16px;
     border: 0;
-    border-radius: 8px;
+    border-radius: 999px;
     background-color: var(--cleanarr-auth-primary);
     color: var(--cleanarr-auth-on-primary);
     font: inherit;
-    font-weight: 500;
+    font-weight: 600;
     cursor: pointer;
 }
 

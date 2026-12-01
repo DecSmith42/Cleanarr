@@ -7,21 +7,24 @@
     <meta name="color-scheme" content="light dark"/>
     <base href="/"/>
     <ResourcePreloader/>
+    @* The same URLs as the @font-face rules in app.css, so each preload is used rather than fetched twice. *@
+    <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin/>
+    <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin/>
     <link rel="stylesheet" href="@Assets["_content/MudBlazor/MudBlazor.min.css"]"/>
     <link rel="stylesheet" href="@Assets["app.css"]"/>
     <link rel="stylesheet" href="@Assets["Cleanarr.styles.css"]"/>
     <style>
         @@media (prefers-color-scheme: dark) {
             html {
-                --mud-palette-background: #111318 !important;
-                --mud-palette-surface: #111318 !important;
-                --mud-palette-text-primary: #E2E2E9 !important;
-                --mud-palette-text-secondary: #C4C6D0 !important;
+                --mud-palette-background: #131218 !important;
+                --mud-palette-surface: #1C1B22 !important;
+                --mud-palette-text-primary: #E5E1EB !important;
+                --mud-palette-text-secondary: #C9C4D6 !important;
             }
 
             html, body {
-                background-color: #111318;
-                color: #E2E2E9;
+                background-color: #131218;
+                color: #E5E1EB;
             }
         }
     </style>
