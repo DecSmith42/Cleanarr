@@ -21,13 +21,13 @@ public interface ISonarrClient
     Task<SonarrMediaManagementSettings> GetMediaManagementSettingsAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
-    ///     Reads every item of Sonarr's download queue that belongs to one series, following every page. Any sign that
-    ///     the queue changed or was cut short while paging fails the whole read.
+    ///     Reads every item of Sonarr's download queue that belongs to one series, in one response, because separate
+    ///     pages are separate snapshots and can skip an item. A response with fewer records than its total fails the
+    ///     whole read.
     /// </summary>
     /// <exception cref="HttpRequestException">The request failed or timed out.</exception>
     /// <exception cref="InvalidDataException">
-    ///     Sonarr returned an invalid response, the queue changed during paging, or it holds more items than the client
-    ///     reads.
+    ///     Sonarr returned an invalid or truncated response, or the queue holds more items than the client reads.
     /// </exception>
     Task<IReadOnlyList<SonarrQueueItem>> GetQueueForSeriesAsync(
         int seriesId,

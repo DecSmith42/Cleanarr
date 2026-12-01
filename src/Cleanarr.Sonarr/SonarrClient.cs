@@ -5,7 +5,6 @@ namespace Cleanarr.Sonarr;
 
 public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
 {
-    internal const int QueuePageSize = 250;
     internal const int MaxQueueRecords = 10_000;
 
     public async Task<IReadOnlyList<SonarrSeries>> GetSeriesAsync(CancellationToken cancellationToken = default)
@@ -106,63 +105,41 @@ public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(seriesId);
 
-        var seriesIdText = seriesId.ToString(CultureInfo.InvariantCulture);
+        // Read the whole queue in one response. Separate pages are separate snapshots: an item removed from an earlier
+        // page shifts a later page, so a still-queued item can be skipped while the total and the IDs stay consistent.
+        // Sonarr versions without the seriesIds filter return the whole queue, which the series check below narrows.
+        var path = string.Concat("api/v3/queue?page=1&pageSize=",
+            MaxQueueRecords.ToString(CultureInfo.InvariantCulture),
+            "&sortKey=added&sortDirection=ascending&includeUnknownSeriesItems=false",
+            "&includeSeries=false&includeEpisode=false&seriesIds=",
+            seriesId.ToString(CultureInfo.InvariantCulture));
+
+        var response = await GetAsync<SonarrQueuePage>(path, cancellationToken)
+            .ConfigureAwait(false);
+
+        // A server that caps the page size, or a queue larger than the client reads, fails as truncated.
+        if (response.Records is null ||
+            response.Page != 1 ||
+            response.TotalRecords < 0 ||
+            response.TotalRecords > MaxQueueRecords ||
+            response.Records.Count != response.TotalRecords)
+            throw new InvalidDataException("Sonarr returned an incomplete or truncated download queue.");
+
         var seen = new HashSet<int>();
         var items = new List<SonarrQueueItem>();
-        int? totalRecords = null;
-        var page = 1;
 
-        while (true)
+        foreach (var record in response.Records)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (record is null ||
+                !seen.Add(record.Id) ||
+                record.SeriesId is not > 0 ||
+                record.EpisodeId <= 0 ||
+                record.SeasonNumber < 0)
+                throw new InvalidDataException("Sonarr returned an invalid download queue item.");
 
-            // Sort by a key that does not change while downloads progress, so pages stay stable. Sonarr versions without
-            // the seriesIds filter return the whole queue, which the series check below narrows.
-            var path = string.Concat("api/v3/queue?page=",
-                page.ToString(CultureInfo.InvariantCulture),
-                "&pageSize=",
-                QueuePageSize.ToString(CultureInfo.InvariantCulture),
-                "&sortKey=added&sortDirection=ascending&includeUnknownSeriesItems=false",
-                "&includeSeries=false&includeEpisode=false&seriesIds=",
-                seriesIdText);
-
-            var response = await GetAsync<SonarrQueuePage>(path, cancellationToken)
-                .ConfigureAwait(false);
-
-            if (response.Records is null ||
-                response.Page != page ||
-                response.TotalRecords < 0 ||
-                response.TotalRecords > MaxQueueRecords ||
-                response.Records.Count > QueuePageSize ||
-                (totalRecords.HasValue && totalRecords != response.TotalRecords))
-                throw new InvalidDataException("Sonarr returned an incomplete or changing download queue.");
-
-            totalRecords = response.TotalRecords;
-
-            foreach (var record in response.Records)
-            {
-                if (record is null ||
-                    !seen.Add(record.Id) ||
-                    record.SeriesId is not > 0 ||
-                    record.EpisodeId <= 0 ||
-                    record.SeasonNumber < 0)
-                    throw new InvalidDataException("Sonarr returned an invalid or changing download queue item.");
-
-                if (record.SeriesId == seriesId)
-                    items.Add(new(record.Id, seriesId, record.EpisodeId, record.SeasonNumber));
-            }
-
-            if (seen.Count >= totalRecords)
-                break;
-
-            if (response.Records.Count == 0)
-                throw new InvalidDataException("Sonarr download queue was truncated.");
-
-            page = checked(page + 1);
+            if (record.SeriesId == seriesId)
+                items.Add(new(record.Id, seriesId, record.EpisodeId, record.SeasonNumber));
         }
-
-        if (seen.Count != totalRecords)
-            throw new InvalidDataException("Sonarr download queue was truncated or changed during paging.");
 
         return items;
     }
