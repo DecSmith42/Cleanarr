@@ -89,6 +89,15 @@ html, body {
     box-shadow: none;
 }
 
+/* A table inside an outlined paper uses the paper's outline, not a second one. */
+.cleanarr-content .mud-paper .mud-table {
+    border: 0;
+}
+
+.cleanarr-content .mud-table-container {
+    border-radius: 16px;
+}
+
 .cleanarr-content .mud-button-root:not(.mud-icon-button) {
     border-radius: 999px;
 }
