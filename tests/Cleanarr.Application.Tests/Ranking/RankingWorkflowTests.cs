@@ -509,7 +509,7 @@ public sealed class RankingWorkflowTests
     ///     planned group instead, so disk_c is recorded as stale with an Informational failure.
     /// </summary>
     [Fact(Skip = "Spec question: StorageVolumeRunRecords.Build applies a stale library group to an unmapped member " +
-                 "(src/Cleanarr.Application/Storage/StorageVolumeRunRecords.cs:43-53). Unskip once decided.")]
+                 "(src/Cleanarr.Application/Storage/StorageVolumeRunRecords.cs:42,51-54); design 07 sections 8.7 and 10 lean toward the code, so this test may be wrong.")]
     public async Task RunAsync_InVolumeMode_AnUnmappedMemberOfAStaleGroup_TakesItsStatusFromTheSet()
     {
         var runStore = new RecordingRunStore();
@@ -572,6 +572,33 @@ public sealed class RankingWorkflowTests
 
         Assert.Equal(2, runStore.VolumeMeasurements!.Sum(record => record.RecommendationItemCount ?? 0));
         Assert.Equal(130, runStore.VolumeMeasurements!.Sum(record => record.RecommendationReclaimedBytes ?? 0));
+    }
+
+    [Fact]
+    public async Task RunAsync_InVolumeMode_WithNoRadarrMapping_RecordsEveryVolumeWithNoCountsAndOnlyInformationalFailures()
+    {
+        var runStore = new RecordingRunStore();
+
+        var workflow = CreateWorkflow(new FakeMeasurementProvider(null),
+            new RecordingSnapshotStore(),
+            runStore,
+            new FakeInputGatherer([RankableCandidate(701, new("/remote/movies/Sample Film A", []), 60)]),
+            layout: VolumeRunLayouts.SonarrOnly(),
+            selector: new ThrowingSelector(),
+            volumeMeasurements: VolumeRunLayouts.Measuring(VolumeRunLayouts.Available("disk_a", "fs-a", 0, 1_000, Now),
+                VolumeRunLayouts.Withheld("disk_b", StorageVolumeStatus.Failed, StorageVolumeFailureCategory.TimedOut)));
+
+        await workflow.RunAsync();
+
+        Assert.Equal([("disk_a", StorageVolumeStatus.Available), ("disk_b", StorageVolumeStatus.Failed)],
+            runStore.VolumeMeasurements!.Select(record => (record.VolumeName.Value, record.Status)));
+
+        Assert.All(runStore.VolumeMeasurements!, record => Assert.Null(record.RecommendationItemCount));
+        Assert.All(runStore.VolumeMeasurements!, record => Assert.Null(record.RecommendationReclaimedBytes));
+
+        var storage = Assert.Single(runStore.Failures, failure => failure.Source == StorageSourceNames.Storage);
+        Assert.Equal("Storage volume 'disk_b' did not respond within the measurement timeout.", storage.ErrorMessage);
+        Assert.Equal(SourceFailureSeverity.Informational, storage.Severity);
     }
 
     [Fact]

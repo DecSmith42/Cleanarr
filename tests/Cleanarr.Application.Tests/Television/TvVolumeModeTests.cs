@@ -406,6 +406,99 @@ public sealed class TvVolumeModeTests
     }
 
     [Fact]
+    public async Task VolumeModeRun_MembersOfOneGroup_EachRecordTheGroupAndOnlyTheirOwnSelectedSeries()
+    {
+        var layout = ThreeVolumes();
+
+        var stores = new TvMemoryStores
+        {
+            Policy = Policy with
+            {
+                FreeSpaceBufferBytes = 2_500,
+            },
+        };
+
+        // disk_b and disk_c share one filesystem. The group needs 2,500 bytes: it takes 1, 2 (disk_b) and 3 (disk_c),
+        // and stops before 4 (disk_b).
+        var run = await RunAsync(layout,
+            stores,
+            Measuring(Withheld("disk_a", StorageVolumeStatus.Failed, StorageVolumeFailureCategory.MeasurementFailed),
+                Available("disk_b", "fs-1", 0, 10_000, Now),
+                Available("disk_c", "fs-1", 0, 10_000, Now)),
+            new Dictionary<int, ArrStorageLocation>
+            {
+                [1] = new("/remote/tv/Sample Series A", []),
+                [2] = new("/remote/tv/Sample Series B", []),
+                [3] = new("/remote/tv-kids/Sample Series C", []),
+                [4] = new("/remote/tv/Sample Series D", []),
+            });
+
+        var records = run.VolumeMeasurements;
+
+        Assert.Equal([
+                ("disk_b + disk_c", (int?)2, (long?)(2 * SeriesBytes)),
+                ("disk_b + disk_c", 1, SeriesBytes),
+            ],
+            records
+                .Skip(1)
+                .Select(record => (record.GroupName, record.RecommendationItemCount, record.RecommendationReclaimedBytes)));
+
+        Assert.Equal(3 * SeriesBytes, records.Sum(record => record.RecommendationReclaimedBytes ?? 0));
+        Assert.Equal((null, StorageVolumeStatus.Failed, (int?)null), (records[0].GroupName, records[0].Status, records[0].RecommendationItemCount));
+
+        var storage = Assert.Single(run.Failures, failure => failure.Source == StorageSourceNames.Storage);
+        Assert.Equal(("Storage volume 'disk_a' could not be measured.", SourceFailureSeverity.Informational),
+            (storage.ErrorMessage, storage.Severity));
+    }
+
+    [Fact]
+    public async Task VolumeModeRun_AStaleSonarrGroup_IsRecordedStaleWithItsGroupAndNoCounts_AndBlocks()
+    {
+        var layout = ThreeVolumes();
+
+        var stores = new TvMemoryStores
+        {
+            Policy = Policy,
+        };
+
+        var run = await RunAsync(layout,
+            stores,
+            Measuring(Available("disk_a", "fs-a", 0, 10_000, Now),
+                Available("disk_b", "fs-b", 500, 10_000, Now.AddHours(-2)),
+                Available("disk_c", "fs-c", 0, 10_000, Now)),
+            new Dictionary<int, ArrStorageLocation>
+            {
+                [1] = new("/remote/tv/Sample Series A", []),
+                [3] = new("/remote/tv-kids/Sample Series C", []),
+            });
+
+        Assert.Equal(new RunVolumeMeasurement
+            {
+                VolumeName = Name("disk_b"),
+                GroupName = "disk_b",
+                Status = StorageVolumeStatus.Stale,
+                FailureCategory = StorageVolumeFailureCategory.Stale,
+                FreeBytes = 500,
+                TotalBytes = 10_000,
+                AsOfUtc = Now.AddHours(-2),
+            },
+            run.VolumeMeasurements[1]);
+
+        // disk_a is Radarr only: available in the set and never planned for TV.
+        Assert.Equal(("disk_a", StorageVolumeStatus.Available, (int?)null),
+            (run.VolumeMeasurements[0].GroupName, run.VolumeMeasurements[0].Status,
+                run.VolumeMeasurements[0].RecommendationItemCount));
+
+        Assert.Equal((1, SeriesBytes),
+            (run.VolumeMeasurements[2].RecommendationItemCount!.Value,
+                run.VolumeMeasurements[2].RecommendationReclaimedBytes!.Value));
+
+        var storage = Assert.Single(run.Failures, failure => failure.Source == StorageSourceNames.Storage);
+        Assert.Equal(("Storage volume 'disk_b' has a measurement that is too old to use.", SourceFailureSeverity.Blocking),
+            (storage.ErrorMessage, storage.Severity));
+    }
+
+    [Fact]
     public async Task LegacyRun_RecordsNoStorageFailureAndNoVolumes_EvenWhenMeasurementFails()
     {
         var stores = new TvMemoryStores
@@ -534,6 +627,39 @@ public sealed class TvVolumeModeTests
         var overview = await Query(stores, layout, new ForbiddenVolumeMeasurementService()).GetOverviewAsync();
 
         AssertWithheld(overview.Recommendations, StorageVolumeMode.RankingPredatesLayoutReason);
+    }
+
+    /// <summary>Runs one volume-mode TV ranking over series 1 to 4 and returns its stored run.</summary>
+    private static async Task<RankingRunRecord> RunAsync(
+        StorageLayout layout,
+        TvMemoryStores stores,
+        FixedVolumeMeasurementService measurements,
+        IReadOnlyDictionary<int, ArrStorageLocation> locations)
+    {
+        var clock = new FrozenClock(Now);
+
+        await new TvRankingWorkflow(stores,
+                stores,
+                new FixedGatherer(new([TvTestData.Input(1), TvTestData.Input(2), TvTestData.Input(3), TvTestData.Input(4)], [])
+                {
+                    StorageLocations = locations,
+                }),
+                stores,
+                new TvRankingProgressTracker(),
+                clock,
+                Workflow(layout, stores, new ForbiddenVolumeMeasurementService()),
+                new SeerrRequesterDirectory(),
+                layout,
+                measurements)
+            .RunAsync();
+
+        Assert.Equal(1, measurements.Calls);
+
+        var run = Assert.Single(stores.Runs);
+        Assert.Equal(RankingRunStatus.Completed, run.Status);
+        Assert.Equal(["disk_a", "disk_b", "disk_c"], run.VolumeMeasurements.Select(record => record.VolumeName.Value));
+
+        return run;
     }
 
     private static TvStorageRecommendationWorkflow Workflow(
