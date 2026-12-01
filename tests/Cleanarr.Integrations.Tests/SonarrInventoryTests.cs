@@ -183,6 +183,33 @@ public sealed class SonarrInventoryTests
     }
 
     [Fact]
+    public async Task MalformedResponses_NeverPutAPathInTheThrownMessage()
+    {
+        await using var seriesProvider = CreateProvider(SnapshotHttpMessageHandler.Returning(
+            """[{"title":"Show","status":"ended","tags":[],"path":"/remote/tv/Sentinel Series"}]"""));
+
+        var seriesError = await Assert.ThrowsAsync<InvalidDataException>(() => seriesProvider
+            .GetRequiredService<ISonarrClient>()
+            .GetSeriesAsync());
+
+        await using var filesProvider = CreateProvider(SnapshotHttpMessageHandler.Returning(
+            """
+            [{"id":9,"seriesId":7,"size":1,"path":"/remote/tv/Sentinel Series/a.mkv"},
+             {"id":9,"seriesId":7,"size":1,"path":"/remote/tv/Sentinel Series/b.mkv"}]
+            """));
+
+        var filesError = await Assert.ThrowsAsync<InvalidDataException>(() => filesProvider
+            .GetRequiredService<ISonarrClient>()
+            .GetEpisodeFilesAsync(7));
+
+        foreach (var error in new Exception[] { seriesError, filesError })
+        {
+            Assert.DoesNotContain("/remote", error.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("Sentinel", error.ToString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task Files_DistinguishKnownZeroSizeFromUnknownAddition()
     {
         await using var provider = CreateProvider(

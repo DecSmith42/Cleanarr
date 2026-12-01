@@ -472,8 +472,9 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
 - TVDb, TMDb TV, TMDb movie, and local Sonarr/Plex identifiers are separate namespaces. Reject conflicting identities.
 - TV metadata uses aggregate credits and details' creator data. Apply protection against all fetched credits, not only
   top-billed people displayed in the UI. TV critic scoring and automatic import-list protection are not implemented.
-- TV and movie storage previews are independent alternatives, not additive savings. Multi-volume allocation is not
-  implemented. TV deletion is whole-series only, through `SonarrSeriesManagementService`.
+- TV and movie storage previews are independent alternatives, not additive savings. In volume mode each item is
+  allocated to a volume at ranking time, but per-volume recommendations are not implemented, so volume mode withholds
+  every preview. TV deletion is whole-series only, through `SonarrSeriesManagementService`.
 
 ## Destructive-operation safety
 

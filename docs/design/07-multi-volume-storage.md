@@ -228,8 +228,9 @@ a recorded response from a real server):
   and `rootFolderPath`, which the controller derives from `path` through the root folder service.
 - Radarr's `MovieFileResource` (`Radarr.Api.V3/MovieFiles/MovieFileResource.cs`) has a public mapping that sets `path`
   to `Path.Combine(movie.Path, relativePath)` and a private one that leaves it null. `MovieResource`'s mapping builds
-  the embedded `movieFile` through the public one, and `MovieController`'s list endpoint changes nothing after it, so
-  `movieFile.path` is set whenever Radarr loads the movie file. That contradicts the earlier assumption that it may be
+  the embedded `movieFile` through the public one. `MovieController`'s list endpoint then sets statistics, `hasFile`,
+  `sizeOnDisk` and `rootFolderPath`, but nothing touches `movieFile`, so `movieFile.path` is set whenever Radarr loads
+  the movie file. That contradicts the earlier assumption that it may be
   null. Cleanarr still tolerates a null `movieFile.path`, as section 7 requires, because whether every movie's file is
   loaded for the list was not confirmed from source.
 
@@ -858,6 +859,8 @@ As shipped in PR 3:
   zero. A row that cannot be read back exactly (an unknown code, an allocated code without a valid volume name, or a
   finding code with a volume name) reads as `PathMissing`, so a garbled row is never counted on a volume.
 - Both saves refuse an allocation set that does not name exactly the saved snapshots, one each.
+- Both allocation reads return nothing for a run that is not completed, and a snapshot missing from the result is
+  treated as `PathMissing`.
 
 Repositories:
 
