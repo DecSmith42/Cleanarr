@@ -1,0 +1,322 @@
+@page "/automation/runs/{Id:guid}"
+@rendermode InteractiveServer
+@implements IDisposable
+@inject IAutomationQueryService QueryService
+@inject ILogger<AutomationRunPage> Logger
+
+<PageTitle>Automation run</PageTitle>
+
+<MudStack Spacing="4">
+    <div>
+        <MudText Typo="Typo.h3" GutterBottom="true">Automation run</MudText>
+        <MudText Color="Color.Secondary">
+            What one automation run planned, what it checked and why it ended. A run's limits and versions are the ones
+            it was pinned to when it started.
+        </MudText>
+        <MudButton Href="/automation" StartIcon="@Icons.Material.Filled.ArrowBack" Class="mt-2">
+            Automation
+        </MudButton>
+    </div>
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary"/>
+    }
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_error</MudAlert>
+    }
+
+    @if (_notFound)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" data-testid="automation-run-not-found">
+            No automation run with this ID was found. It may belong to another Cleanarr database.
+        </MudAlert>
+    }
+
+    @if (_detail is { } detail)
+    {
+        var run = detail.Run;
+        var isDryRun = run.Mode == AutomationMode.DryRun;
+
+        @if (isDryRun)
+        {
+            <MudAlert Severity="Severity.Info" Variant="Variant.Filled" data-testid="dry-run-banner">
+                Dry run: nothing was deleted. Free space figures are projected.
+            </MudAlert>
+        }
+
+        <MudPaper Class="pa-4" data-testid="automation-run-summary">
+            <div class="d-flex justify-space-between align-center gap-2 flex-wrap">
+                <MudText Typo="Typo.h5" HtmlTag="h2">
+                    @AutomationDisplay.Library(run.Library) · @AutomationDisplay.Trigger(run.Trigger)
+                </MudText>
+                <div class="d-flex gap-2">
+                    <MudChip T="string" Size="Size.Small" Color="@AutomationDisplay.ModeColor(run.Mode)">
+                        @AutomationDisplay.Mode(run.Mode)
+                    </MudChip>
+                    <MudChip T="string" Size="Size.Small" Color="@AutomationDisplay.StatusColor(run.Status)"
+                             data-testid="automation-run-status">
+                        @AutomationDisplay.Status(run.Status)
+                    </MudChip>
+                </div>
+            </div>
+
+            @if (AutomationDisplay.RunReason(run) is { } reason)
+            {
+                <MudText Class="mt-2" data-testid="automation-run-reason">
+                    <strong>@(run.StopReason is not null ? "Ended because:" : "Skipped because:")</strong>
+                    @reason
+                    @if (run.SkipDetail is { Length: > 0 } skipDetail)
+                    {
+                        <span> @skipDetail</span>
+                    }
+                </MudText>
+            }
+            @if (AutomationDisplay.Warnings(run.Warnings) is { } warning)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mt-2"
+                          data-testid="automation-run-warning">
+                    @warning
+                </MudAlert>
+            }
+
+            <MudGrid Class="mt-2">
+                <MudItem xs="12" sm="6" md="3">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Started</MudText>
+                    <MudText>@AutomationDisplay.Time(run.StartedUtc)</MudText>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Finished</MudText>
+                    <MudText>@AutomationDisplay.Time(run.CompletedUtc)</MudText>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Automation policy</MudText>
+                    <MudText data-testid="automation-run-policy-version">v@(run.AutomationPolicyVersion)</MudText>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Ranking policy</MudText>
+                    <MudText>@(run.RankingPolicyVersion is { } rankingVersion ? $"v{rankingVersion}" : "—")</MudText>
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Ranking run</MudText>
+                    <MudText Style="overflow-wrap: anywhere">
+                        @(run.RankingRunId is { } rankingRunId
+                            ? rankingRunId.ToString("D", CultureInfo.InvariantCulture)
+                            : "—")
+                    </MudText>
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Limits</MudText>
+                    <MudText>
+                        @(run.MaxBytesPerRun is { } maxBytes
+                            ? $"Up to {AutomationDisplay.Plural(run.MaxItemsPerRun, "item")} and {AutomationDisplay.Bytes(maxBytes)} per run"
+                            : $"Up to {AutomationDisplay.Plural(run.MaxItemsPerRun, "item")} per run, with no byte limit")
+                    </MudText>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Free-space target</MudText>
+                    <MudText>@(run.TargetFreeBytes is { } target ? AutomationDisplay.Bytes(target) : "Not set")</MudText>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Free at start</MudText>
+                    <MudText data-testid="automation-run-start-free">
+                        @if (run.StartFreeBytes is { } startFree)
+                        {
+                            @AutomationDisplay.Bytes(startFree)
+                            @if (run.StartTotalBytes is { } total)
+                            {
+                                <span> of @AutomationDisplay.Bytes(total)</span>
+                            }
+                            @if (run.StartMeasuredUtc is { } measured)
+                            {
+                                <span>, measured @AutomationDisplay.Time(measured)</span>
+                            }
+                        }
+                        else
+                        {
+                            <span>Not measured</span>
+                        }
+                    </MudText>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        @(isDryRun ? "Projected free at end" : "Free at end")
+                    </MudText>
+                    <MudText data-testid="automation-run-end-free">@AutomationDisplay.Bytes(run.EndFreeBytes)</MudText>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        @(isDryRun ? "Would delete" : "Deleted")
+                    </MudText>
+                    <MudText>
+                        @run.ItemsDeleted of @AutomationDisplay.Plural(run.ItemsPlanned, "planned item"),
+                        @AutomationDisplay.Bytes(run.ExpectedBytesDeleted) expected
+                    </MudText>
+                </MudItem>
+            </MudGrid>
+        </MudPaper>
+
+        <MudPaper Class="pa-4">
+            <MudText Typo="Typo.h5" HtmlTag="h2" GutterBottom="true">Planned items</MudText>
+            <MudTable Items="detail.Items" Hover="true" Dense="true" Breakpoint="Breakpoint.Sm"
+                      aria-label="Planned items" data-testid="automation-run-items">
+                <HeaderContent>
+                    <MudTh>Position</MudTh>
+                    <MudTh>Title</MudTh>
+                    <MudTh>Expected</MudTh>
+                    <MudTh>Cumulative</MudTh>
+                    <MudTh>Score</MudTh>
+                    <MudTh>Outcome</MudTh>
+                    <MudTh>@(isDryRun ? "Projected free after" : "Free after")</MudTh>
+                    <MudTh>Reasons</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd DataLabel="Position">@(context.Position + 1)</MudTd>
+                    <MudTd DataLabel="Title">
+                        @(context.Title ?? "Unknown title")
+                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block">@FormatTarget(context)</MudText>
+                    </MudTd>
+                    <MudTd DataLabel="Expected">@AutomationDisplay.Bytes(context.ExpectedBytes)</MudTd>
+                    <MudTd DataLabel="Cumulative">
+                        @(context.Outcome == AutomationItemOutcome.ExcludedAntiChurn
+                            ? "—"
+                            : AutomationDisplay.Bytes(context.CumulativeExpectedBytes))
+                    </MudTd>
+                    <MudTd DataLabel="Score">@context.RankingScore.ToString("0.000", CultureInfo.CurrentCulture)</MudTd>
+                    <MudTd DataLabel="Outcome">
+                        <MudChip T="string" Size="Size.Small" Color="@AutomationDisplay.OutcomeColor(context.Outcome)"
+                                 data-testid="automation-item-outcome">
+                            @AutomationDisplay.Outcome(context.Outcome)
+                        </MudChip>
+                    </MudTd>
+                    <MudTd DataLabel="@(isDryRun ? "Projected free after" : "Free after")">
+                        @if (isDryRun)
+                        {
+                            @if (context.ProjectedFreeBytesAfter is { } projected)
+                            {
+                                @AutomationDisplay.Bytes(projected)
+                                <span> (projected)</span>
+                            }
+                            else
+                            {
+                                <span>—</span>
+                            }
+                        }
+                        else
+                        {
+                            @AutomationDisplay.Bytes(context.FreeBytesAfter)
+                        }
+                    </MudTd>
+                    <MudTd DataLabel="Reasons">
+                        @if (context.Reasons.Count > 0)
+                        {
+                            <ul class="ma-0 pl-4">
+                                @foreach (var itemReason in context.Reasons)
+                                {
+                                    <li>@itemReason</li>
+                                }
+                            </ul>
+                        }
+                        else
+                        {
+                            @DescribeOutcome(context.Outcome)
+                        }
+                    </MudTd>
+                </RowTemplate>
+                <NoRecordsContent>
+                    <MudText>No items were planned.</MudText>
+                </NoRecordsContent>
+            </MudTable>
+            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2">
+                Items are in plan order, a strict prefix of the storage preview. Expected sizes and scores come from the
+                ranking the run was pinned to.
+                @if (isDryRun)
+                {
+                    <span>Projected free space adds the expected size of each item the run would delete to the free
+                        space at the start; it is never a measurement.</span>
+                }
+            </MudText>
+        </MudPaper>
+    }
+</MudStack>
+
+@code
+{
+    private readonly CancellationTokenSource _lifetime = new();
+    private AutomationRunDetail? _detail;
+    private bool _loading = true;
+    private bool _notFound;
+    private string? _error;
+    private Guid _loadedRunId;
+
+    [Parameter]
+    public Guid Id { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!RendererInfo.IsInteractive || (_loadedRunId == Id && _detail is not null))
+            return;
+
+        _loadedRunId = Id;
+        _loading = true;
+        _notFound = false;
+        _error = null;
+        _detail = null;
+
+        try
+        {
+            _detail = await QueryService.GetRunAsync(Id, _lifetime.Token);
+            _notFound = _detail is null;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Could not load an automation run ({ExceptionType}).", ex.GetType().Name);
+            _error = "Unable to load the automation run.";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private static string FormatTarget(AutomationRunItemRecord item)
+    {
+        var parts = new List<string>
+        {
+            item.MediaKind == DeletionMediaKind.Movie
+                ? $"Radarr #{item.ManagerId}"
+                : $"Sonarr #{item.ManagerId}",
+        };
+
+        if (item.TvdbId is { } tvdbId)
+            parts.Add($"TVDb {tvdbId}");
+
+        if (item.TmdbId is { } tmdbId)
+            parts.Add($"TMDb {tmdbId}");
+
+        return string.Join(" · ", parts);
+    }
+
+    private static string DescribeOutcome(AutomationItemOutcome outcome) =>
+        outcome switch
+        {
+            AutomationItemOutcome.WouldDelete => "Revalidation passed, so execution would have sent a deletion.",
+            AutomationItemOutcome.WouldBeIdentityChanged =>
+                "The record no longer matched the ranked media, so nothing would have been sent.",
+            AutomationItemOutcome.ExcludedAntiChurn =>
+                "This item was deleted once before, and automation never deletes an item twice.",
+            AutomationItemOutcome.NotAttempted => "The run stopped before this item.",
+            _ => string.Empty,
+        };
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

@@ -22,6 +22,9 @@ public static class Collections
     /// <summary>Read-only tests against the delayed-integration loading scenario.</summary>
     public const string Loading = "Scenario:Loading";
 
+    /// <summary>Read-only tests against the automation scenario.</summary>
+    public const string Automation = "Scenario:Automation";
+
     /// <summary>State-mutating tests, each of which starts its own isolated host.</summary>
     public const string Isolated = "Scenario:Isolated";
 }
@@ -45,6 +48,10 @@ public sealed class IntegrationErrorsCollection : ICollectionFixture<Integration
 /// <inheritdoc cref="Collections.Loading" />
 [CollectionDefinition(Collections.Loading)]
 public sealed class LoadingCollection : ICollectionFixture<LoadingScenarioFixture>;
+
+/// <inheritdoc cref="Collections.Automation" />
+[CollectionDefinition(Collections.Automation)]
+public sealed class AutomationCollection : ICollectionFixture<AutomationScenarioFixture>;
 
 /// <inheritdoc cref="Collections.Isolated" />
 [CollectionDefinition(Collections.Isolated)]

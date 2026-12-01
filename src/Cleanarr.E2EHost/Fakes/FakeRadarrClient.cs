@@ -55,6 +55,22 @@ public sealed class FakeRadarrClient(
             : [.. importListMovies];
     }
 
+    /// <summary>
+    ///     Replaces the record with <paramref name="movie" />'s ID, so a scenario can change Radarr's data after its
+    ///     ranking has run. Only seeding calls it, before the host reports ready.
+    /// </summary>
+    public void ReplaceMovie(RadarrMovie movie)
+    {
+        ArgumentNullException.ThrowIfNull(movie);
+
+        var index = _movies.FindIndex(candidate => candidate.Id == movie.Id);
+
+        if (index < 0)
+            throw new InvalidOperationException($"Synthetic Radarr movie #{movie.Id} does not exist.");
+
+        _movies[index] = movie;
+    }
+
     public async Task DeleteMovieAsync(int movieId, CancellationToken cancellationToken = default)
     {
         await DelayAsync(cancellationToken)

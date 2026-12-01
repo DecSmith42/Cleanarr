@@ -66,3 +66,8 @@ public sealed class IntegrationErrorsRouteRenderingTests(IntegrationErrorsScenar
 [Collection(Collections.Loading)]
 public sealed class LoadingRouteRenderingTests(LoadingScenarioFixture fixture)
     : RouteRenderingTests<LoadingScenarioFixture>(fixture);
+
+/// <inheritdoc />
+[Collection(Collections.Automation)]
+public sealed class AutomationRouteRenderingTests(AutomationScenarioFixture fixture)
+    : RouteRenderingTests<AutomationScenarioFixture>(fixture);
