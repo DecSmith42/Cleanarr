@@ -692,6 +692,24 @@ public sealed class StorageRecommendationWorkflowTests
     }
 
     [Fact]
+    public async Task VolumeMode_ARuleSavedWhileMeasuring_StillExcludesItsMovie()
+    {
+        var protectedOnA = VolumeSnapshot(RunA, 603);
+        var otherOnA = VolumeSnapshot(RunA, 604);
+        var fixture = new VolumeFixture([protectedOnA, otherOnA]);
+        fixture.Allocate(603, VolumeModeLayouts.On("disk_a"));
+        fixture.Allocate(604, VolumeModeLayouts.On("disk_a"));
+
+        // Another tab protects 603 while the volumes are being measured.
+        fixture.Measurements.OnMeasure = () => fixture.Rules.Add(Rule(ProtectionReason.Manual, "603"));
+
+        var outcome = await fixture.Workflow().RecommendAsync();
+
+        Assert.Equal(StorageMeasurementStatus.PerVolume, outcome.MeasurementStatus);
+        Assert.Equal([otherOnA], fixture.Selector.Calls[0].Candidates);
+    }
+
+    [Fact]
     public async Task VolumeMode_ASnapshotWithNoAllocationRow_IsListedAsPathMissingAndNeverSelected()
     {
         var allocated = VolumeSnapshot(RunA, 1);
@@ -1129,7 +1147,7 @@ public sealed class StorageRecommendationWorkflowTests
             new(new ThrowingMeasurementProvider(new NotSupportedException("Volume mode must not measure a single path.")),
                 SnapshotStore,
                 new FakePolicyProvider(_policy),
-                new FakeProtectionRuleStore([.. Rules]),
+                new FakeProtectionRuleStore(Rules),
                 Selector,
                 new FrozenClock(Now),
                 Layout,
@@ -1234,9 +1252,13 @@ public sealed class StorageRecommendationWorkflowTests
 
         public int Calls { get; private set; }
 
+        /// <summary>Runs during each measurement, to change state while the volumes are being measured.</summary>
+        public Action? OnMeasure { get; set; }
+
         public Task<StorageVolumeMeasurementSet> MeasureAsync(CancellationToken cancellationToken = default)
         {
             Calls++;
+            OnMeasure?.Invoke();
 
             return Task.FromResult(Set);
         }

@@ -245,6 +245,42 @@ public sealed class TvVolumeModeTests
     }
 
     [Fact]
+    public async Task RunContextOverload_AProtectionSavedWhileMeasuring_StillLeavesItsSeriesOut()
+    {
+        var layout = ThreeVolumes();
+        var stores = new TvMemoryStores();
+
+        var measurements = new FixedVolumeMeasurementService(new([
+            Available("disk_a", "fs-a", 0, 10_000, Now),
+            Available("disk_b", "fs-b", 500, 10_000, Now),
+            Available("disk_c", "fs-c", 1_500, 10_000, Now),
+        ]));
+
+        // Another tab protects series 1 while the volumes are being measured.
+        measurements.OnMeasure = () => stores.Protections.Add(new()
+        {
+            Kind = TvProtectionKind.Manual,
+            ExternalId = 1,
+            DisplayLabel = "Keep",
+            UpdatedUtc = Now,
+        });
+
+        var recommendation = await Workflow(layout, stores, measurements)
+            .RecommendAsync(Items(1, 2, 3),
+                Policy,
+                new(layout.Fingerprint,
+                    new Dictionary<int, StorageAllocation>
+                    {
+                        [1] = On("disk_b"),
+                        [2] = On("disk_b"),
+                        [3] = On("disk_c"),
+                    }),
+                null);
+
+        Assert.Equal([2], recommendation.Volumes[0].Items.Select(item => item.SonarrId));
+    }
+
+    [Fact]
     public async Task RunContextOverload_WithNoSnapshots_IsAnEmptyPerVolumePreviewWithoutMeasuring()
     {
         var layout = ThreeVolumes();

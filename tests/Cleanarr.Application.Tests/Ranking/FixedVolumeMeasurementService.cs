@@ -11,9 +11,13 @@ internal sealed class FixedVolumeMeasurementService(StorageVolumeMeasurementSet 
 {
     public int Calls { get; private set; }
 
+    /// <summary>Runs during each measurement, to change state while the volumes are being measured.</summary>
+    public Action? OnMeasure { get; set; }
+
     public Task<StorageVolumeMeasurementSet> MeasureAsync(CancellationToken cancellationToken = default)
     {
         Calls++;
+        OnMeasure?.Invoke();
 
         return Task.FromResult(set);
     }

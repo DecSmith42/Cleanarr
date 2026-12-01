@@ -226,6 +226,15 @@ public sealed class StorageRecommendationWorkflow(
         // Read after measuring, so a measurement taken during this call is never future-dated against it.
         var now = clock.UtcNow;
 
+        // Reloaded after measuring, which can take a while, so a policy or rule saved meanwhile is never missed.
+        policy = await policyProvider
+            .GetCurrentAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        rules = await protectionRuleStore
+            .GetActiveRulesAsync(cancellationToken)
+            .ConfigureAwait(false);
+
         if (GetOutdatedRankingReason(snapshots, policy, rules, now) is { } reason)
             return StorageRecommendationOutcome.RankingOutdated(reason);
 

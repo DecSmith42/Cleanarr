@@ -253,6 +253,11 @@ public sealed class TvStorageRecommendationWorkflow(
         // Read after measuring, so a measurement taken during this call is never future-dated against it.
         var now = clock.UtcNow;
 
+        // Reloaded after measuring, which can take a while, so a protection saved meanwhile is never missed.
+        rules = await protections
+            .GetActiveAsync(cancellationToken)
+            .ConfigureAwait(false);
+
         if (GetLibraryReason(snapshots, policy, rules, now) is { } reason)
             return Unavailable(reason);
 
