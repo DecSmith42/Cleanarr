@@ -96,8 +96,11 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   `RankingRunEntity` and `TvRunEntity`, a hash, null in legacy mode) and one allocation row per snapshot
   (`RankingSnapshotStorageAllocations`, keyed by snapshot ID, and `TvSnapshotStorageAllocations`, keyed by run and
   Sonarr ID): a stored code and, when allocated, the volume name. No path is ever persisted. `StorageAllocationCodes`
-  fixes the stored codes (none is zero) and reads any row it cannot read back exactly as unallocated. The
-  `RankingRunVolumeMeasurements` and `TvRunVolumeMeasurements` tables exist, but nothing writes them yet.
+  fixes the stored codes (none is zero) and reads any row it cannot read back exactly as unallocated. A volume-mode
+  run also stores one row per configured volume (`RankingRunVolumeMeasurements`, `TvRunVolumeMeasurements`): the
+  label, the group it formed, a stored status and failure category, its figures, and the count and bytes of the
+  library's selection allocated to that volume (members of one group count their own items, so rows add up).
+  `StorageVolumeCodes` fixes those codes (none is zero) and reads an unreadable status or category as failed.
 - Every run source failure has an X3 severity (`SourceFailureSeverity`, persisted on `RankingRunSourceFailureEntity` and
   `TvRunFailureEntity`). `Blocking` means the source's data was needed and is missing, stale, truncated or unverifiable
   for a rule or recommendation in use; `Informational` means nothing in the run's active policy depended on it, or each
@@ -106,8 +109,12 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   automation (design 08) will require zero `Blocking` failures, not zero failures. A Seerr read failure is `Blocking`
   only while that library's request rule is on; the TV conflict-count failure is always `Informational`. The
   `StorageAllocation` failure (volume mode, one per run when any item could not be allocated, fixed text with a count)
-  is always `Informational`, because each such item carries its own allocation finding. Severity is never read when
-  selecting or deleting: an unallocated item is excluded by its own allocation code.
+  is always `Informational`, because each such item carries its own allocation finding. In volume mode each volume
+  that is not available adds one `Storage` failure with fixed text naming its label, for movie and TV runs alike:
+  `Blocking` when one of that library's mappings targets the volume, `Informational` otherwise. The legacy movie
+  `Storage` failure stays `Blocking`, and a legacy TV run still records no storage failure. Severity is never read when
+  selecting or deleting: an unallocated item is excluded by its own allocation code, and a withheld volume by its own
+  status.
 - `Cleanarr` registers typed integration clients and application/persistence services. EF Core migrations run at startup.
 - Seerr is optional. `SeerrRegistration.AddCleanarrSeerr` registers the real client only when `Seerr:BaseUrl` or
   `Seerr:ApiKey` is set, and must run before `AddCleanarrApplication`, whose `TryAddSingleton` fallback registers
@@ -138,7 +145,10 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   identity or reuse a movie policy/protection/cache key for TV.
 - `StorageRecommendationWorkflow` withholds recommendations when storage data is missing or stale, or when the volume
   cannot be measured. It never turns missing data into permission to clean up. A measurement failure is recorded on the
-  movie ranking run as a `Storage` source failure; it does not fail the run or break the ranking page.
+  movie ranking run as a `Storage` source failure; it does not fail the run or break the ranking page. Its text is
+  fixed, chosen from a `StorageVolumeFailureCategory` by `StorageVolumeFailures`, in both modes: an exception message
+  is never persisted, because .NET can put the configured path in it. Item paths are never persisted, logged, or
+  written into failure text.
 - `StorageVolumeMeasurer` measures the volume that holds a configured path through `IStorageVolumeSource`;
   `FileSystemStorageMeasurementProvider` and the TV provider call it for their one path. Windows measures the directory itself with `GetDiskFreeSpaceEx`, which covers UNC shares and
   mounted folders. Other hosts resolve symbolic links and pick the longest whole-segment mount-point prefix. Never
@@ -151,23 +161,48 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   GUID on Windows (`win-unc:` serial and size for network volumes only), `dev:major:minor` from
   `/proc/self/mountinfo` through `MountInfoParser` on Linux, and null elsewhere. Identity is opaque, never persisted,
   and only requested by `StorageVolumeMeasurer.Measure`; the single-path providers use `MeasureWithoutIdentity`, so an
-  identity failure cannot fail them. Nothing groups volumes by identity yet.
+  identity failure cannot fail them.
+- In volume mode `StorageVolumeMeasurementService` takes a measurement set: each configured volume once, in name
+  order, on the thread pool with `Storage:MeasurementTimeout` (10 seconds by default). A timeout is `Failed` with
+  `TimedOut`; while the abandoned call is still blocked, that volume reports `TimedOut` again without another call, so
+  at most one blocked thread exists per volume. Not ready is `Unavailable`, a classified exception `Failed`, a
+  future-dated measurement or more free than total bytes `Invalid`, and, with more than one volume configured, a null
+  identity `IdentityUnknown`. `StorageVolumeMeasurementSet` groups the available volumes by identity; a group is
+  named by its members joined with ` + ` and takes its first member's figures, and groups with equal free and total
+  bytes get a warning, never a merge. Staleness is checked per library. Nothing caches a set. Legacy mode never calls
+  the service; `AddCleanarrApplication` falls back to `UnconfiguredStorageVolumeMeasurementService`, which reports
+  every volume as failed.
 - `StorageLayout` (`Cleanarr.Domain.Storage`) holds the configured volumes and the Radarr and Sonarr path-prefix
   mappings onto them. `CleanarrStorageConfiguration.AddCleanarrStorage` reads the `Storage` section,
   `StorageLayoutFactory.Create` validates it, and the layout is registered once as a singleton, so a change needs a
   restart. It runs before `AddCleanarrApplication`, whose `TryAddSingleton` fallback is the legacy
   `StorageLayout.Empty`. With no `Storage:Volumes` the layout is legacy and registers exactly the single-path
-  providers. Volume mode registers no measurement provider, and both recommendation workflows return `Unavailable`
-  with "Per-volume storage recommendations are not available in this version." before measuring. In volume mode the
+  providers. Volume mode registers no single-path provider, only `StorageVolumeMeasurementService`. In volume mode the
   movie and TV ranking workflows record the layout fingerprint when a run starts and allocate each item through
   `StoragePathAllocator` (longest whole-segment prefix per source; the folder decides the volume and file paths only
   check it) from an `ArrStorageLocation`: the Radarr movie folder and embedded `movieFile.path`, or the Sonarr series
   folder and episode-file paths. The location rides beside the scoring input (`RankingCandidate.StorageLocation`,
   `TvGatheringResult.StorageLocations`), never inside it, and its `ToString` prints no path. Allocations are saved with
-  the snapshots in one transaction; readers pass the snapshots' run ID, never "the latest run". The movie workflow
-  never measures or selects in volume mode, so it stores no storage or recommendation totals. Nothing measures volumes
-  yet, and nothing implements design 08's `IVolumeModeIndicator` yet. The source names `Storage` and
-  `StorageAllocation` are defined once, in `StorageSourceNames`.
+  the snapshots in one transaction; readers pass the snapshots' run ID, never "the latest run". Nothing implements
+  design 08's `IVolumeModeIndicator` yet. The source names `Storage` and `StorageAllocation` are defined once, in
+  `StorageSourceNames`.
+- In volume mode both recommendation workflows plan per volume group through the pure
+  `MultiVolumeRecommendationPlanner`, which calls the existing `StorageRecommendationSelector` or
+  `SeriesRecommendationSelector` once per available group over the items allocated to that group's members, against
+  that library's buffer. An unallocated item, or one on a withheld volume, is listed and never selected. A volume the
+  library maps to that is not available forms no group, and a group whose measurement is stale or future-dated for
+  the library is withheld; other groups are unaffected. Library-level checks withhold every group: no mapping for the
+  library, a snapshots' run with no or another layout fingerprint, and each existing outdated-ranking check. The
+  movie outcome is `StorageMeasurementStatus.PerVolume` with `Volumes` and `Unallocated`; the TV preview has
+  `IsPerVolume`, `Volumes` and `Unallocated`, with `IsAvailable` false and no items. Anything that needs a single
+  available preview therefore refuses, so neither ranking page offers a bulk delete in volume mode until the
+  per-volume page work lands. The TV query passes the completed run's fingerprint and allocations
+  (`TvStorageRunContext`); the two-argument TV `RecommendAsync` withholds in volume mode. Runs plan from their own
+  in-memory allocations, because a run's stored allocations are not readable until it completes, store one volume row
+  per configured volume, and leave the single storage and recommendation columns null. Design 06's changed-series
+  exclusion (06-D17) and season preview do not exist yet; the design 06 PR that adds them applies the exclusion
+  before grouping in the TV volume branch and withholds the season preview in volume mode with
+  `StorageVolumeMode.SeasonPreviewUnavailableReason`.
 - Recommendations remain preview-only. The Radarr and Sonarr management services revalidate stable identities and then,
   immediately before each explicitly confirmed deletion request, re-run the ranking eligibility and protection evaluators
   against current manager data, current rules and policy, and TMDb metadata. Watch activity is not re-aggregated: the
@@ -489,8 +524,9 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
 - TV metadata uses aggregate credits and details' creator data. Apply protection against all fetched credits, not only
   top-billed people displayed in the UI. TV critic scoring and automatic import-list protection are not implemented.
 - TV and movie storage previews are independent alternatives, not additive savings. In volume mode each item is
-  allocated to a volume at ranking time, but per-volume recommendations are not implemented, so volume mode withholds
-  every preview. TV deletion is whole-series only, through `SonarrSeriesManagementService`.
+  allocated to a volume at ranking time and each library previews per volume group; movie and TV selections never
+  mix, and the ranking pages do not show the per-volume previews yet. TV deletion is whole-series only, through
+  `SonarrSeriesManagementService`.
 
 ## Destructive-operation safety
 

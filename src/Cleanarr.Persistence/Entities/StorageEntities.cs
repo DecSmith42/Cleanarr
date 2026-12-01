@@ -32,9 +32,9 @@ public sealed class TvSnapshotStorageAllocationEntity
 }
 
 /// <summary>
-///     One configured volume's measurement recorded on a movie run in volume mode. The table is created now, with
-///     the allocation tables, so multi-volume storage needs one migration; nothing writes it until per-volume
-///     recommendations exist. Holds the volume label and figures only, never a path.
+///     One configured volume's measurement recorded on a movie run in volume mode: its label, group, stored status and
+///     failure category (through <c>StorageVolumeCodes</c>), figures, and the count and bytes of the run's selection
+///     allocated to it. Holds the volume label and figures only, never a path.
 /// </summary>
 public sealed class RankingRunVolumeMeasurementEntity
 {

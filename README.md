@@ -311,7 +311,7 @@ The application reads these configuration sections:
 | `Ranking:TvDebugItemLimit` | Independent Development-only limit on the first Sonarr series ranked; unset by default |
 | `Storage:Path` | Existing movie media directory; free space is measured on the volume that holds it |
 | `Storage:TvPath` | Separate TV media directory; unset by default, withholding TV storage previews until configured |
-| `Storage:Volumes`, `Storage:PathMappings`, `Storage:MeasurementTimeout` | Several storage volumes, not usable yet: they are validated at startup, but every storage preview is withheld (see below) |
+| `Storage:Volumes`, `Storage:PathMappings`, `Storage:MeasurementTimeout` | Several storage volumes, not usable yet: they are validated at startup and measured, but the ranking pages do not show their previews (see below) |
 | `Auth`, `AllowedHosts` | Admin login and allowed host names; see [First run](#first-run-set-up-the-admin-login) |
 | `ConnectionStrings:Cleanarr` | SQLite connection string; defaults to `Data Source=cleanarr.db` |
 | `Telemetry:Enabled` | Optional OpenTelemetry export switch; export is also enabled when an OTLP endpoint is configured |
@@ -356,14 +356,14 @@ directory inside one, never at a parent of the mounts. On Windows, drive-letter,
 (`\\server\share\...`) paths are supported.
 
 When a library's storage path is blank, missing, unmounted, or cannot be measured, ranking still works but its storage
-recommendations are withheld. A movie ranking run records the failed measurement as a `Storage` source failure.
+recommendations are withheld. A movie ranking run records the failed measurement as a `Storage` source failure, with
+fixed text such as "The configured storage volume could not be measured." rather than the system's error message.
 Set `Storage:TvPath` explicitly; it does not fall back to the movie path. The two paths may point to the same volume, but
-their previews must not be added together. Each library currently uses one configured measurement volume; automatic
-multi-volume allocation is not supported. The `Storage:Volumes` and `Storage:PathMappings` settings for several volumes
+their previews must not be added together. The `Storage:Volumes` and `Storage:PathMappings` settings for several volumes
 are accepted and checked at startup, and cannot be combined with `Storage:Path` or `Storage:TvPath`. While they are
-set, both ranking pages withhold every storage recommendation with "Per-volume storage recommendations are not
-available in this version.", so keep using the single paths for now. EF Core migrations are applied automatically at
-startup.
+set, Cleanarr measures each volume and records it on every ranking run, but the ranking pages do not show per-volume
+recommendations yet and offer no bulk delete, so keep using the single paths for now. EF Core migrations are applied
+automatically at startup.
 
 In the Development environment, set `Ranking:DebugItemLimit` to a positive integer to rank only that many movies while
 testing. The limit is applied before TMDb enrichment and is ignored in other environments.

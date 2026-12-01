@@ -50,6 +50,10 @@ public sealed class CleanarrStorageConfigurationTests
         Assert.IsType<FileSystemStorageMeasurementProvider>(provider.GetRequiredService<IStorageMeasurementProvider>());
         Assert.IsType<FileSystemTvStorageMeasurementProvider>(
             provider.GetRequiredService<ITvStorageMeasurementProvider>());
+
+        // Nothing calls the volume service in legacy mode; its fallback fails closed if anything ever did.
+        Assert.IsType<UnconfiguredStorageVolumeMeasurementService>(
+            provider.GetRequiredService<IStorageVolumeMeasurementService>());
     }
 
     [Fact]
@@ -101,9 +105,10 @@ public sealed class CleanarrStorageConfigurationTests
         Assert.Equal(["disk_a", "disk_b"], layout.Volumes.Select(volume => volume.Name.Value));
         Assert.Equal(2, layout.Mappings.Count);
 
-        // Nothing measures in this version; both recommendation workflows withhold their previews.
+        // Volume mode measures through the volume service, never a single-path provider.
         Assert.IsType<NullStorageMeasurementProvider>(provider.GetRequiredService<IStorageMeasurementProvider>());
         Assert.IsType<NullTvStorageMeasurementProvider>(provider.GetRequiredService<ITvStorageMeasurementProvider>());
+        Assert.IsType<StorageVolumeMeasurementService>(provider.GetRequiredService<IStorageVolumeMeasurementService>());
     }
 
     [Fact]
@@ -305,6 +310,7 @@ public sealed class CleanarrStorageConfigurationTests
             .Build();
 
         var services = new ServiceCollection();
+        services.AddLogging();
         warnings = services.AddCleanarrStorage(configuration);
         services.AddCleanarrApplication();
 

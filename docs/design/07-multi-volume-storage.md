@@ -1,7 +1,8 @@
 # Design: Free-space planning across several volumes (roadmap item 7)
 
-Status: in progress. PRs 1-3 (section 15) are implemented: volume identity and the shared measurer, the storage layout
-configuration, and allocation with its persistence. Volume mode still withholds every preview. The rest is planned. It
+Status: in progress. PRs 1-4 (section 15) are implemented: volume identity and the shared measurer, the storage layout
+configuration, allocation with its persistence, and per-volume recommendations with their run records. The ranking pages
+do not show the per-volume previews yet (PR 5), so they offer no bulk delete in volume mode. The rest is planned. It
 plans the work for
 [`ROADMAP.md`](../../ROADMAP.md) item 7, "Free-space planning across several volumes", and must be read with the safety
 rules in [`AGENTS.md`](../../AGENTS.md). It interacts with the Compose design in
@@ -1249,6 +1250,39 @@ accepted but undocumented. PR 5 updates the AGENTS.md text that its own changes 
   - a per-volume `Storage` failure is `Blocking` for a mapped volume and withholds only that volume;
   - the current pages render no bulk delete in volume mode (they fail closed through `PerVolume` and
     `IsAvailable=false`).
+
+As shipped in PR 4:
+
+- **06-D17 and the season preview.** Design 06 PR 3, which adds the changed-series exclusion and
+  `RecommendSeasonsAsync`, had not landed. Design 06 section 9 says whichever of the two PRs lands second applies the
+  exclusion to the other branch, so PR 4 builds no `GetSentSinceAsync` and leaves a marked point in the TV volume
+  branch, after the current-protection filter and before grouping, where 06 PR 3 applies it. PR 4 defines the fixed
+  reason `StorageVolumeMode.SeasonPreviewUnavailableReason`, which 06 PR 3 uses to withhold the season preview in
+  volume mode. Until then the TV volume branch is no less safe than the single-path preview, which also lacks 06-D17,
+  and the TV page shows no volume preview and offers no bulk delete in volume mode. The section 14 tests for 06-D17
+  and the season preview move to 06 PR 3.
+- **Run-time inputs.** A run's stored allocations are not readable until it completes, so both runs plan from their
+  in-memory allocations. The movie run calls the planner directly, as its legacy branch calls the selector; the TV run
+  calls the workflow's new overload with a `TvStorageRunContext` (fingerprint and allocations). The TV query passes the
+  completed run's context; the two-argument TV `RecommendAsync` has no run and withholds in volume mode with "TV
+  storage recommendations need the ranking run's storage allocations.". The movie workflow also withholds, as
+  `RankingOutdated`, snapshots that do not all share one run.
+- **Clock.** The workflows and runs read the clock after taking the measurement set, so a volume measured during the
+  call is never future-dated against it.
+- **Hung volumes.** While a timed-out call is still blocked, that volume reports `TimedOut` again without starting
+  another call, so at most one blocked thread exists per volume, and the abandonment is logged once.
+- **Volume rows.** Each member of a group records the count and bytes of the group's selection allocated to that member
+  (section 8.7 left this open), so rows add up without double counting. `GroupName` is null for a volume that was not
+  available. The stored status and category codes are fixed (`StorageVolumeCodes`), and an unreadable one reads back as
+  `Failed`.
+- **Failure categories.** `StorageVolumeFailureCategory` has `MeasurementFailed`, `NotReady`, `NotMounted`,
+  `IdentityUnknown`, `TimedOut`, `Stale` and `Invalid`, each with fixed text in `StorageVolumeFailures`. The
+  measurer throws `StorageVolumeNotMountedException` and the single-path providers `StorageVolumeNotReadyException`,
+  both still `InvalidOperationException`s with the earlier messages, so the category never depends on message text.
+- **Pages.** The movie page shows an info alert for `PerVolume`; the TV page shows the per-volume reason. Neither has a
+  bulk-delete control in volume mode. `RankingOverview.StorageLayoutFingerprintMatches` (section 8.8) is left to PR 5,
+  which is its only reader.
+- **Telemetry.** The movie run's activity records counts only: volumes, groups, withheld volumes and unallocated items.
 
 ### PR 5: `feature/per-volume-ranking-ui`
 
