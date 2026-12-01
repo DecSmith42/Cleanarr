@@ -228,7 +228,7 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
                 .SaveChangesAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException exception) when (SqliteErrors.IsConstraintViolation(exception))
         {
             // The primary key allows one review per entry; a concurrent review got there first.
             throw new DeletionReviewRejectedException("This deletion attempt has already been reviewed.");

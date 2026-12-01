@@ -108,7 +108,7 @@ public sealed class AutomationRunRepository(IDbContextFactory<CleanarrDbContext>
                 .SaveChangesAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException exception) when (SqliteErrors.IsConstraintViolation(exception))
         {
             // The (RunId, Position) primary key keeps one row per planned item.
             throw new AutomationRunStoreException("This automation run item is already recorded.");
@@ -316,7 +316,7 @@ public sealed class AutomationRunRepository(IDbContextFactory<CleanarrDbContext>
                 .SaveChangesAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException exception) when (SqliteErrors.IsConstraintViolation(exception))
         {
             throw new AutomationRunStoreException("The automation run has already been acknowledged.");
         }

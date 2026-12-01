@@ -179,13 +179,20 @@ internal sealed class DeletionReviewService(
 
         var current = matches[0];
 
-        // Every stable ID the audit recorded must still match; one that differs means other media.
-        var tvdbMatches = entry.TvdbId is not { } tvdbId || current.TvdbId == tvdbId;
-        var tmdbMatches = entry.TmdbId is not { } tmdbId || current.TmdbId == tmdbId;
+        // A stable ID present on both sides that differs means other media. A side with no ID says nothing.
+        var tvdbDiffers = entry.TvdbId is { } tvdbId && current.TvdbId is { } currentTvdb && currentTvdb != tvdbId;
+        var tmdbDiffers = entry.TmdbId is { } tmdbId && current.TmdbId is { } currentTmdb && currentTmdb != tmdbId;
 
-        return tvdbMatches && tmdbMatches
+        if (tvdbDiffers || tmdbDiffers)
+            return DeletionReviewHint.RecordChanged;
+
+        // With no recorded ID left to compare, Cleanarr cannot tell whether it is the same series.
+        var anyMatch = (entry.TvdbId is not null && current.TvdbId == entry.TvdbId) ||
+                       (entry.TmdbId is not null && current.TmdbId == entry.TmdbId);
+
+        return anyMatch
             ? DeletionReviewHint.RecordPresent
-            : DeletionReviewHint.RecordChanged;
+            : DeletionReviewHint.CouldNotCheck;
     }
 
     private static async Task<T?> TryReadAsync<T>(Func<Task<T>> read, CancellationToken cancellationToken)

@@ -26,7 +26,8 @@ public abstract class AutomationPolicyRepository<TEntity>(IDbContextFactory<Clea
         if (entity is not null)
             return ToSettings(entity);
 
-        // Like the ranking policies, a library with no saved version gets the default saved as its first version.
+        // Like the ranking policies, a library with no saved version gets the default saved as its first version. Two
+        // first reads at once can each save one; both are the same Off default, and nothing treats version 1 as special.
         return await SaveNewVersionAsync(AutomationPolicySettings.Default, cancellationToken)
             .ConfigureAwait(false);
     }

@@ -271,6 +271,14 @@ public sealed class DeletionReviewServiceTests
             TmdbId = 203,
         };
 
+        // Sonarr no longer reports the TMDb ID the audit recorded, and has no TVDb ID to compare against it.
+        var nothingToCompare = Series(DeletionAuditOutcome.Pending, true) with
+        {
+            ManagerId = 9,
+            TvdbId = null,
+            TmdbId = 203,
+        };
+
         var notFound = Series(DeletionAuditOutcome.Pending, true) with
         {
             ManagerId = 8,
@@ -283,14 +291,17 @@ public sealed class DeletionReviewServiceTests
         };
 
         var hints = await Service()
-            .GetHintsAsync([both, tvdbOnly, tmdbOnly, otherTvdb, otherTmdb, tmdbMissingInSonarr, notFound, noIdentity]);
+            .GetHintsAsync([both, tvdbOnly, tmdbOnly, otherTvdb, otherTmdb, tmdbMissingInSonarr, nothingToCompare, notFound,
+                noIdentity]);
 
         Assert.Equal(DeletionReviewHint.RecordPresent, hints[both.Id]);
         Assert.Equal(DeletionReviewHint.RecordPresent, hints[tvdbOnly.Id]);
         Assert.Equal(DeletionReviewHint.RecordPresent, hints[tmdbOnly.Id]);
         Assert.Equal(DeletionReviewHint.RecordChanged, hints[otherTvdb.Id]);
         Assert.Equal(DeletionReviewHint.RecordChanged, hints[otherTmdb.Id]);
-        Assert.Equal(DeletionReviewHint.RecordChanged, hints[tmdbMissingInSonarr.Id]);
+        // A missing ID in Sonarr is no evidence of other media; the TVDb ID still matches.
+        Assert.Equal(DeletionReviewHint.RecordPresent, hints[tmdbMissingInSonarr.Id]);
+        Assert.Equal(DeletionReviewHint.CouldNotCheck, hints[nothingToCompare.Id]);
         Assert.Equal(DeletionReviewHint.RecordNotFound, hints[notFound.Id]);
         Assert.Equal(DeletionReviewHint.CouldNotCheck, hints[noIdentity.Id]);
 
