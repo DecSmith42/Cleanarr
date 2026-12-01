@@ -37,6 +37,22 @@ public sealed class RadarrMovieManagementServiceTests
     }
 
     [Fact]
+    public async Task DeleteMovieAsync_AutomatedTrigger_ThrowsBeforeAnySourceCallOrAuditEntry()
+    {
+        var harness = new Harness();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.Automated));
+
+        Assert.Equal(0, harness.Client.GetMoviesCalls);
+        Assert.Empty(harness.Client.DeletedMovieIds);
+        Assert.Equal(0, harness.Metadata.Calls);
+        Assert.Empty(harness.Seerr.Calls);
+        Assert.Empty(harness.Audit.Entries);
+    }
+
+    [Fact]
     public async Task DeleteMovieAsync_TwoConcurrentDeletesOfOneMovie_SendOneDeleteAndAuditTheSecondAsIdentityChanged()
     {
         var harness = new Harness();
