@@ -668,7 +668,7 @@ public sealed class StoragePersistenceTests : IDisposable
         .Select(c => c.Name)
         .ToList();
 
-    /// <summary>The columns that existed before the migration: every column except the new fingerprint.</summary>
+    /// <summary>Reads every row of a table as one string per row, using only the given columns.</summary>
     private static async Task<List<string>> RowsAsync(SqliteConnection connection, string table, List<string> columns)
     {
         await using var command = connection.CreateCommand();
