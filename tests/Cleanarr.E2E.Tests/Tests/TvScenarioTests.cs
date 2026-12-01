@@ -321,6 +321,11 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
                         }))
                     .ToHaveCountAsync(1);
 
+                // Only the episode in the file season 2 owns counts as covered; the shared-file episode does not.
+                await Expect(crossSeason.GetByTestId("tv-season-row-details"))
+                    .ToContainTextAsync("1 season-owned files covering 1 of 2 episodes; 2 have a file, shared " +
+                                        "files included.");
+
                 await Expect(crossSeason.GetByTestId("tv-season-numbering"))
                     .ToHaveCountAsync(0);
             });

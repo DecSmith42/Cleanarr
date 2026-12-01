@@ -72,8 +72,9 @@ else
                 <tr data-testid="tv-season-row-details">
                     <td colspan="8">
                         <MudText Typo="Typo.body2">
-                            @season.StoredFileCount season-owned files covering @season.StoredEpisodeCount of
-                            @season.Episodes.Count episodes. Latest aired: @FormatDate(season.LatestAiredUtc) |
+                            @season.StoredFileCount season-owned files covering @OwnedEpisodeCount(season) of
+                            @season.Episodes.Count episodes; @season.StoredEpisodeCount have a file, shared files
+                            included. Latest aired: @FormatDate(season.LatestAiredUtc) |
                             Latest addition: @FormatDate(season.LatestAddedUtc)
                         </MudText>
                         @foreach (var finding in season
@@ -135,6 +136,17 @@ else
     {
         if (!_expanded.Remove(seasonNumber))
             _expanded.Add(seasonNumber);
+    }
+
+    /// <summary>The episodes whose file this season owns; episodes in shared files are not counted.</summary>
+    private static int OwnedEpisodeCount(TvSeasonRankingItem season)
+    {
+        var owned = season
+            .Files
+            .Select(f => f.EpisodeFileId)
+            .ToHashSet();
+
+        return season.Episodes.Count(e => e.EpisodeFileId is { } fileId && owned.Contains(fileId));
     }
 
     private static string Label(TvSeasonRankingItem season) =>
