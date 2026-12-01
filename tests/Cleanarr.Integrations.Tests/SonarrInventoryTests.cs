@@ -104,8 +104,11 @@ public sealed class SonarrInventoryTests
 
         Assert.Equal("/remote/tv/Synthetic show", Assert.Single(await client.GetSeriesAsync()).Path);
 
-        Assert.Equal("/remote/tv/Synthetic show/Season 1/s01e01.mkv",
-            Assert.Single(await client.GetEpisodeFilesAsync(7)).Path);
+        var file = Assert.Single(await client.GetEpisodeFilesAsync(7));
+        Assert.Equal("/remote/tv/Synthetic show/Season 1/s01e01.mkv", file.Path);
+
+        // The record prints identifiers only, so formatting a file never leaks its path.
+        Assert.DoesNotContain("/remote", file.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]

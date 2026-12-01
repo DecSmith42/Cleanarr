@@ -328,7 +328,8 @@ public interface ITvRankingStore
 
     /// <summary>
     ///     Returns the storage allocations of a completed run's snapshots, keyed by Sonarr ID; empty for a legacy-mode
-    ///     or pre-feature run, or a run that is not completed. A row that cannot be read back exactly is unallocated.
+    ///     or pre-feature run, or a run that is not completed. A row that cannot be read back exactly is unallocated, and a
+    ///     snapshot missing from the result must be treated as <c>storage-path-missing</c>, never as allocated.
     /// </summary>
     Task<IReadOnlyDictionary<int, StorageAllocation>> GetAllocationsAsync(
         Guid runId,

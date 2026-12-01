@@ -35,6 +35,11 @@ public sealed class StoragePersistenceTests : IDisposable
                 [2] = Not(StorageAllocationCode.Inconsistent),
             });
 
+        // A run that is not completed offers no allocations, as for TV.
+        Assert.Empty(await new RankingSnapshotRepository(_fixture.CreateContext()).GetAllocationsAsync(runId));
+
+        await CompleteMovieRunAsync(runId);
+
         var allocations = await new RankingSnapshotRepository(_fixture.CreateContext()).GetAllocationsAsync(runId);
 
         Assert.Equal(new Dictionary<int, StorageAllocation>
@@ -91,6 +96,8 @@ public sealed class StoragePersistenceTests : IDisposable
             {
                 [1] = Not(StorageAllocationCode.Unmapped),
             });
+
+        await CompleteMovieRunAsync(runId);
 
         await using var db = _fixture.CreateContext();
         var row = Assert.Single(await db.Set<RankingSnapshotStorageAllocationEntity>().ToListAsync());
@@ -209,6 +216,8 @@ public sealed class StoragePersistenceTests : IDisposable
             {
                 [1] = On("disk_a"),
             });
+
+        await CompleteMovieRunAsync(runId);
 
         var (tvStore, tvRun) = await StartTvRunAsync(Layout().Fingerprint);
 
@@ -528,6 +537,15 @@ public sealed class StoragePersistenceTests : IDisposable
             PolicyVersion = 1,
             CalculatedAtUtc = Now,
         };
+
+    private async Task CompleteMovieRunAsync(Guid runId) =>
+        await new RankingRunRepository(_fixture.CreateContext()).CompleteRunAsync(runId,
+            Now.AddMinutes(1),
+            null,
+            null,
+            null,
+            null,
+            null);
 
     private TestFactory Factory() =>
         new(_fixture.CreateContext);

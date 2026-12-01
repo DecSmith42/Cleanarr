@@ -46,6 +46,13 @@ public sealed class RankingSnapshotRepository(CleanarrDbContext db) : IRankingSn
         Guid runId,
         CancellationToken cancellationToken = default)
     {
+        // As for TV, only a completed run's allocations are read; a run that failed after saving has none to offer.
+        if (!await db
+                .RankingRuns
+                .AnyAsync(r => r.Id == runId && r.Status == nameof(RankingRunStatus.Completed), cancellationToken)
+                .ConfigureAwait(false))
+            return new Dictionary<int, StorageAllocation>();
+
         var rows = await db
             .RankingSnapshots
             .Where(s => s.RunId == runId)
