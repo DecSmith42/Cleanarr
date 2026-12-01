@@ -82,14 +82,15 @@ same volume.
 
 ### 8. Automated cleanup execution
 
-**Today:** recommendations are preview only. Every deletion is confirmed explicitly by the admin.
+**Today:** recommendations are preview only. Every deletion is confirmed explicitly by the admin. Automated cleanup
+ships as a dry run only: a versioned per-library policy (Off or Dry run) with item, byte and free-space limits, a
+persisted cool-down, a kill switch, and runs that revalidate each planned item and record what would be deleted without
+sending any request. It runs only in single-path storage mode.
 
-**Planned only after the items above are stable:**
+**Planned (execution) only after the dry-run period:**
 
-- A deliberate, documented automation policy that is off by default and enabled separately for movies and TV.
-- Hard limits per run, such as a maximum number of items, a maximum number of bytes, and a target free-space level that
-  stops the run once reached.
-- A dry-run mode that records what would have been deleted without sending any request.
+- An Execute mode on the same policy, enabled separately for movies and TV, that also needs a configuration master
+  switch, with the dry run's limits re-measured after each deletion and latching stops when space is not reclaimed.
 - The same revalidation as manual deletion, immediately before each request, with any veto or unavailable data stopping
   that item.
 - Every attempt audited, with the automation policy version recorded alongside the ranking policy version.
