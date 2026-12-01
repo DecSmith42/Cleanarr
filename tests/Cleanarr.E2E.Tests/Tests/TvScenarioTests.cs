@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Cleanarr.Application.Television;
 using Cleanarr.E2E.Tests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
 
@@ -371,6 +373,83 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
 
                 await Expect(page.GetByTestId("tv-season-specials-warning"))
                     .ToBeVisibleAsync();
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task SeasonPreviewToggle_ShowsSeasonRanksAsAnAlternativeWithNoDeleteAction(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.TvRanking,
+            async session =>
+            {
+                var page = session.Page;
+
+                TvSeasonRankingItem first;
+
+                await using (var scope = Fixture.Host.Services.CreateAsyncScope())
+                {
+                    var overview = await scope
+                        .ServiceProvider
+                        .GetRequiredService<ITvRankingQueryService>()
+                        .GetOverviewAsync();
+
+                    Assert.True(overview.SeasonRecommendations.IsAvailable, overview.SeasonRecommendations.UnavailableReason);
+                    first = Assert.IsType<TvSeasonRankingItem>(overview.SeasonRecommendations.Items.FirstOrDefault());
+                }
+
+                // Whole series is the default preview, and the only one with a delete action.
+                await Expect(page.GetByTestId("tv-ranking-recommendation"))
+                    .ToBeVisibleAsync();
+
+                await Expect(page.GetByTestId("tv-ranking-recommendation"))
+                    .ToContainTextAsync("This is an alternative to the other preview, not additional savings.");
+
+                await Expect(Ui.Button(page, "Delete recommendations"))
+                    .ToBeVisibleAsync();
+
+                await page
+                    .GetByTestId("tv-preview-toggle-seasons")
+                    .ClickAsync();
+
+                var seasonPreview = page.GetByTestId("tv-season-recommendation");
+
+                await Expect(seasonPreview)
+                    .ToBeVisibleAsync();
+
+                await Expect(seasonPreview)
+                    .ToContainTextAsync("This is an alternative to the other preview, not additional savings.");
+
+                await Expect(page.GetByTestId("tv-season-recommendation-count"))
+                    .ToContainTextAsync("selected season(s)");
+
+                await Expect(page.GetByTestId("tv-ranking-recommendation"))
+                    .ToHaveCountAsync(0);
+
+                await Expect(Ui.Button(page, "Delete recommendations"))
+                    .ToHaveCountAsync(0);
+
+                await Expect(Ui
+                        .CellsFor(page.GetByTestId("tv-ranking-snapshot-table"), "Recommended")
+                        .First)
+                    .ToHaveTextAsync("-");
+
+                var details = await ExpandSeriesAsync(page, first.SonarrId);
+
+                await Expect(details
+                        .Locator($"[data-testid=\"tv-season-row\"][data-season=\"{first.SeasonNumber}\"]")
+                        .GetByTestId("tv-season-rank"))
+                    .ToHaveTextAsync("#1");
+
+                await page
+                    .GetByTestId("tv-preview-toggle-series")
+                    .ClickAsync();
+
+                await Expect(page.GetByTestId("tv-ranking-recommendation"))
+                    .ToBeVisibleAsync();
+
+                await Expect(details.GetByTestId("tv-season-rank"))
+                    .ToHaveCountAsync(0);
             });
 
     private static async Task<ILocator> ExpandSeriesAsync(IPage page, int sonarrId)

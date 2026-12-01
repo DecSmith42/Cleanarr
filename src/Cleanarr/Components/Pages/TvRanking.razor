@@ -18,7 +18,8 @@
             <MudText Typo="Typo.h3" GutterBottom="true">TV ranking</MudText>
             <MudText Color="Color.Secondary">
                 Review whole-series cleanup candidates ranked by the current TV scoring policy, and, when season
-                candidates are on, each series' seasons. Nothing is deleted automatically.
+                candidates are on, each series' seasons, with a season preview as an alternative to the whole-series
+                preview. Nothing is deleted automatically.
             </MudText>
         </div>
         <MudStack Row="true" Spacing="2">
@@ -36,7 +37,7 @@
     <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
         Recommendations are a dry-run report. Deleting a series is a separate, explicit action that requires
         confirmation and removes its Sonarr record and every locally stored episode file. Seasons can be reviewed in
-        each series' details, but season deletion is not available.
+        each series' details, previewed, and protected, but season deletion is not available.
     </MudAlert>
     <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
         Sonarr import-list protection is not implemented. Use TV series, people, company, tag, or manual protections
@@ -128,86 +129,159 @@
             }
         </MudPaper>
 
-        <MudPaper Class="pa-4" data-testid="tv-ranking-recommendation">
-            <MudText Typo="Typo.h6" GutterBottom="true">Storage recommendation</MudText>
-            @if (!_overview.Recommendations.IsAvailable)
-            {
-                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
-                    @_overview.Recommendations.UnavailableReason
-                </MudAlert>
+        <MudToggleGroup T="PreviewMode" @bind-Value="_previewMode" SelectionMode="SelectionMode.SingleSelection"
+                        Color="Color.Primary" Outlined="true" Size="Size.Small" Style="max-width: 24rem"
+                        data-testid="tv-preview-toggle">
+            <MudToggleItem T="PreviewMode" Value="PreviewMode.WholeSeries" Text="Whole series"
+                           data-testid="tv-preview-toggle-series"/>
+            <MudToggleItem T="PreviewMode" Value="PreviewMode.Seasons" Text="Seasons"
+                           data-testid="tv-preview-toggle-seasons"/>
+        </MudToggleGroup>
 
-                @if (StorageLayout.IsLegacy)
-                {
-                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
-                        TV storage is measured using <code>Storage:TvPath</code>. TV ranking does not require a storage
-                        preview.
-                    </MudText>
-                }
-            }
-            else
-            {
-                var recommendation = _overview.Recommendations;
-
-                <MudGrid>
-                    <MudItem xs="12" sm="3">
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">Current free space</MudText>
-                        <MudText>@FormatBytes(recommendation.CurrentFreeBytes)</MudText>
-                    </MudItem>
-                    <MudItem xs="12" sm="3">
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">Free-space buffer target</MudText>
-                        <MudText>@FormatBytes(recommendation.TargetFreeBytes)</MudText>
-                    </MudItem>
-                    <MudItem xs="12" sm="3">
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">Projected free space</MudText>
-                        <MudText>@FormatBytes(recommendation.CurrentFreeBytes + recommendation.TotalReclaimedBytes)</MudText>
-                    </MudItem>
-                    <MudItem xs="12" sm="3">
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">Meets buffer</MudText>
-                        <MudChip T="string" Size="Size.Small"
-                                 Color="@(recommendation.TargetSatisfied
-                                            ? Color.Success
-                                            : Color.Warning)">
-                            @(recommendation.TargetSatisfied
-                                ? "Yes"
-                                : "No")
-                        </MudChip>
-                    </MudItem>
-                </MudGrid>
-
-                <MudText Class="mt-2">
-                    @recommendation.Items.Count selected candidate(s). This is a separate preview, not additional
-                    savings to add to a movie preview on the same volume.
+        @if (_previewMode == PreviewMode.Seasons)
+        {
+            <MudPaper Class="pa-4" data-testid="tv-season-recommendation">
+                <MudText Typo="Typo.h6" GutterBottom="true">Season storage recommendation</MudText>
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
+                    This is an alternative to the other preview, not additional savings. Season deletion is not
+                    available, so this preview offers no delete action.
                 </MudText>
-
-                @if (recommendation.Items.Count > 0)
+                <TvChangedSeriesNotice Changed="@_overview.SeasonRecommendations.ExcludedChangedSonarrIds.Count"
+                                       Pending="@_overview.SeasonRecommendations.ExcludedPendingSonarrIds.Count"/>
+                @if (!_overview.SeasonRecommendations.IsAvailable)
                 {
-                    <MudDivider Class="my-4"/>
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined"
+                              data-testid="tv-season-recommendation-unavailable">
+                        @_overview.SeasonRecommendations.UnavailableReason
+                    </MudAlert>
+                }
+                else
+                {
+                    var seasonRecommendation = _overview.SeasonRecommendations;
 
-                    <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2" Class="flex-wrap">
-                        <MudNumericField T="int"
-                                         Label="Delete through rank"
-                                         Min="1"
-                                         Max="@recommendation.Items.Count"
-                                         Variant="Variant.Outlined"
-                                         @bind-Value="_deleteThroughRank"
-                                         Style="max-width: 12rem"
-                                         data-testid="tv-delete-through-rank"/>
-                        <MudButton Variant="Variant.Filled"
-                                   Color="Color.Error"
-                                   StartIcon="@Icons.Material.Filled.DeleteSweep"
-                                   Disabled="@(_deleteInProgress || !HasBulkDeletionTargets())"
-                                   OnClick="ConfirmDeleteThroughRankAsync">
-                            Delete recommendations
-                        </MudButton>
-                    </MudStack>
+                    <MudGrid>
+                        <MudItem xs="12" sm="3">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Current free space</MudText>
+                            <MudText>@FormatBytes(seasonRecommendation.CurrentFreeBytes)</MudText>
+                        </MudItem>
+                        <MudItem xs="12" sm="3">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Free-space buffer target</MudText>
+                            <MudText>@FormatBytes(seasonRecommendation.TargetFreeBytes)</MudText>
+                        </MudItem>
+                        <MudItem xs="12" sm="3">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Projected free space</MudText>
+                            <MudText>@FormatBytes(seasonRecommendation.CurrentFreeBytes + seasonRecommendation.TotalReclaimedBytes)</MudText>
+                        </MudItem>
+                        <MudItem xs="12" sm="3">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Meets buffer</MudText>
+                            <MudChip T="string" Size="Size.Small"
+                                     Color="@(seasonRecommendation.TargetSatisfied
+                                                ? Color.Success
+                                                : Color.Warning)">
+                                @(seasonRecommendation.TargetSatisfied
+                                    ? "Yes"
+                                    : "No")
+                            </MudChip>
+                        </MudItem>
+                    </MudGrid>
 
-                    <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2">
-                        Permanently deletes every recommended series from rank 1 through the selected rank, including
-                        all episode files managed by Sonarr.
+                    <MudText Class="mt-2" data-testid="tv-season-recommendation-count">
+                        @seasonRecommendation.Items.Count selected season(s). Open a series to see its season ranks.
                     </MudText>
                 }
-            }
-        </MudPaper>
+            </MudPaper>
+        }
+        else
+        {
+            <MudPaper Class="pa-4" data-testid="tv-ranking-recommendation">
+                <MudText Typo="Typo.h6" GutterBottom="true">Storage recommendation</MudText>
+                @if (_overview.SeasonRecommendations.IsAvailable)
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
+                        This is an alternative to the other preview, not additional savings.
+                    </MudText>
+                }
+                <TvChangedSeriesNotice Changed="@_overview.Recommendations.ExcludedChangedSonarrIds.Count"
+                                       Pending="@_overview.Recommendations.ExcludedPendingSonarrIds.Count"/>
+                @if (!_overview.Recommendations.IsAvailable)
+                {
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                        @_overview.Recommendations.UnavailableReason
+                    </MudAlert>
+
+                    @if (StorageLayout.IsLegacy)
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+                            TV storage is measured using <code>Storage:TvPath</code>. TV ranking does not require a storage
+                            preview.
+                        </MudText>
+                    }
+                }
+                else
+                {
+                    var recommendation = _overview.Recommendations;
+
+                    <MudGrid>
+                        <MudItem xs="12" sm="3">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Current free space</MudText>
+                            <MudText>@FormatBytes(recommendation.CurrentFreeBytes)</MudText>
+                        </MudItem>
+                        <MudItem xs="12" sm="3">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Free-space buffer target</MudText>
+                            <MudText>@FormatBytes(recommendation.TargetFreeBytes)</MudText>
+                        </MudItem>
+                        <MudItem xs="12" sm="3">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Projected free space</MudText>
+                            <MudText>@FormatBytes(recommendation.CurrentFreeBytes + recommendation.TotalReclaimedBytes)</MudText>
+                        </MudItem>
+                        <MudItem xs="12" sm="3">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Meets buffer</MudText>
+                            <MudChip T="string" Size="Size.Small"
+                                     Color="@(recommendation.TargetSatisfied
+                                                ? Color.Success
+                                                : Color.Warning)">
+                                @(recommendation.TargetSatisfied
+                                    ? "Yes"
+                                    : "No")
+                            </MudChip>
+                        </MudItem>
+                    </MudGrid>
+
+                    <MudText Class="mt-2">
+                        @recommendation.Items.Count selected candidate(s). This is a separate preview, not additional
+                        savings to add to a movie preview on the same volume.
+                    </MudText>
+
+                    @if (recommendation.Items.Count > 0)
+                    {
+                        <MudDivider Class="my-4"/>
+
+                        <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2" Class="flex-wrap">
+                            <MudNumericField T="int"
+                                             Label="Delete through rank"
+                                             Min="1"
+                                             Max="@recommendation.Items.Count"
+                                             Variant="Variant.Outlined"
+                                             @bind-Value="_deleteThroughRank"
+                                             Style="max-width: 12rem"
+                                             data-testid="tv-delete-through-rank"/>
+                            <MudButton Variant="Variant.Filled"
+                                       Color="Color.Error"
+                                       StartIcon="@Icons.Material.Filled.DeleteSweep"
+                                       Disabled="@(_deleteInProgress || !HasBulkDeletionTargets())"
+                                       OnClick="ConfirmDeleteThroughRankAsync">
+                                Delete recommendations
+                            </MudButton>
+                        </MudStack>
+
+                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2">
+                            Permanently deletes every recommended series from rank 1 through the selected rank, including
+                            all episode files managed by Sonarr.
+                        </MudText>
+                    }
+                }
+            </MudPaper>
+        }
 
         <MudPaper Class="pa-4">
             <MudText Typo="Typo.h6" GutterBottom="true">Ranking snapshot</MudText>
@@ -273,6 +347,12 @@
                         <MudText Typo="Typo.caption" Color="Color.Secondary">
                             @context.Lifecycle | Sonarr #@context.SonarrId
                         </MudText>
+                        @if (ChangedNote(context.SonarrId) is { } changedNote)
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Warning" data-testid="tv-series-changed">
+                                @changedNote
+                            </MudText>
+                        }
                     </MudTd>
                     <MudTd DataLabel="Status">
                         <MudChip T="string" Size="Size.Small" Color="@StatusColor(context)">@Status(context)</MudChip>
@@ -291,9 +371,11 @@
                                 : "Unknown")
                     </MudTd>
                     <MudTd DataLabel="Recommended">
-                        @(_ranks.TryGetValue(context.SonarrId, out var rank)
-                            ? $"#{rank}"
-                            : "No")
+                        @(_previewMode == PreviewMode.Seasons
+                            ? "-"
+                            : _ranks.TryGetValue(context.SonarrId, out var rank)
+                                ? $"#{rank}"
+                                : "No")
                     </MudTd>
                     <MudTd DataLabel="Actions">
                         <MudIconButton Size="Size.Small"
@@ -412,7 +494,12 @@
                                     }
                                     <TvSeasonTable @key="context.SonarrId"
                                                    Seasons="@_overview.Seasons.GetValueOrDefault(context.SonarrId)"
-                                                   RunRankedSeasons="@(_overview.SnapshotRun?.SeasonDiagnostics is not null)"/>
+                                                   RunRankedSeasons="@(_overview.SnapshotRun?.SeasonDiagnostics is not null)"
+                                                   ShowSeasonRanks="@(_previewMode == PreviewMode.Seasons)"
+                                                   SeasonRanks="@_seasonRanks.GetValueOrDefault(context.SonarrId)"
+                                                   OnProtect="@ProtectSeasonAsync"
+                                                   IsProtected="@IsSeasonProtected"
+                                                   Protecting="@_protecting"/>
 
                                     <MudText Typo="Typo.caption" Class="mt-2">
                                         Source timestamps - Sonarr: @FormatDate(context.InventoryAsOfUtc);
@@ -440,6 +527,10 @@
     private readonly CancellationTokenSource _lifetime = new();
     private readonly HashSet<int> _expanded = [];
     private readonly Dictionary<int, int> _ranks = [];
+
+    // The season preview's ranks, keyed by Sonarr series ID and then season number.
+    private readonly Dictionary<int, IReadOnlyDictionary<int, int>> _seasonRanks = [];
+    private PreviewMode _previewMode = PreviewMode.WholeSeries;
     private readonly HashSet<int> _deletedSonarrIds = [];
     private TvRankingOverview? _overview;
     private IReadOnlyList<TvRankingItem> _rows = [];
@@ -508,6 +599,66 @@
 
         for (var index = 0; index < overview.Recommendations.Items.Count; index++)
             _ranks[overview.Recommendations.Items[index].SonarrId] = index + 1;
+
+        _seasonRanks.Clear();
+
+        foreach (var group in overview
+                     .SeasonRecommendations
+                     .Items
+                     .Select((season, index) => (Season: season, Rank: index + 1))
+                     .GroupBy(s => s.Season.SonarrId))
+            _seasonRanks[group.Key] = group.ToDictionary(s => s.Season.SeasonNumber, s => s.Rank);
+    }
+
+    /// <summary>
+    ///     Why a series' sizes are out of date (design 06 D17): a deletion attempt changed it since the ranking, or one
+    ///     has no recorded outcome. Both previews exclude such a series.
+    /// </summary>
+    private string? ChangedNote(int sonarrId)
+    {
+        if (_overview is null)
+            return null;
+
+        if (_overview.Recommendations.ExcludedPendingSonarrIds.Contains(sonarrId) ||
+            _overview.SeasonRecommendations.ExcludedPendingSonarrIds.Contains(sonarrId))
+            return "A deletion attempt has no recorded outcome; check /deletions.";
+
+        return _overview.Recommendations.ExcludedChangedSonarrIds.Contains(sonarrId) ||
+               _overview.SeasonRecommendations.ExcludedChangedSonarrIds.Contains(sonarrId)
+            ? "Changed by a deletion since this ranking; sizes are out of date."
+            : null;
+    }
+
+    private bool IsSeasonProtected(TvSeasonRankingItem season) =>
+        _protections.Any(p => p.Kind == TvProtectionKind.Season &&
+                              p.ExternalId == season.SeriesTvdbId &&
+                              (p.SeasonNumber is null || p.SeasonNumber == season.SeasonNumber));
+
+    private Task ProtectSeasonAsync(TvSeasonRankingItem season)
+    {
+        if (season.SeriesTvdbId is not > 0)
+            return Task.CompletedTask;
+
+        var series = _overview?.Snapshots.FirstOrDefault(s => s.SonarrId == season.SonarrId);
+        var label = season.SeasonNumber == 0
+            ? "specials (season 0)"
+            : $"season {season.SeasonNumber}";
+
+        return ProtectAsync(new()
+        {
+            Kind = TvProtectionKind.Season,
+            ExternalId = season.SeriesTvdbId.Value,
+            SeasonNumber = season.SeasonNumber,
+            DisplayLabel = series is null
+                ? $"Sonarr #{season.SonarrId}, {label}"
+                : $"{SeriesLabel(series)}, {label}",
+        });
+    }
+
+    private enum PreviewMode
+    {
+        WholeSeries,
+        Seasons,
     }
 
     private async Task RunAsync()

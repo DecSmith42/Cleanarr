@@ -1,5 +1,6 @@
 @page "/ranking/tv/settings"
 @rendermode InteractiveServer
+@using System.Globalization
 @using Cleanarr.Application.Television
 @implements IDisposable
 @inject ITvRankingSettingsService SettingsService
@@ -253,7 +254,9 @@
             <MudText Typo="Typo.h5" GutterBottom="true">TV protection rules</MudText>
             <MudText Color="Color.Secondary" Class="mb-3">
                 Protections are hard vetoes for whole shows. Series rules use TVDb IDs; manual rules use Sonarr series
-                IDs; people and companies use TMDb IDs; tag rules use Sonarr tag IDs. TV rules do not protect movies.
+                IDs; people and companies use TMDb IDs; tag rules use Sonarr tag IDs. Season rules use the series TVDb ID
+                and a Sonarr season number: they protect that season and block deleting the whole series, which would
+                delete it. TV rules do not protect movies.
             </MudText>
             <MudTable Items="_protections" Hover="true" Dense="true" aria-label="TV protection rules"
                       data-testid="tv-protection-rules-table">
@@ -262,6 +265,7 @@
                     <MudTh>ID</MudTh>
                     <MudTh>Label</MudTh>
                     <MudTh>Role</MudTh>
+                    <MudTh>Season</MudTh>
                     <MudTh>Actions</MudTh>
                 </HeaderContent>
                 <RowTemplate>
@@ -269,6 +273,7 @@
                     <MudTd DataLabel="ID">@context.ExternalId</MudTd>
                     <MudTd DataLabel="Label">@context.DisplayLabel</MudTd>
                     <MudTd DataLabel="Role">@(context.Role?.ToString() ?? "Not applicable")</MudTd>
+                    <MudTd DataLabel="Season">@(context.SeasonNumber?.ToString(CultureInfo.InvariantCulture) ?? "Not applicable")</MudTd>
                     <MudTd DataLabel="Actions">
                         <MudButton Size="Size.Small" Disabled="@_savingRule" OnClick="@(() => EditProtection(context))">
                             Edit
@@ -315,6 +320,13 @@
                             </MudSelect>
                         </MudItem>
                     }
+                    @if (_rule.Kind == TvProtectionKind.Season)
+                    {
+                        <MudItem xs="12" sm="6" md="3">
+                            <MudNumericField T="int?" Label="Sonarr season number" @bind-Value="_rule.SeasonNumber"
+                                             Min="0" Required="true" data-testid="tv-protection-season-number"/>
+                        </MudItem>
+                    }
                 </MudGrid>
                 <MudStack Row="true" Spacing="2" Class="mt-4">
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@_savingRule"
@@ -347,7 +359,7 @@
     private string ExternalIdLabel =>
         _rule.Kind switch
         {
-            TvProtectionKind.Series => "TVDb series ID",
+            TvProtectionKind.Series or TvProtectionKind.Season => "TVDb series ID",
             TvProtectionKind.Person => "TMDb person ID",
             TvProtectionKind.Company => "TMDb company ID",
             TvProtectionKind.SonarrTag => "Sonarr tag ID",
@@ -504,6 +516,7 @@
             ExternalId = rule.ExternalId,
             DisplayLabel = rule.DisplayLabel,
             Role = rule.Role ?? TvCreditRole.Cast,
+            SeasonNumber = rule.SeasonNumber,
         };
     }
 
@@ -540,6 +553,9 @@
                     DisplayLabel = _rule.DisplayLabel.Trim(),
                     Role = _rule.Kind == TvProtectionKind.Person
                         ? _rule.Role
+                        : null,
+                    SeasonNumber = _rule.Kind == TvProtectionKind.Season
+                        ? _rule.SeasonNumber ?? throw new ArgumentException("A season number (0 or more) is required.")
                         : null,
                 },
                 _lifetime.Token);
@@ -669,6 +685,8 @@
         public string DisplayLabel { get; set; } = string.Empty;
 
         public TvCreditRole Role { get; set; } = TvCreditRole.Cast;
+
+        public int? SeasonNumber { get; set; }
     }
 
     public void Dispose()
