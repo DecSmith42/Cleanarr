@@ -336,6 +336,32 @@ public sealed class TvSeasonRankingTests
     }
 
     [Fact]
+    public async Task RealPipelineAppliesASeasonRuleToItsSeasonRowAndTheSeriesRowOnly()
+    {
+        var (stores, _) = await RunRealPipelineAsync(true,
+            rule: new()
+            {
+                Id = Guid.NewGuid(),
+                Kind = TvProtectionKind.Season,
+                ExternalId = 101,
+                SeasonNumber = 2,
+                DisplayLabel = "Keep season 2",
+                IsActive = true,
+            });
+
+        var run = Assert.Single(stores.Runs);
+        var seasons = stores.Seasons[run.RunId];
+
+        Assert.True(seasons[0].CanRecommend);
+        Assert.Equal([new TvFinding(SeasonFindingCodes.ProtectedSeason, "Keep season 2")], seasons[1].ProtectionFindings);
+        Assert.False(seasons[1].CanRecommend);
+
+        var series = Assert.Single(stores.Snapshots[run.RunId]);
+        Assert.True(series.IsProtected);
+        Assert.Contains(series.ProtectionFindings, f => f.Code == SeriesFindingCodes.SeriesHasProtectedSeason);
+    }
+
+    [Fact]
     public async Task RealPipelineKeepsANumberingMismatchOnTheSeasonRowsOnly()
     {
         var off = await RunRealPipelineAsync(false);
@@ -374,9 +400,13 @@ public sealed class TvSeasonRankingTests
 
     private static async Task<(TvMemoryStores Stores, TvTautulliClient Tautulli)> RunRealPipelineAsync(
         bool seasons,
-        bool plexMissesAStoredEpisode = false)
+        bool plexMissesAStoredEpisode = false,
+        TvProtectionRule? rule = null)
     {
         var stores = new TvMemoryStores();
+
+        if (rule is not null)
+            stores.Protections.Add(rule);
 
         if (seasons)
             stores.Policy = new()
