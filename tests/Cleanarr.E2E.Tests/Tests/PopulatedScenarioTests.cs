@@ -44,10 +44,13 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                 var fontsLoaded = await page.EvaluateAsync<bool>(
                     """
                     async () => {
-                        await document.fonts.ready;
-                        const loaded = family => [...document.fonts].some(face =>
-                            face.family.replaceAll('"', '') === family && face.status === 'loaded');
-                        return loaded('Plus Jakarta Sans') && loaded('Inter');
+                        // load() requests the matching bundled faces and resolves with them; a missing
+                        // @font-face resolves empty, and a file that fails to download rejects.
+                        const loaded = async font => {
+                            const faces = await document.fonts.load(font);
+                            return faces.length > 0 && faces.every(face => face.status === 'loaded');
+                        };
+                        return await loaded('800 16px "Plus Jakarta Sans"') && await loaded('400 16px Inter');
                     }
                     """);
 
