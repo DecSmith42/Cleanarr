@@ -1,8 +1,10 @@
 using Cleanarr.Domain.Storage;
 using Cleanarr.Application.Protection;
 using Cleanarr.Application.Ranking;
+using Cleanarr.Application.Requests;
 using Cleanarr.Application.Scoring;
 using Cleanarr.Application.Storage;
+using Cleanarr.Application.Tests.Requests;
 using Cleanarr.Domain.Eligibility;
 using Cleanarr.Domain.Protection;
 using Cleanarr.Domain.Ranking;
@@ -32,8 +34,98 @@ public sealed class RankingQueryServiceTests
         Assert.Equal(500, replacement.CumulativeReclaimedBytes);
     }
 
-    private static RankingQueryService CreateService(IReadOnlyList<RankingSnapshot> snapshots) =>
-        new(new FakeRunStore(),
+    [Fact]
+    public async Task GetOverviewAsync_SeerrUnconfiguredAndNeverRead_HidesRequestBlock()
+    {
+        var overview = await CreateService([Snapshot(1, 0.9, 600)]).GetOverviewAsync();
+
+        Assert.False(overview.ShowSeerrRequests);
+        Assert.Empty(overview.Requesters);
+    }
+
+    [Fact]
+    public async Task GetOverviewAsync_SeerrConfigured_ShowsRequestBlock()
+    {
+        var overview = await CreateService([Snapshot(1, 0.9, 600)],
+                FakeSeerrRequestHistoryProvider.Healthy())
+            .GetOverviewAsync();
+
+        Assert.True(overview.ShowSeerrRequests);
+    }
+
+    [Fact]
+    public async Task GetOverviewAsync_SnapshotCarriesRequestSummary_ShowsRequestBlockWhileUnconfigured()
+    {
+        var snapshot = Snapshot(1, 0.9, 600) with
+        {
+            Requests = new(0, null, Now),
+        };
+
+        var overview = await CreateService([snapshot]).GetOverviewAsync();
+
+        Assert.True(overview.ShowSeerrRequests);
+    }
+
+    [Fact]
+    public async Task GetOverviewAsync_SnapshotRunRecordedSeerrFailure_ShowsRequestBlockWhileUnconfigured()
+    {
+        var run = Run(Guid.Empty, SeerrRequestFailures.NotConfigured(Now));
+
+        var overview = await CreateService([Snapshot(1, 0.9, 600)], latestRun: run).GetOverviewAsync();
+
+        Assert.True(overview.ShowSeerrRequests);
+    }
+
+    [Fact]
+    public async Task GetOverviewAsync_NewerRunRecordedSeerrFailure_DoesNotCountForOlderSnapshots()
+    {
+        var run = Run(Guid.NewGuid(), SeerrRequestFailures.NotConfigured(Now));
+
+        var overview = await CreateService([Snapshot(1, 0.9, 600)], latestRun: run).GetOverviewAsync();
+
+        Assert.False(overview.ShowSeerrRequests);
+    }
+
+    [Fact]
+    public async Task GetOverviewAsync_DirectoryHoldsSnapshotRun_ReturnsRequesterByTmdbId()
+    {
+        var directory = new SeerrRequesterDirectory();
+        directory.Replace(SeerrRequestLibrary.Movies,
+            Guid.Empty,
+            [new(SeerrRequestLibrary.Movies, 1, Now.AddDays(-10), 2, "Synthetic Requester A", 7)]);
+
+        var overview = await CreateService([Snapshot(1, 0.9, 600), Snapshot(2, 0.5, 500)],
+                FakeSeerrRequestHistoryProvider.Healthy(),
+                directory)
+            .GetOverviewAsync();
+
+        var entry = Assert.Single(overview.Requesters);
+        Assert.Equal(1, entry.Key);
+        Assert.Equal("Synthetic Requester A", entry.Value.RequesterDisplayName);
+    }
+
+    [Fact]
+    public async Task GetOverviewAsync_DirectoryHoldsAnotherRun_ReturnsNoRequester()
+    {
+        var directory = new SeerrRequesterDirectory();
+        directory.Replace(SeerrRequestLibrary.Movies,
+            Guid.NewGuid(),
+            [new(SeerrRequestLibrary.Movies, 1, Now.AddDays(-10), 2, "Synthetic Requester A", 7)]);
+
+        var overview = await CreateService([Snapshot(1, 0.9, 600)],
+                FakeSeerrRequestHistoryProvider.Healthy(),
+                directory)
+            .GetOverviewAsync();
+
+        Assert.Empty(overview.Requesters);
+    }
+
+    private static RankingQueryService CreateService(
+        IReadOnlyList<RankingSnapshot> snapshots,
+        FakeSeerrRequestHistoryProvider? requests = null,
+        ISeerrRequesterDirectory? directory = null,
+        RankingRunRecord? latestRun = null) =>
+        new(new FakeRunStore(latestRun),
             new FakeSnapshotStore(snapshots),
             new StorageRecommendationWorkflow(new FakeMeasurementProvider(),
                 new FakeSnapshotStore(snapshots),
@@ -41,7 +133,20 @@ public sealed class RankingQueryServiceTests
                 new FakeProtectionRuleStore(),
                 new StorageRecommendationSelector(),
                 new FrozenClock(Now)),
-            new FakeScheduler());
+            new FakeScheduler(),
+            requests ?? new FakeSeerrRequestHistoryProvider(),
+            directory ?? new SeerrRequesterDirectory());
+
+    private static RankingRunRecord Run(Guid runId, params RankingRunSourceFailure[] failures) =>
+        new()
+        {
+            RunId = runId,
+            StartedUtc = Now,
+            CompletedUtc = Now,
+            Status = RankingRunStatus.Completed,
+            PolicyVersion = 1,
+            Failures = failures,
+        };
 
     private static RankingSnapshot Snapshot(int tmdbId, double score, long bytes) =>
         new()
@@ -77,7 +182,7 @@ public sealed class RankingQueryServiceTests
             CalculatedAtUtc = Now,
         };
 
-    private sealed class FakeRunStore : IRankingRunStore
+    private sealed class FakeRunStore(RankingRunRecord? latest) : IRankingRunStore
     {
         public Task<Guid> StartRunAsync(
             int policyVersion,
@@ -111,7 +216,7 @@ public sealed class RankingQueryServiceTests
             throw new NotSupportedException();
 
         public Task<RankingRunRecord?> GetLatestAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<RankingRunRecord?>(null);
+            Task.FromResult(latest);
     }
 
     private sealed class FakeSnapshotStore(IReadOnlyList<RankingSnapshot> snapshots) : IRankingSnapshotStore

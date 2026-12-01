@@ -13,4 +13,17 @@ public sealed record RankingOverview
     public required IReadOnlyList<RankingSnapshot> Snapshots { get; init; }
 
     public required StorageRecommendationOutcome Recommendations { get; init; }
+
+    /// <summary>
+    ///     Whether the details show the "Seerr requests" block: Seerr is configured, or the snapshots' run read or
+    ///     tried to read it. False when Seerr is unconfigured and the run never needed it.
+    /// </summary>
+    public bool ShowSeerrRequests { get; init; }
+
+    /// <summary>
+    ///     The in-memory requester entries for the snapshots' run, keyed by TMDb movie ID. Empty after a restart until
+    ///     the next run completes. Requester names are user activity data and are never persisted or logged.
+    /// </summary>
+    public IReadOnlyDictionary<int, SeerrRequestDisplay> Requesters { get; init; } =
+        new Dictionary<int, SeerrRequestDisplay>();
 }

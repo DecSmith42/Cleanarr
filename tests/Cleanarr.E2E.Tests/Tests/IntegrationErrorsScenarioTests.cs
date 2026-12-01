@@ -129,5 +129,10 @@ public sealed class IntegrationErrorsScenarioTests(IntegrationErrorsScenarioFixt
                 foreach (var movie in new[] { "Salt Line Echo (2019)", "Threadbare Compass (2020)", "Vellum District (2021)" })
                     await Expect(seerr)
                         .ToContainTextAsync(movie);
+
+                var details = await Ui.ExpandRankingRowAsync(page, 500_001);
+
+                await Expect(details.GetByTestId("seerr-request-details"))
+                    .ToHaveTextAsync("Request history unavailable for this ranking.");
             });
 }

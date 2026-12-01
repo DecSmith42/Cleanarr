@@ -1,6 +1,7 @@
 # Design: Seerr request history, stage 1
 
-Status: proposed, not implemented. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 3,
+Status: shipped (PRs 1-4), kept as an architecture record. Where the code differs, each PR's "Status" note in §11 says
+how. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 3,
 stage 1 ("Client, request protection, and requester context"). Stage 2 (requester watch signal) and clearing Seerr
 records after a deletion are out of scope. Their interactions are noted in [§15](#15-out-of-scope-and-interactions).
 
@@ -1127,6 +1128,22 @@ snapshot in its own layout.
 - Telemetry and privacy tests show no requester names.
 
 ### PR 4: Requester context in ranking details, and documentation
+
+**Status:** implemented. Where the code differs from the sections above:
+
+- The block is the shared `Components/Shared/SeerrRequestDetails.razor`, used by both pages. Its text comes from
+  `SeerrRequestDescription` in `Cleanarr.Application/Requests`, so the wording is unit tested.
+- `RankingOverview` and `TvRankingOverview` gain `ShowSeerrRequests` and `Requesters` (keyed by TMDb movie ID or
+  Sonarr series ID). The query services fill `Requesters` from the directory for the snapshot run only.
+- "Show nothing when Seerr is not configured and the flag is off" is decided from the data: the block shows when Seerr is
+  configured, when any snapshot carries a request summary, or when the snapshot run recorded a `Seerr` failure. The
+  movie run record is loaded only for the latest run, so an older snapshot run counts only through its snapshots.
+- The texts are "Last requested {date} by {requester}; {n} request(s).", "Seerr user #{id}" for a blank or email-shaped
+  name, "an unknown Seerr user" when Seerr supplied no ID, and, with no directory entry for the run,
+  "Last requested {date}; {n} request(s). Requester shown after the next ranking run." The date is the server's local
+  short date.
+- The restart case is tested in an isolated browser test that replaces the directory's movie map with another run's,
+  the state a restart leaves, rather than restarting the host, which the E2E host does not support.
 
 **Scope:**
 

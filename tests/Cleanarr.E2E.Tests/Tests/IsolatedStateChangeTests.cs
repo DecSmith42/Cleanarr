@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using Cleanarr.Application.Requests;
 using Cleanarr.E2E.Tests.Infrastructure;
 using Cleanarr.E2EHost;
 using Cleanarr.E2EHost.Fakes;
@@ -486,9 +487,13 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
                     .ToContainTextAsync("RecentlyRequested: Requested in Seerr on 2024-06-05; protected until " +
                                         "2024-09-03 (90-day request window).");
 
-                await Expect(requested)
+                // The finding never names the requester; only the display-only requests block does.
+                await Expect(requested.GetByText(new Regex("^RecentlyRequested:")))
                     .Not
                     .ToContainTextAsync("Synthetic Requester");
+
+                await Expect(requested.GetByTestId("seerr-request-details"))
+                    .ToHaveTextAsync(new Regex(@"^Last requested \S+ by Synthetic Requester A; 1 request\.$"));
 
                 var table = page.GetByTestId("ranking-snapshot-table");
 
@@ -504,6 +509,43 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
 
                 await Expect(Ui.CellsFor(longAgo, "Recommended"))
                     .ToContainTextAsync("#1");
+            });
+
+    /// <summary>
+    ///     Requester names live only in the in-memory directory, which a restart empties. With the directory holding no
+    ///     entry for the shown run, the details keep the persisted date and count and say when the requester returns.
+    /// </summary>
+    [Fact]
+    public Task RequesterDirectory_WithoutTheShownRun_SaysRequesterReturnsAfterTheNextRun() =>
+        RunIsolatedWithHostAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.Ranking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+
+                var before = await Ui.ExpandRankingRowAsync(page, 100_001);
+
+                await Expect(before.GetByTestId("seerr-request-details"))
+                    .ToContainTextAsync("by Synthetic Requester A");
+
+                // The state a restart leaves: the directory no longer holds the run the page shows.
+                host
+                    .Services
+                    .GetRequiredService<ISeerrRequesterDirectory>()
+                    .Replace(SeerrRequestLibrary.Movies, Guid.NewGuid(), []);
+
+                await session.GotoAsync(AppRoutes.Ranking);
+
+                var after = await Ui.ExpandRankingRowAsync(page, 100_001);
+
+                await Expect(after.GetByTestId("seerr-request-details"))
+                    .ToHaveTextAsync(new Regex(
+                        @"^Last requested \S+; 1 request\. Requester shown after the next ranking run\.$"));
+
+                await Expect(after)
+                    .Not
+                    .ToContainTextAsync("Synthetic Requester");
             });
 
     /// <summary>
