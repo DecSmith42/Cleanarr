@@ -480,6 +480,12 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   `Program.cs`, and static asset references in `App.razor`.
 - Put shared colors, typography, and defaults in `MudTheme`; add custom CSS only when component parameters and utilities
   cannot express the requirement. Do not add new Bootstrap usage.
+- The theme lives in `Components/Layout/CleanarrTheme.cs`. The static `/login` and `/Error` pages have no MudBlazor
+  provider, so `wwwroot/app.css` repeats its colours as `--cleanarr-auth-*` variables, and the inline dark fallback in
+  `App.razor` repeats the dark background, surface and text colours; change all three together. The browser theme test
+  asserts the light and dark body and app bar colours.
+- Fonts are bundled in `wwwroot/fonts` (Inter and Plus Jakarta Sans, latin subset, SIL OFL 1.1 with their licences) and
+  declared in `app.css`; the application loads nothing from a CDN.
 - Add or update tests for behavior changes. Integration tests must use simulated HTTP and browser tests must use
   `Cleanarr.E2EHost` fakes.
 
