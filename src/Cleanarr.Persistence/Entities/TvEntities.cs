@@ -103,6 +103,9 @@ public sealed class TvProtectionEntity
 
     public string? Role { get; set; }
 
+    /// <summary>The Sonarr season number of a Season rule; null for every other kind and every older row.</summary>
+    public int? SeasonNumber { get; set; }
+
     public string DisplayLabel { get; set; } = string.Empty;
 
     public bool IsActive { get; set; }

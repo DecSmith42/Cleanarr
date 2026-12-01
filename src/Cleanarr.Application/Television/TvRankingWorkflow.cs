@@ -136,6 +136,7 @@ public sealed class TvRankingWorkflow(
                 seasons = TvSeasonRanking.Evaluate(evaluations,
                     gathered.SeasonWatch,
                     policy,
+                    rules,
                     now,
                     (current, total) => progress.Report(TvRankingProgressPhase.EvaluatingSeasons,
                         "Evaluating seasons",

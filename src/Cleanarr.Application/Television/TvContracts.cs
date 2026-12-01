@@ -63,6 +63,13 @@ public enum TvProtectionKind
     Person,
     Company,
     SonarrTag,
+
+    /// <summary>
+    ///     One season, by series TVDb ID and Sonarr season number. It vetoes that season and the whole-series deletion
+    ///     of its series. Appended last in both this enum and <see cref="SeriesProtectionKind" />, which
+    ///     <see cref="TvMapping" /> casts by ordinal.
+    /// </summary>
+    Season,
 }
 
 public enum TvCreditRole
@@ -80,10 +87,16 @@ public sealed record TvProtectionRule
 
     public TvProtectionKind Kind { get; init; }
 
-    /// <summary>TVDb ID for Series, Sonarr ID for Manual, TMDb ID for Person/Company, or Sonarr tag ID.</summary>
+    /// <summary>
+    ///     TVDb ID for Series and Season (the series TVDb ID), Sonarr ID for Manual, TMDb ID for Person/Company, or
+    ///     Sonarr tag ID.
+    /// </summary>
     public int ExternalId { get; init; }
 
     public TvCreditRole? Role { get; init; }
+
+    /// <summary>The Sonarr season number of a Season rule (0 or more); null for every other kind.</summary>
+    public int? SeasonNumber { get; init; }
 
     public string DisplayLabel { get; init; } = string.Empty;
 

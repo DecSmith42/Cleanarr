@@ -44,6 +44,11 @@ public sealed class TvRankingSettingsService(
             throw new ArgumentException("A positive TV identifier, label, and a valid person-only role are required.",
                 nameof(rule));
 
+        if ((rule.Kind == TvProtectionKind.Season && rule.SeasonNumber is not >= 0) ||
+            (rule.Kind != TvProtectionKind.Season && rule.SeasonNumber is not null))
+            throw new ArgumentException("A season number (0 or more) is required for a Season rule and only for one.",
+                nameof(rule));
+
         return protections.SaveAsync(rule with
             {
                 DisplayLabel = rule.DisplayLabel.Trim(),
@@ -479,6 +484,8 @@ public sealed class TvStorageRecommendationWorkflow(
             TvProtectionKind.Series => item.TvdbId == rule.ExternalId,
             TvProtectionKind.Person => item.Credits.Any(c => c.PersonId == rule.ExternalId && c.Role == rule.Role),
             TvProtectionKind.Company or TvProtectionKind.SonarrTag => rule.UpdatedUtc >= item.EvaluatedUtc,
+            // Any protected season blocks the whole series, which would delete it.
+            TvProtectionKind.Season => item.TvdbId is > 0 && item.TvdbId == rule.ExternalId,
             _ => false,
         });
 

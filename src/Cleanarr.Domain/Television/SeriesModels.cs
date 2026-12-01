@@ -25,6 +25,12 @@ public enum SeriesProtectionKind
     Person,
     Company,
     SonarrTag,
+
+    /// <summary>
+    ///     One season of a series, by series TVDb ID and Sonarr season number. It vetoes that season and every
+    ///     whole-series deletion of its series. Appended last, so the ordinal cast from the application enum holds.
+    /// </summary>
+    Season,
 }
 
 public sealed record SeriesIdentity(int SonarrId, int? TvdbId, int? TmdbId, string? ImdbId);
@@ -61,12 +67,23 @@ public sealed record SeriesWatchAggregate(
     DateTimeOffset AsOfUtc
 );
 
+/// <summary>An active TV protection rule.</summary>
+/// <param name="Id">The rule ID.</param>
+/// <param name="Kind">What the rule matches.</param>
+/// <param name="ExternalId">
+///     The TVDb ID for Series and Season (the series TVDb ID), the Sonarr ID for Manual, the TMDb ID for Person and
+///     Company, or the Sonarr tag ID.
+/// </param>
+/// <param name="Role">The credit role of a Person rule; null for every other kind.</param>
+/// <param name="Label">The display label, used as the finding message.</param>
+/// <param name="SeasonNumber">The Sonarr season number of a Season rule; null for every other kind.</param>
 public sealed record SeriesProtectionRule(
     Guid Id,
     SeriesProtectionKind Kind,
     int ExternalId,
     SeriesCreditRole? Role,
-    string Label
+    string Label,
+    int? SeasonNumber = null
 );
 
 public sealed record SeriesRecommendationCandidate(

@@ -737,6 +737,7 @@ public sealed class TvSeasonRankingTests
                 .ToArray(),
             watch,
             policy,
+            [],
             TvTestData.Now);
     }
 
