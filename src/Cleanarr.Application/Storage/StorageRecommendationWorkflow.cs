@@ -164,7 +164,12 @@ public sealed class StorageRecommendationWorkflow(
 
         var recommendations = selector.Select(candidates, measurement.FreeBytes, policy.FreeSpaceBufferBytes, now);
 
-        return StorageRecommendationOutcome.Available(recommendations);
+        // Automation checks the preview's own measurement against its own (design 08 section 8.2 step 8).
+        return StorageRecommendationOutcome.Available(recommendations with
+        {
+            StorageTotalBytes = measurement.TotalBytes,
+            StorageAsOfUtc = measurement.AsOfUtc,
+        });
     }
 
     private async Task<StorageRecommendationOutcome> RecommendPerVolumeAsync(

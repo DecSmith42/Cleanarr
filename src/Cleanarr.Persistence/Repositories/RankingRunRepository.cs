@@ -147,12 +147,22 @@ public sealed class RankingRunRepository(CleanarrDbContext db) : IRankingRunStor
             .ConfigureAwait(false);
     }
 
-    public async Task<RankingRunRecord?> GetLatestAsync(CancellationToken cancellationToken = default)
+    public Task<RankingRunRecord?> GetLatestAsync(CancellationToken cancellationToken = default) =>
+        GetLatestCoreAsync(false, cancellationToken);
+
+    public Task<RankingRunRecord?> GetLatestCompletedAsync(CancellationToken cancellationToken = default) =>
+        GetLatestCoreAsync(true, cancellationToken);
+
+    private async Task<RankingRunRecord?> GetLatestCoreAsync(bool completedOnly, CancellationToken cancellationToken)
     {
+        var query = db.RankingRuns.AsQueryable();
+
+        if (completedOnly)
+            query = query.Where(r => r.Status == nameof(RankingRunStatus.Completed));
+
         // SQLite's EF Core provider cannot translate ORDER BY over DateTimeOffset columns, so the
         // (small) set of runs is ordered client-side instead.
-        var entities = await db
-            .RankingRuns
+        var entities = await query
             .Include(r => r.Failures)
             .AsNoTracking()
             .ToListAsync(cancellationToken)

@@ -58,6 +58,10 @@ public static class ApplicationServiceCollectionExtensions
             sp.GetRequiredService<IClock>(),
             sp.GetRequiredService<ILogger<DeletionAuditor>>()));
         services.AddScoped<ISonarrSeriesManagementService, SonarrSeriesManagementService>();
+        // The shared revalidators, for automation's dry-run. The management services build their own from the same
+        // dependencies, so manual deletion is unchanged and every path runs the same revalidation code.
+        services.AddScoped<IMovieDeletionRevalidator, MovieDeletionRevalidator>();
+        services.AddScoped<ISeriesDeletionRevalidator, SeriesDeletionRevalidator>();
         // The only reader of the unresolved-attempt set: it drops Pending entries held by a live attempt.
         services.AddScoped<IDeletionReviewService, DeletionReviewService>();
 
@@ -114,12 +118,32 @@ public static class ApplicationServiceCollectionExtensions
             RunOnStartup = options.RunOnStartup,
         });
 
+        AddAutomation(services);
+
         services.AddSingleton(options);
         services.AddSingleton<RankingScheduler>();
         services.AddSingleton<IRankingScheduler>(sp => sp.GetRequiredService<RankingScheduler>());
+        services.AddSingleton<IAutomationScheduler>(sp => sp.GetRequiredService<RankingScheduler>());
         services.AddHostedService(sp => sp.GetRequiredService<RankingScheduler>());
 
         return services;
+    }
+
+    /// <summary>
+    ///     Automation is dry-run only in this version: nothing here references a delete call, the deletion auditor or
+    ///     the deletion lock. The volume-mode indicator reads the registered <see cref="StorageLayout" /> when first
+    ///     resolved, after the host has registered its layout.
+    /// </summary>
+    private static void AddAutomation(IServiceCollection services)
+    {
+        services.TryAddSingleton<IVolumeModeIndicator>(static sp =>
+            new StorageLayoutVolumeModeIndicator(sp.GetRequiredService<StorageLayout>()));
+        services.TryAddSingleton<IAutomationRunControl, AutomationRunControl>();
+        services.AddScoped<IAutomationLibrarySource, MovieAutomationSource>();
+        services.AddScoped<IAutomationLibrarySource, TvAutomationSource>();
+        services.AddScoped<AutomationRunner>();
+        services.AddScoped<IAutomationSettingsService, AutomationSettingsService>();
+        services.AddScoped<IAutomationQueryService, AutomationQueryService>();
     }
 
     private static void AddScoringRules(IServiceCollection services) =>

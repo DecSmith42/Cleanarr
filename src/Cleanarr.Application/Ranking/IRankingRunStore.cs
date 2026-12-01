@@ -64,4 +64,15 @@ public interface IRankingRunStore
         CancellationToken cancellationToken = default);
 
     Task<RankingRunRecord?> GetLatestAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     The latest completed run, with its failures, or null. The default reads only the latest run of any status,
+    ///     so a store that does not override it reports no completed run whenever a newer run failed or is running,
+    ///     which fails closed.
+    /// </summary>
+    async Task<RankingRunRecord?> GetLatestCompletedAsync(CancellationToken cancellationToken = default) =>
+        await GetLatestAsync(cancellationToken)
+            .ConfigureAwait(false) is { Status: RankingRunStatus.Completed } latest
+            ? latest
+            : null;
 }
