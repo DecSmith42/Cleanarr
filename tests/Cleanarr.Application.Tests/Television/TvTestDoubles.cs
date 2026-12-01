@@ -1,4 +1,5 @@
 using Cleanarr.Domain.Storage;
+using Cleanarr.Application.Deletion;
 using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Television;
 using Cleanarr.Domain.Television;
@@ -118,8 +119,46 @@ internal sealed class TvMemoryStores : ITvPolicyStore,
     ITvProtectionStore,
     ITvRankingStore,
     ITvMetadataCache,
-    ITvIdentityMappingCache
+    ITvIdentityMappingCache,
+    IDeletionAuditHistory
 {
+    /// <summary>The deletion audit entries the D17 exclusion reads, with their review times when reviewed.</summary>
+    public List<(DeletionAuditEntry Entry, DateTimeOffset? ReviewedUtc)> DeletionAttempts { get; } = [];
+
+    /// <summary>When set, every deletion-history read throws it.</summary>
+    public Exception? DeletionHistoryFailure { get; set; }
+
+    /// <summary>The <c>since</c> and kinds of every deletion-history read.</summary>
+    public List<(DateTimeOffset Since, IReadOnlySet<DeletionMediaKind> Kinds)> DeletionHistoryReads { get; } = [];
+
+    public Task<IReadOnlyList<DeletionAuditEntry>> GetRecentAsync(
+        int limit,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<DeletionAuditEntry>>(DeletionAttempts
+            .Select(a => a.Entry)
+            .Take(limit)
+            .ToList());
+
+    public Task<DeletionChangedTargets> GetSentSinceAsync(
+        DateTimeOffset since,
+        IReadOnlySet<DeletionMediaKind> kinds,
+        CancellationToken cancellationToken = default)
+    {
+        DeletionHistoryReads.Add((since, kinds));
+
+        if (DeletionHistoryFailure is not null)
+            return Task.FromException<DeletionChangedTargets>(DeletionHistoryFailure);
+
+        return Task.FromResult(DeletionChanges.Classify(DeletionAttempts
+                .Where(a => kinds.Contains(a.Entry.MediaKind))
+                .Select(a => new DeletionAttemptChange(a.Entry.ManagerId,
+                    a.Entry.Outcome,
+                    a.Entry.DeleteRequestSent,
+                    a.Entry.CompletedUtc,
+                    a.ReviewedUtc)),
+            since));
+    }
+
     public TvPolicySettings Policy { get; set; } = new();
 
     public List<TvProtectionRule> Protections { get; } = [];

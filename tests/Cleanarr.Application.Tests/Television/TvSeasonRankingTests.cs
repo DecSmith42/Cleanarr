@@ -770,7 +770,7 @@ public sealed class TvSeasonRankingTests
     }
 
     private static TvStorageRecommendationWorkflow Storage(TvMemoryStores stores) =>
-        new(new NullTvStorageMeasurementProvider(), stores, new FrozenClock(TvTestData.Now));
+        new(new NullTvStorageMeasurementProvider(), stores, stores, new FrozenClock(TvTestData.Now));
 
     private static TvRankingQueryService Query(TvMemoryStores stores) =>
         new(stores,

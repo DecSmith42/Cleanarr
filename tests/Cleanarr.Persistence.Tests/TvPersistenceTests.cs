@@ -120,8 +120,20 @@ public sealed class TvPersistenceTests : IDisposable
                     : Guid.NewGuid(),
                 Kind = kind,
                 ExternalId = 7,
+                SeasonNumber = kind == TvProtectionKind.Season
+                    ? 0
+                    : null,
                 DisplayLabel = $"TV {kind}",
             });
+
+        // A second Season rule for another season of the same series is a new row, never an overwrite.
+        await repository.SaveAsync(new()
+        {
+            Kind = TvProtectionKind.Season,
+            ExternalId = 7,
+            SeasonNumber = 3,
+            DisplayLabel = "TV Season 3",
+        });
 
         foreach (var role in Enum.GetValues<TvCreditRole>())
             await repository.SaveAsync(new()
@@ -133,7 +145,15 @@ public sealed class TvPersistenceTests : IDisposable
             });
 
         var reloaded = await new TvProtectionRepository(Factory, _clock).GetActiveAsync();
-        Assert.Equal(10, reloaded.Count);
+        Assert.Equal(12, reloaded.Count);
+
+        Assert.Equal([0, 3],
+            reloaded
+                .Where(r => r.Kind == TvProtectionKind.Season)
+                .Select(r => r.SeasonNumber ?? -1)
+                .Order());
+
+        Assert.All(reloaded.Where(r => r.Kind != TvProtectionKind.Season), r => Assert.Null(r.SeasonNumber));
 
         Assert.All(reloaded,
             r =>
@@ -156,9 +176,9 @@ public sealed class TvPersistenceTests : IDisposable
         });
 
         Assert.Equal(original.CreatedUtc, edited.CreatedUtc);
-        Assert.Equal(10, (await repository.GetActiveAsync()).Count);
+        Assert.Equal(12, (await repository.GetActiveAsync()).Count);
         await repository.DeactivateAsync(sharedId);
-        Assert.Equal(9, (await repository.GetActiveAsync()).Count);
+        Assert.Equal(11, (await repository.GetActiveAsync()).Count);
         await using var fresh = _fixture.CreateContext();
         Assert.True((await fresh.ProtectionRules.SingleAsync()).IsActive);
     }

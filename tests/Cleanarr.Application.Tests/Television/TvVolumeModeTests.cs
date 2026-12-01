@@ -322,6 +322,7 @@ public sealed class TvVolumeModeTests
                 AsOfUtc = Now,
             }),
             new TvMemoryStores(),
+            new TvMemoryStores(),
             new FrozenClock(Now),
             StorageLayout.Empty,
             new ForbiddenVolumeMeasurementService());
@@ -379,6 +380,7 @@ public sealed class TvVolumeModeTests
                 new TvRankingProgressTracker(),
                 clock,
                 new TvStorageRecommendationWorkflow(new FixedTvMeasurement(null),
+                    stores,
                     stores,
                     clock,
                     layout,
@@ -553,6 +555,7 @@ public sealed class TvVolumeModeTests
                 new TvStorageRecommendationWorkflow(
                     new ThrowingTvMeasurement(new IOException("Could not find '/media/sentinel-path'.")),
                     stores,
+                    stores,
                     clock),
                 new SeerrRequesterDirectory(),
                 StorageLayout.Empty,
@@ -703,6 +706,7 @@ public sealed class TvVolumeModeTests
         TvMemoryStores stores,
         IStorageVolumeMeasurementService measurements) =>
         new(new ThrowingTvMeasurement(new InvalidOperationException("Volume mode never reads the single TV path.")),
+            stores,
             stores,
             new FrozenClock(Now),
             layout,

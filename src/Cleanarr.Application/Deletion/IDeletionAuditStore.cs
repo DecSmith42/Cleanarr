@@ -5,6 +5,17 @@ public interface IDeletionAuditHistory
 {
     /// <summary>Returns up to <paramref name="limit" /> entries, most recent attempt first.</summary>
     Task<IReadOnlyList<DeletionAuditEntry>> GetRecentAsync(int limit, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Returns the manager IDs of entries of <paramref name="kinds" /> that may have changed their media since
+    ///     <paramref name="since" />, by the rule in <see cref="DeletionChanges.Classify" />: an unreviewed Pending entry
+    ///     of any age, or an entry that sent a DELETE and completed (or a Pending entry reviewed) at or after
+    ///     <paramref name="since" />. Previews exclude these (design 06 D17).
+    /// </summary>
+    Task<DeletionChangedTargets> GetSentSinceAsync(
+        DateTimeOffset since,
+        IReadOnlySet<DeletionMediaKind> kinds,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>

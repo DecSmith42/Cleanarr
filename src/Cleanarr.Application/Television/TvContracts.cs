@@ -238,6 +238,52 @@ public sealed record TvStorageRecommendation
     public bool TargetSatisfied { get; init; }
 
     public IReadOnlyList<TvRankingItem> Items { get; init; } = [];
+
+    /// <summary>
+    ///     Ranked series left out because a deletion attempt that sent a DELETE completed since the ranking run started
+    ///     (design 06 D17): their sizes are out of date. Filled once the preview reached the exclusion step, in both
+    ///     modes; empty otherwise.
+    /// </summary>
+    public IReadOnlySet<int> ExcludedChangedSonarrIds { get; init; } = new HashSet<int>();
+
+    /// <summary>
+    ///     Ranked series left out because a deletion attempt on them has no recorded outcome (design 06 D17). Disjoint
+    ///     from <see cref="ExcludedChangedSonarrIds" />.
+    /// </summary>
+    public IReadOnlySet<int> ExcludedPendingSonarrIds { get; init; } = new HashSet<int>();
+}
+
+/// <summary>
+///     The season storage preview (design 06 section 9): an alternative to the whole-series preview, never added to it.
+///     Withheld in volume mode. Seasons are disjoint by construction; if any two candidates share an episode file, the
+///     preview is unavailable.
+/// </summary>
+public sealed record TvSeasonStorageRecommendation
+{
+    public bool IsAvailable { get; init; }
+
+    public string? UnavailableReason { get; init; }
+
+    public long? CurrentFreeBytes { get; init; }
+
+    public long? StorageTotalBytes { get; init; }
+
+    public DateTimeOffset? StorageAsOfUtc { get; init; }
+
+    public long TargetFreeBytes { get; init; }
+
+    public long TotalReclaimedBytes { get; init; }
+
+    public bool TargetSatisfied { get; init; }
+
+    /// <summary>The selected seasons, in selection order: score descending, then Sonarr ID and season number.</summary>
+    public IReadOnlyList<TvSeasonRankingItem> Items { get; init; } = [];
+
+    /// <inheritdoc cref="TvStorageRecommendation.ExcludedChangedSonarrIds" />
+    public IReadOnlySet<int> ExcludedChangedSonarrIds { get; init; } = new HashSet<int>();
+
+    /// <inheritdoc cref="TvStorageRecommendation.ExcludedPendingSonarrIds" />
+    public IReadOnlySet<int> ExcludedPendingSonarrIds { get; init; } = new HashSet<int>();
 }
 
 /// <summary>
@@ -273,6 +319,15 @@ public sealed record TvVolumeGroupRecommendation
 
     /// <summary>True when another group reports exactly the same free and total bytes.</summary>
     public bool IdenticalFiguresWarning { get; init; }
+
+    /// <summary>
+    ///     Series allocated to this group's volumes that the design 06 D17 exclusion left out because a completed
+    ///     deletion attempt changed them since the ranking.
+    /// </summary>
+    public int ExcludedChangedCount { get; init; }
+
+    /// <summary>Series allocated to this group's volumes left out because a deletion attempt has no outcome.</summary>
+    public int ExcludedPendingCount { get; init; }
 }
 
 /// <summary>A recommendable series that no volume group counts.</summary>
@@ -318,10 +373,19 @@ public sealed record TvRankingOverview
 
     /// <summary>
     ///     The snapshot run's season rows, keyed by Sonarr series ID, each list in season-number order. Empty when the
-    ///     run ranked no seasons. Read only: seasons cannot be deleted or previewed.
+    ///     run ranked no seasons. Seasons cannot be deleted; they can be previewed in <see cref="SeasonRecommendations" />.
     /// </summary>
     public IReadOnlyDictionary<int, IReadOnlyList<TvSeasonRankingItem>> Seasons { get; init; } =
         new Dictionary<int, IReadOnlyList<TvSeasonRankingItem>>();
+
+    /// <summary>
+    ///     The season preview, an alternative to <see cref="Recommendations" />: the page shows one at a time and never
+    ///     adds them together.
+    /// </summary>
+    public TvSeasonStorageRecommendation SeasonRecommendations { get; init; } = new()
+    {
+        UnavailableReason = "No completed TV ranking is available.",
+    };
 }
 
 public interface ITvRankingQueryService

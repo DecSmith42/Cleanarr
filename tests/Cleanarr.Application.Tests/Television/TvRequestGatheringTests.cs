@@ -166,7 +166,7 @@ public sealed class TvRequestGatheringTests
             stores,
             new TvRankingProgressTracker(),
             new FrozenClock(Now),
-            new TvStorageRecommendationWorkflow(new NullTvStorageMeasurementProvider(), stores, new FrozenClock(Now)),
+            new TvStorageRecommendationWorkflow(new NullTvStorageMeasurementProvider(), stores, stores, new FrozenClock(Now)),
             directory);
 
         await workflow.RunAsync();

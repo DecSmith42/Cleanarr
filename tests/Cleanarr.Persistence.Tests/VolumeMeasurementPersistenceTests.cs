@@ -312,6 +312,7 @@ public sealed class VolumeMeasurementPersistenceTests : IDisposable
                 clock,
                 new TvStorageRecommendationWorkflow(new NullTvStorageMeasurementProvider(),
                     tvProtections,
+                    new DeletionAuditRepository(Factory()),
                     clock,
                     layout,
                     measurements),

@@ -108,6 +108,23 @@ internal sealed class MemoryDeletionAuditStore : IDeletionAuditStore
                 .ToList());
     }
 
+    public Task<DeletionChangedTargets> GetSentSinceAsync(
+        DateTimeOffset since,
+        IReadOnlySet<DeletionMediaKind> kinds,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_entries)
+            return Task.FromResult(DeletionChanges.Classify(_entries
+                    .Where(entry => kinds.Contains(entry.MediaKind))
+                    .Select(entry => new DeletionAttemptChange(entry.ManagerId,
+                        entry.Outcome,
+                        entry.DeleteRequestSent,
+                        entry.CompletedUtc,
+                        _reviews.GetValueOrDefault(entry.Id)?.ReviewedUtc))
+                    .ToList(),
+                since));
+    }
+
     public Task<bool> HasDeletedIdentityAsync(
         DeletionMediaKind kind,
         int? tmdbId,

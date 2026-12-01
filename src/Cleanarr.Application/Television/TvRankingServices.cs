@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Cleanarr.Domain.Television;
 
 namespace Cleanarr.Application.Television;
@@ -125,38 +126,66 @@ public interface ITvStorageRecommendationWorkflow
         TvStorageRunContext run,
         StorageVolumeMeasurementSet? measurements,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Recommends seasons from <paramref name="seasons" />, whose series rows are <paramref name="snapshots" />, all
+    ///     from one run (design 06 section 9). It is an alternative to the whole-series preview, never added to it, and is
+    ///     withheld in volume mode. A season whose series row is not in <paramref name="snapshots" /> is never selected.
+    /// </summary>
+    Task<TvSeasonStorageRecommendation> RecommendSeasonsAsync(
+        IReadOnlyList<TvSeasonRankingItem> seasons,
+        IReadOnlyList<TvRankingItem> snapshots,
+        TvPolicySettings policy,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
-///     Produces the TV storage preview. The legacy single-path branch is unchanged. In volume mode (a non-legacy
-///     <see cref="StorageLayout" />) it applies the same library-level checks, then plans per volume group with
+///     Produces the TV storage previews. In volume mode (a non-legacy <see cref="StorageLayout" />) it applies the same
+///     library-level checks as the single-path preview, then plans per volume group with
 ///     <see cref="MultiVolumeRecommendationPlanner" /> and <see cref="SeriesRecommendationSelector" />, each group against
 ///     its own deficit. No Sonarr mapping, a missing run context, or a run with no or another layout fingerprint withholds
-///     every group. Design 06's changed-series exclusion (06-D17) and season preview do not exist yet: the PR that adds
-///     them applies the exclusion before grouping and withholds the season preview with
-///     <see cref="StorageVolumeMode.SeasonPreviewUnavailableReason" /> (design 06 section 9).
+///     every group. Both branches, and the season preview, exclude every series that a deletion attempt may have changed
+///     since the ranking run started (design 06 D17), read from <see cref="IDeletionAuditHistory" /> here, so every caller
+///     inherits it; a failed read withholds the preview. The season preview is withheld in volume mode with
+///     <see cref="StorageVolumeMode.SeasonPreviewUnavailableReason" />.
 /// </summary>
 public sealed class TvStorageRecommendationWorkflow(
     ITvStorageMeasurementProvider storage,
     ITvProtectionStore protections,
+    IDeletionAuditHistory deletions,
     IClock clock,
     StorageLayout storageLayout,
     IStorageVolumeMeasurementService volumeMeasurements
 ) : ITvStorageRecommendationWorkflow
 {
+    /// <summary>Why a preview is withheld when the deletion audit trail cannot be read.</summary>
+    public const string DeletionHistoryUnavailableReason =
+        "The deletion audit trail could not be read, so series changed by deletions cannot be excluded; try again.";
+
+    /// <summary>Why the season preview is withheld when two candidate seasons list the same episode file.</summary>
+    public const string SeasonOwnershipInconsistentReason =
+        "Season file ownership is inconsistent; refresh TV ranking.";
+
+    /// <summary>Why the season preview is unavailable when the ranking has no season rows.</summary>
+    public const string NoSeasonRowsReason =
+        "The latest TV ranking has no season rows; turn on season candidates in TV settings and refresh TV ranking.";
+
     /// <summary>A workflow for the legacy single-path layout.</summary>
     public TvStorageRecommendationWorkflow(
         ITvStorageMeasurementProvider storage,
         ITvProtectionStore protections,
-        IClock clock) : this(storage, protections, clock, StorageLayout.Empty) { }
+        IDeletionAuditHistory deletions,
+        IClock clock) : this(storage, protections, deletions, clock, StorageLayout.Empty) { }
 
     /// <summary>A workflow whose volume mode, if any, can never measure: every volume reads as failed.</summary>
     public TvStorageRecommendationWorkflow(
         ITvStorageMeasurementProvider storage,
         ITvProtectionStore protections,
+        IDeletionAuditHistory deletions,
         IClock clock,
         StorageLayout storageLayout) : this(storage,
         protections,
+        deletions,
         clock,
         storageLayout,
         new UnconfiguredStorageVolumeMeasurementService(storageLayout)) { }
@@ -266,9 +295,14 @@ public sealed class TvStorageRecommendationWorkflow(
         if (GetLibraryReason(snapshots, policy, rules, now) is { } reason)
             return Unavailable(reason);
 
-        // Design 06's changed-series exclusion (06-D17) belongs here, before grouping: it only removes candidates.
+        // Read after measuring, so an attempt that completed meanwhile is seen. Excluded, never withheld, and before
+        // grouping, so an excluded series is in no group and never listed as unallocated (design 06 D17).
+        if (await ReadChangesAsync(snapshots, cancellationToken)
+                .ConfigureAwait(false) is not { } changed)
+            return Unavailable(DeletionHistoryUnavailableReason);
+
         var candidates = snapshots
-            .Where(s => !HasCurrentProtection(s, rules))
+            .Where(s => !changed.Contains(s.SonarrId) && !HasCurrentProtection(s, rules))
             .ToList();
 
         VolumePlan<TvRankingItem, TvVolumeGroupRecommendation> plan;
@@ -290,22 +324,83 @@ public sealed class TvStorageRecommendationWorkflow(
             return Unavailable("TV reclaimable size exceeds the supported numeric range.");
         }
 
+        var excluded = Excluded(snapshots, changed);
+
         return PerVolume([
-                .. plan.Groups.Select(group => group.Set ??
-                                               new TvVolumeGroupRecommendation
-                                               {
-                                                   GroupName = group.GroupName,
-                                                   Members = group.Members,
-                                                   Status = group.Status,
-                                                   FailureCategory = group.FailureCategory,
-                                                   CurrentFreeBytes = group.FreeBytes,
-                                                   StorageTotalBytes = group.TotalBytes,
-                                                   StorageAsOfUtc = group.AsOfUtc,
-                                                   TargetFreeBytes = policy.FreeSpaceBufferBytes,
-                                                   IdenticalFiguresWarning = group.IdenticalFiguresWarning,
-                                               }),
+                .. plan.Groups.Select(group => (group.Set ??
+                                                new TvVolumeGroupRecommendation
+                                                {
+                                                    GroupName = group.GroupName,
+                                                    Members = group.Members,
+                                                    Status = group.Status,
+                                                    FailureCategory = group.FailureCategory,
+                                                    CurrentFreeBytes = group.FreeBytes,
+                                                    StorageTotalBytes = group.TotalBytes,
+                                                    StorageAsOfUtc = group.AsOfUtc,
+                                                    TargetFreeBytes = policy.FreeSpaceBufferBytes,
+                                                    IdenticalFiguresWarning = group.IdenticalFiguresWarning,
+                                                }) with
+                {
+                    ExcludedChangedCount = CountOn(excluded.Changed, group.Members, run.Allocations),
+                    ExcludedPendingCount = CountOn(excluded.Pending, group.Members, run.Allocations),
+                }),
             ],
-            [.. plan.Unallocated.Select(item => new TvUnallocatedSeries(item.Item.SonarrId, item.Code))]);
+            [.. plan.Unallocated.Select(item => new TvUnallocatedSeries(item.Item.SonarrId, item.Code))],
+            excluded);
+    }
+
+    /// <summary>How many of the excluded series are allocated to one of the group's member volumes.</summary>
+    private static int CountOn(
+        IReadOnlySet<int> excluded,
+        IReadOnlyList<StorageVolumeName> members,
+        IReadOnlyDictionary<int, StorageAllocation> allocations) =>
+        excluded.Count(id => allocations.GetValueOrDefault(id)?.Volume is { } volume && members.Contains(volume));
+
+    /// <summary>
+    ///     The series a deletion attempt may have changed since the snapshots' run started (design 06 D17), or null when
+    ///     the audit trail cannot be read, which withholds the preview. The run start is the earliest snapshot
+    ///     evaluation time, which precedes the run's Sonarr read.
+    /// </summary>
+    private async Task<DeletionChangedTargets?> ReadChangesAsync(
+        IReadOnlyList<TvRankingItem> snapshots,
+        CancellationToken cancellationToken)
+    {
+        if (snapshots.Count == 0)
+            return DeletionChangedTargets.None;
+
+        try
+        {
+            return await deletions
+                .GetSentSinceAsync(snapshots.Min(s => s.EvaluatedUtc),
+                    DeletionAttemptResolution.KindsFor(AutomationLibrary.Television),
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is DbException or InvalidOperationException or TimeoutException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The excluded series that are ranked in <paramref name="snapshots" />, completed and pending apart.</summary>
+    private static (IReadOnlySet<int> Changed, IReadOnlySet<int> Pending) Excluded(
+        IReadOnlyList<TvRankingItem> snapshots,
+        DeletionChangedTargets changed)
+    {
+        var ranked = snapshots
+            .Select(s => s.SonarrId)
+            .ToHashSet();
+
+        return (ranked
+                .Where(changed.Completed.Contains)
+                .ToHashSet(),
+            ranked
+                .Where(changed.Pending.Contains)
+                .ToHashSet());
     }
 
     /// <summary>The library-level checks of the volume branch, the same as the single-path preview's.</summary>
@@ -366,7 +461,8 @@ public sealed class TvStorageRecommendationWorkflow(
 
     private static TvStorageRecommendation PerVolume(
         IReadOnlyList<TvVolumeGroupRecommendation> volumes,
-        IReadOnlyList<TvUnallocatedSeries> unallocated) =>
+        IReadOnlyList<TvUnallocatedSeries> unallocated,
+        (IReadOnlySet<int> Changed, IReadOnlySet<int> Pending) excluded = default) =>
         new()
         {
             IsAvailable = false,
@@ -374,10 +470,15 @@ public sealed class TvStorageRecommendationWorkflow(
             UnavailableReason = StorageVolumeMode.TvShownPerVolumeReason,
             Volumes = volumes,
             Unallocated = unallocated,
+            ExcludedChangedSonarrIds = excluded.Changed ?? new HashSet<int>(),
+            ExcludedPendingSonarrIds = excluded.Pending ?? new HashSet<int>(),
         };
 
-    private async Task<TvStorageRecommendation> RecommendLegacyAsync(
-        IReadOnlyList<TvRankingItem> snapshots,
+    /// <summary>
+    ///     The single-path TV measurement, or the reason it cannot be used: unconfigured, unmeasurable, stale,
+    ///     future-dated, or reporting more free than total bytes.
+    /// </summary>
+    private async Task<(StorageMeasurement? Measurement, string? Reason)> MeasureLegacyAsync(
         TvPolicySettings policy,
         CancellationToken cancellationToken)
     {
@@ -395,18 +496,34 @@ public sealed class TvStorageRecommendationWorkflow(
         }
         catch (Exception ex) when (StorageMeasurementFailure.IsMeasurementFailure(ex))
         {
-            return Unavailable("TV storage measurement is unavailable.");
+            return (null, "TV storage measurement is unavailable.");
         }
 
         if (measurement is null)
-            return Unavailable("TV storage is not configured or is unavailable (Storage:TvPath).");
+            return (null, "TV storage is not configured or is unavailable (Storage:TvPath).");
 
         var now = clock.UtcNow;
 
         if (measurement.AsOfUtc > now ||
             now - measurement.AsOfUtc > policy.StorageMeasurementFreshnessThreshold ||
             measurement.FreeBytes > measurement.TotalBytes)
-            return Unavailable("TV storage measurement is stale or invalid.");
+            return (null, "TV storage measurement is stale or invalid.");
+
+        return (measurement, null);
+    }
+
+    private async Task<TvStorageRecommendation> RecommendLegacyAsync(
+        IReadOnlyList<TvRankingItem> snapshots,
+        TvPolicySettings policy,
+        CancellationToken cancellationToken)
+    {
+        var (measurement, measurementReason) = await MeasureLegacyAsync(policy, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (measurement is null)
+            return Unavailable(measurementReason!);
+
+        var now = clock.UtcNow;
 
         if (snapshots.Any(s => s.PolicyVersion != policy.PolicyVersion))
             return Unavailable("TV policy changed; refresh TV ranking before previewing recommendations.");
@@ -421,6 +538,11 @@ public sealed class TvStorageRecommendationWorkflow(
         if (snapshots.Count > 0 && rules.Any(r => r.UpdatedUtc > snapshots.Min(s => s.EvaluatedUtc)))
             return Unavailable("TV protections changed; refresh TV ranking before previewing recommendations.");
 
+        if (await ReadChangesAsync(snapshots, cancellationToken)
+                .ConfigureAwait(false) is not { } changed)
+            return Unavailable(DeletionHistoryUnavailableReason);
+
+        var excluded = Excluded(snapshots, changed);
         var deficit = Math.Max(0, policy.FreeSpaceBufferBytes - measurement.FreeBytes);
         IReadOnlyList<TvRankingItem> selected;
         long reclaimed;
@@ -428,7 +550,7 @@ public sealed class TvStorageRecommendationWorkflow(
         try
         {
             var candidates = snapshots
-                .Where(s => s.CanRecommend && !HasCurrentProtection(s, rules))
+                .Where(s => s.CanRecommend && !changed.Contains(s.SonarrId) && !HasCurrentProtection(s, rules))
                 .Select(s => new SeriesRecommendationCandidate(s.SonarrId,
                     s.TotalScore!.Value,
                     s.StoredBytes,
@@ -459,23 +581,179 @@ public sealed class TvStorageRecommendationWorkflow(
             TotalReclaimedBytes = reclaimed,
             TargetSatisfied = reclaimed >= deficit,
             Items = selected,
+            ExcludedChangedSonarrIds = excluded.Changed,
+            ExcludedPendingSonarrIds = excluded.Pending,
         };
     }
 
+    public async Task<TvSeasonStorageRecommendation> RecommendSeasonsAsync(
+        IReadOnlyList<TvSeasonRankingItem> seasons,
+        IReadOnlyList<TvRankingItem> snapshots,
+        TvPolicySettings policy,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(seasons);
+        ArgumentNullException.ThrowIfNull(snapshots);
+        ArgumentNullException.ThrowIfNull(policy);
+
+        // Per-volume season allocation is not designed, so volume mode never measures or falls back to one path.
+        if (!storageLayout.IsLegacy)
+            return UnavailableSeasons(StorageVolumeMode.SeasonPreviewUnavailableReason);
+
+        if (seasons.Count == 0)
+            return UnavailableSeasons(NoSeasonRowsReason);
+
+        var (measurement, measurementReason) = await MeasureLegacyAsync(policy, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (measurement is null)
+            return UnavailableSeasons(measurementReason!);
+
+        var now = clock.UtcNow;
+
+        // A season whose series row is not shown (deleted in this page session, say) is never a candidate.
+        var series = snapshots
+            .GroupBy(s => s.SonarrId)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var shown = seasons
+            .Where(s => series.ContainsKey(s.SonarrId))
+            .ToList();
+
+        if (snapshots.Any(s => s.PolicyVersion != policy.PolicyVersion) ||
+            shown.Any(s => s.PolicyVersion != policy.PolicyVersion))
+            return UnavailableSeasons("TV policy changed; refresh TV ranking before previewing recommendations.");
+
+        if (shown.Any(s => s.CanRecommend && !SeasonSourcesAreFresh(series[s.SonarrId], policy, now)))
+            return UnavailableSeasons("TV ranking source data is stale or future-dated; refresh TV ranking.");
+
+        var rules = await protections
+            .GetActiveAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (snapshots.Count > 0 &&
+            rules.Any(r => r.UpdatedUtc > snapshots
+                .Select(s => s.EvaluatedUtc)
+                .Concat(shown.Select(s => s.EvaluatedUtc))
+                .Min()))
+            return UnavailableSeasons(
+                "TV protections changed; refresh TV ranking before previewing recommendations.");
+
+        if (await ReadChangesAsync(snapshots, cancellationToken)
+                .ConfigureAwait(false) is not { } changed)
+            return UnavailableSeasons(DeletionHistoryUnavailableReason);
+
+        var excluded = Excluded(snapshots, changed);
+
+        var candidates = shown
+            .Where(s => s.CanRecommend &&
+                        !changed.Contains(s.SonarrId) &&
+                        !HasCurrentSeasonProtection(s, series[s.SonarrId], rules))
+            .ToList();
+
+        // Disjoint by construction (design 06 D2); reaching this is a defect signal, never a normal path.
+        if (candidates
+                .SelectMany(s => s.Files.Select(f => f.EpisodeFileId))
+                .GroupBy(id => id)
+                .Any(g => g.Count() > 1) ||
+            candidates
+                .GroupBy(s => (s.SonarrId, s.SeasonNumber))
+                .Any(g => g.Count() > 1))
+            return UnavailableSeasons(SeasonOwnershipInconsistentReason);
+
+        var deficit = Math.Max(0, policy.FreeSpaceBufferBytes - measurement.FreeBytes);
+        IReadOnlyList<TvSeasonRankingItem> selected;
+        long reclaimed;
+
+        try
+        {
+            selected = new SeasonRecommendationSelector()
+                .Select(candidates
+                        .Select(s => new SeasonRecommendationCandidate(s.SonarrId,
+                            s.SeasonNumber,
+                            s.TotalScore!.Value,
+                            s.StoredBytes,
+                            s.IsEligible,
+                            s.IsProtected))
+                        .ToArray(),
+                    deficit)
+                .Select(c => candidates.Single(s => s.SonarrId == c.SonarrId && s.SeasonNumber == c.SeasonNumber))
+                .ToArray();
+
+            reclaimed = selected.Aggregate(0L, (sum, s) => checked(sum + s.StoredBytes));
+        }
+        catch (OverflowException)
+        {
+            return UnavailableSeasons("TV reclaimable size exceeds the supported numeric range.");
+        }
+
+        return new()
+        {
+            IsAvailable = true,
+            CurrentFreeBytes = measurement.FreeBytes,
+            StorageTotalBytes = measurement.TotalBytes,
+            StorageAsOfUtc = measurement.AsOfUtc,
+            TargetFreeBytes = policy.FreeSpaceBufferBytes,
+            TotalReclaimedBytes = reclaimed,
+            TargetSatisfied = reclaimed >= deficit,
+            Items = selected,
+            ExcludedChangedSonarrIds = excluded.Changed,
+            ExcludedPendingSonarrIds = excluded.Pending,
+        };
+    }
+
+    /// <summary>
+    ///     Whether a current rule protects the season: any series-level rule that protects its series, or a Season rule
+    ///     for exactly this season. A Season rule for another season of the series does not.
+    /// </summary>
+    private static bool HasCurrentSeasonProtection(
+        TvSeasonRankingItem season,
+        TvRankingItem series,
+        IReadOnlyList<TvProtectionRule> rules) =>
+        HasCurrentProtection(series,
+            rules
+                .Where(r => r.Kind != TvProtectionKind.Season)
+                .ToList()) ||
+        rules.Any(r => SeasonProtectionEvaluator.Matches(TvMapping.ToDomain(r),
+            new SeasonKey(season.SonarrId, season.SeriesTvdbId, season.SeasonNumber)));
+
+    /// <summary>
+    ///     The series row's source timestamps, which season rows share; the watch timestamp matters only while a season
+    ///     watch rule is enabled.
+    /// </summary>
+    private static bool SeasonSourcesAreFresh(TvRankingItem series, TvPolicySettings policy, DateTimeOffset now) =>
+        CoreSourcesAreFresh(series, policy, now) &&
+        (!policy.Season.RuleSettings.Any(r =>
+             r.IsEnabled &&
+             r.RuleId is SeasonRuleIds.EpisodePlays or SeasonRuleIds.DistinctViewers or SeasonRuleIds.WatchRecency) ||
+         WatchIsFresh(series, policy, now));
+
     private static bool SourcesAreFresh(TvRankingItem item, TvPolicySettings policy, DateTimeOffset now) =>
+        CoreSourcesAreFresh(item, policy, now) &&
+        (!policy.RuleSettings.Any(r =>
+             r.IsEnabled &&
+             r.RuleId is SeriesRuleIds.EpisodePlays or SeriesRuleIds.DistinctViewers or SeriesRuleIds.WatchRecency) ||
+         WatchIsFresh(item, policy, now));
+
+    private static bool CoreSourcesAreFresh(TvRankingItem item, TvPolicySettings policy, DateTimeOffset now) =>
         item.EvaluatedUtc <= now &&
         now - item.EvaluatedUtc <= policy.DataFreshnessThreshold &&
         item.InventoryAsOfUtc <= now &&
         now - item.InventoryAsOfUtc <= policy.DataFreshnessThreshold &&
         item.MetadataAsOfUtc is not null &&
         item.MetadataAsOfUtc <= now &&
-        now - item.MetadataAsOfUtc <= policy.DataFreshnessThreshold &&
-        (!policy.RuleSettings.Any(r =>
-             r.IsEnabled &&
-             r.RuleId is SeriesRuleIds.EpisodePlays or SeriesRuleIds.DistinctViewers or SeriesRuleIds.WatchRecency) ||
-         (item.WatchAsOfUtc is not null &&
-          item.WatchAsOfUtc <= now &&
-          now - item.WatchAsOfUtc <= policy.DataFreshnessThreshold));
+        now - item.MetadataAsOfUtc <= policy.DataFreshnessThreshold;
+
+    private static bool WatchIsFresh(TvRankingItem item, TvPolicySettings policy, DateTimeOffset now) =>
+        item.WatchAsOfUtc is not null &&
+        item.WatchAsOfUtc <= now &&
+        now - item.WatchAsOfUtc <= policy.DataFreshnessThreshold;
+
+    private static TvSeasonStorageRecommendation UnavailableSeasons(string reason) =>
+        new()
+        {
+            UnavailableReason = reason,
+        };
 
     private static bool HasCurrentProtection(TvRankingItem item, IReadOnlyList<TvProtectionRule> rules) =>
         rules.Any(rule => rule.Kind switch
@@ -545,6 +823,12 @@ public sealed class TvRankingQueryService(
                 if (requesterDirectory.Find(SeerrRequestLibrary.Tv, completed.RunId, snapshot.SonarrId) is { } entry)
                     requesters[snapshot.SonarrId] = entry;
 
+        var seasonRows = completed is null
+            ? []
+            : await rankings
+                .GetSeasonSnapshotsAsync(completed.RunId, cancellationToken)
+                .ConfigureAwait(false);
+
         return new()
         {
             LatestRun = latest,
@@ -555,18 +839,21 @@ public sealed class TvRankingQueryService(
                                 completed?.Failures.Any(failure => failure.Source == SeerrRequestFailures.Source) ==
                                 true,
             Requesters = requesters,
-            Seasons = completed is null
-                ? new Dictionary<int, IReadOnlyList<TvSeasonRankingItem>>()
-                : TvSeasonGrouping.BySeries(await rankings
-                        .GetSeasonSnapshotsAsync(completed.RunId, cancellationToken)
-                        .ConfigureAwait(false),
-                    snapshots),
+            Seasons = TvSeasonGrouping.BySeries(seasonRows, snapshots),
             Recommendations = completed is null
                 ? new()
                 {
                     UnavailableReason = "No completed TV ranking is available.",
                 }
                 : await RecommendAsync(completed, snapshots, policy, cancellationToken)
+                    .ConfigureAwait(false),
+            SeasonRecommendations = completed is null
+                ? new()
+                {
+                    UnavailableReason = "No completed TV ranking is available.",
+                }
+                : await recommendations
+                    .RecommendSeasonsAsync(seasonRows, snapshots, policy, cancellationToken)
                     .ConfigureAwait(false),
         };
     }

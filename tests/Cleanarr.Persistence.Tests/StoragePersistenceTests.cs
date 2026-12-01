@@ -358,7 +358,7 @@ public sealed class StoragePersistenceTests : IDisposable
             new TvRankingRepository(Factory()),
             new TvRankingProgressTracker(),
             clock,
-            new TvStorageRecommendationWorkflow(new NullTvStorageMeasurementProvider(), tvProtections, clock, layout),
+            new TvStorageRecommendationWorkflow(new NullTvStorageMeasurementProvider(), tvProtections, new DeletionAuditRepository(Factory()), clock, layout),
             new SeerrRequesterDirectory(),
             layout);
 

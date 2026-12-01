@@ -67,7 +67,7 @@ public sealed class TvWorkflowTests
 
         var progress = new TvRankingProgressTracker();
         var clock = new FrozenClock(TvTestData.Now);
-        var storage = new TvStorageRecommendationWorkflow(new Measurement(), stores, clock);
+        var storage = new TvStorageRecommendationWorkflow(new Measurement(), stores, stores, clock);
 
         var tautulli = new TvTautulliClient
         {
@@ -120,6 +120,7 @@ public sealed class TvWorkflowTests
 
         var storage = new TvStorageRecommendationWorkflow(
             new FileSystemTvStorageMeasurementProvider("/media", new ContainerRootOnlyVolumeSource(), clock),
+            stores,
             stores,
             clock);
 
@@ -413,10 +414,10 @@ public sealed class TvWorkflowTests
 
         var snapshots = new[] { TvTestData.Item() };
         var clock = new FrozenClock(TvTestData.Now);
-        var none = new TvStorageRecommendationWorkflow(new NullTvStorageMeasurementProvider(), stores, clock);
+        var none = new TvStorageRecommendationWorkflow(new NullTvStorageMeasurementProvider(), stores, stores, clock);
         Assert.False((await none.RecommendAsync(snapshots, policy)).IsAvailable);
         var measurement = new Measurement();
-        var storage = new TvStorageRecommendationWorkflow(measurement, stores, clock);
+        var storage = new TvStorageRecommendationWorkflow(measurement, stores, stores, clock);
         Assert.Single((await storage.RecommendAsync(snapshots, policy)).Items);
 
         measurement.Value = measurement.Value! with
@@ -446,10 +447,11 @@ public sealed class TvWorkflowTests
         };
 
         // The same inputs give a preview in legacy mode, so only the layout withholds it.
-        var legacy = new TvStorageRecommendationWorkflow(new Measurement(), stores, clock, StorageLayout.Empty);
+        var legacy = new TvStorageRecommendationWorkflow(new Measurement(), stores, stores, clock, StorageLayout.Empty);
         Assert.True((await legacy.RecommendAsync([TvTestData.Item()], policy)).IsAvailable);
 
         var volumeMode = new TvStorageRecommendationWorkflow(new Measurement(),
+            stores,
             stores,
             clock,
             StorageRecommendationWorkflowTests.VolumeLayout());
@@ -469,7 +471,7 @@ public sealed class TvWorkflowTests
     {
         var stores = new TvMemoryStores();
         var measurement = new OrderedMeasurement();
-        var storage = new TvStorageRecommendationWorkflow(measurement, stores, new MeasurementAwareClock(measurement));
+        var storage = new TvStorageRecommendationWorkflow(measurement, stores, stores, new MeasurementAwareClock(measurement));
 
         var recommendation = await storage.RecommendAsync([TvTestData.Item()],
             new()
@@ -599,7 +601,7 @@ public sealed class TvWorkflowTests
             stores,
             new TvRankingProgressTracker(),
             clock,
-            new TvStorageRecommendationWorkflow(new Measurement(), stores, clock, layout),
+            new TvStorageRecommendationWorkflow(new Measurement(), stores, stores, clock, layout),
             new SeerrRequesterDirectory(),
             layout);
 
@@ -654,7 +656,7 @@ public sealed class TvWorkflowTests
                 stores,
                 new TvRankingProgressTracker(),
                 clock,
-                new TvStorageRecommendationWorkflow(new Measurement(), stores, clock, layout),
+                new TvStorageRecommendationWorkflow(new Measurement(), stores, stores, clock, layout),
                 new SeerrRequesterDirectory(),
                 layout)
             .RunAsync();
@@ -689,7 +691,7 @@ public sealed class TvWorkflowTests
     }
 
     private static TvStorageRecommendationWorkflow Storage(TvMemoryStores stores) =>
-        new(new Measurement(), stores, new FrozenClock(TvTestData.Now));
+        new(new Measurement(), stores, stores, new FrozenClock(TvTestData.Now));
 
     private static TvRankingWorkflow Workflow(
         TvMemoryStores stores,
