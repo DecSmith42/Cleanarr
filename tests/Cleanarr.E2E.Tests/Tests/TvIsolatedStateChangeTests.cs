@@ -823,6 +823,11 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                 await Expect(protect)
                     .ToHaveTextAsync("Protect season");
 
+                // The host clock is frozen at the ranking's instant, and a rule saved at that instant does not postdate it.
+                Assert
+                    .IsType<ScenarioClock>(host.Services.GetRequiredService<Cleanarr.Domain.Time.IClock>())
+                    .Advance(TimeSpan.FromMinutes(1));
+
                 await protect.ClickAsync();
 
                 await Expect(protect)
