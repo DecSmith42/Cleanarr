@@ -32,7 +32,8 @@ public sealed class RankingScheduler(
     private readonly Lock _sweepGate = new();
     private readonly CancellationTokenSource _shutdown = new();
     private Task? _sweep;
-    private int _disposed;
+    private int _manualDryRuns;
+    private TaskCompletionSource _manualDryRunsIdle = CompletedSource();
 
     public async Task<AutomationRunOutcome> TriggerAutomationDryRunAsync(
         AutomationLibrary library,
@@ -41,39 +42,57 @@ public sealed class RankingScheduler(
         if (!Enum.IsDefined(library))
             throw new ArgumentOutOfRangeException(nameof(library));
 
-        // No run of this process may start before the sweep, or the sweep could mark it Interrupted.
-        await EnsureInterruptedSweepAsync()
-            .WaitAsync(cancellationToken)
-            .ConfigureAwait(false);
-
-        await _runLock
-            .WaitAsync(cancellationToken)
-            .ConfigureAwait(false);
+        // Counted from before the wait, so shutdown waits for a run that is queued or running to record its result.
+        BeginManualDryRun();
 
         try
         {
-            // The page's token only bounds the wait: the run stops on a pause, a policy save or shutdown.
-            return await RunAutomationAsync(library,
-                    AutomationRunTrigger.ManualDryRun,
-                    _clock.UtcNow,
-                    _shutdown.Token)
-                .ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            logger.LogError("Manual {Library} automation dry-run failed with {ExceptionType}.",
-                library,
-                exception.GetType()
-                    .Name);
+            // Shutdown also ends the wait, so no caller takes the lock after the host has begun to stop.
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
 
-            throw;
+            // No run of this process may start before the sweep, or the sweep could mark it Interrupted.
+            await EnsureInterruptedSweepAsync()
+                .WaitAsync(wait.Token)
+                .ConfigureAwait(false);
+
+            await _runLock
+                .WaitAsync(wait.Token)
+                .ConfigureAwait(false);
+
+            try
+            {
+                // The page's token only bounds the wait: the run stops on a pause, a policy save or shutdown.
+                return await RunAutomationAsync(library,
+                        AutomationRunTrigger.ManualDryRun,
+                        _clock.UtcNow,
+                        _shutdown.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                logger.LogError("Manual {Library} automation dry-run failed with {ExceptionType}.",
+                    library,
+                    exception.GetType()
+                        .Name);
+
+                throw;
+            }
+            finally
+            {
+                _runLock.Release();
+            }
         }
         finally
         {
-            _runLock.Release();
+            EndManualDryRun();
         }
     }
 
+    /// <summary>
+    ///     Stops the scheduled loop and any manual dry-run, then waits, within the host's shutdown budget, for manual
+    ///     dry-runs to record their results. A run's final writes use no cancellation token, so it records a stopped
+    ///     run rather than being cut off by disposal.
+    /// </summary>
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         await _shutdown
@@ -83,6 +102,44 @@ public sealed class RankingScheduler(
         await base
             .StopAsync(cancellationToken)
             .ConfigureAwait(false);
+
+        Task idle;
+
+        lock (_sweepGate)
+            idle = _manualDryRunsIdle.Task;
+
+        try
+        {
+            await idle
+                .WaitAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning("A manual automation dry-run was still recording its result when shutdown ended.");
+        }
+    }
+
+    private void BeginManualDryRun()
+    {
+        lock (_sweepGate)
+            if (_manualDryRuns++ == 0)
+                _manualDryRunsIdle = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private void EndManualDryRun()
+    {
+        lock (_sweepGate)
+            if (--_manualDryRuns == 0)
+                _manualDryRunsIdle.TrySetResult();
+    }
+
+    private static TaskCompletionSource CompletedSource()
+    {
+        var source = new TaskCompletionSource();
+        source.SetResult();
+
+        return source;
     }
 
     public Task TriggerManualRunAsync(CancellationToken cancellationToken = default) =>
@@ -338,14 +395,14 @@ public sealed class RankingScheduler(
         }
     }
 
+    /// <summary>
+    ///     Cancels any remaining work. The lock and the shutdown source are deliberately not disposed: a manual dry-run
+    ///     still finishing after a shutdown budget ran out releases the lock and reads the token afterwards, and neither
+    ///     holds an unmanaged handle (the lock's wait handle is never requested). Repeated calls are harmless.
+    /// </summary>
     public override void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) == 1)
-            return;
-
         _shutdown.Cancel();
-        _shutdown.Dispose();
-        _runLock.Dispose();
         base.Dispose();
     }
 }

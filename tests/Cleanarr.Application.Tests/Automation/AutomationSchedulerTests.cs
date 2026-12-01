@@ -335,6 +335,64 @@ public sealed class AutomationSchedulerTests
         Assert.Equal(AutomationStopReason.HostStopping, outcome.StopReason);
     }
 
+    [Fact]
+    public async Task StoppingTheHost_WaitsForAManualDryRunToRecordItsResult()
+    {
+        await using var harness = new SchedulerHarness();
+        var revalidating = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Ignores the token, like a source read that is already past its last cancellation check.
+        harness.Movies.Revalidator = Block(revalidating, release);
+        using var scheduler = harness.CreateScheduler();
+
+        var dryRun = scheduler.TriggerAutomationDryRunAsync(AutomationLibrary.Movies);
+        await revalidating.Task.WaitAsync(Timeout);
+
+        var stopping = scheduler.StopAsync(CancellationToken.None);
+        await Task.Delay(100);
+        Assert.False(stopping.IsCompleted);
+
+        release.SetResult();
+        await stopping.WaitAsync(Timeout);
+
+        Assert.True(dryRun.IsCompleted);
+        Assert.NotEqual(AutomationRunStatus.Running, harness.Runs.SingleRun().Status);
+    }
+
+    [Fact]
+    public async Task ManualDryRunQueuedWhenTheHostStops_NeverRuns()
+    {
+        await using var harness = new SchedulerHarness();
+        var revalidating = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Movies.Revalidator = Block(revalidating, release);
+        using var scheduler = harness.CreateScheduler();
+
+        var running = scheduler.TriggerAutomationDryRunAsync(AutomationLibrary.Movies);
+        await revalidating.Task.WaitAsync(Timeout);
+        var queued = scheduler.TriggerAutomationDryRunAsync(AutomationLibrary.Television);
+
+        var stopping = scheduler.StopAsync(CancellationToken.None);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued.WaitAsync(Timeout));
+
+        release.SetResult();
+        await stopping.WaitAsync(Timeout);
+        await running.WaitAsync(Timeout);
+
+        Assert.Equal(0, harness.Television.PolicyReads);
+    }
+
+    [Fact]
+    public async Task DisposingTwice_DoesNotThrow()
+    {
+        await using var harness = new SchedulerHarness();
+        var scheduler = harness.CreateScheduler();
+
+        scheduler.Dispose();
+        scheduler.Dispose();
+    }
+
     private static Func<AutomationPreviewItem, CancellationToken, Task> Block(
         TaskCompletionSource started,
         TaskCompletionSource release) =>

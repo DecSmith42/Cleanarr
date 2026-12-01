@@ -104,6 +104,7 @@ internal sealed class AutomationSettingsService(
 
         // A run in progress stops at once; its per-item check would also see the new version.
         runControl.RequestStop(library, AutomationStopReason.PolicyChanged);
+        runControl.NotifyStateChanged();
 
         return saved;
     }
@@ -117,6 +118,9 @@ internal sealed class AutomationSettingsService(
 
         if (paused)
             runControl.RequestStop(null, AutomationStopReason.KillSwitch);
+
+        // Open pages in other circuits show or clear their pause warning now, not at their next navigation.
+        runControl.NotifyStateChanged();
     }
 
     private IAutomationLibrarySource Source(AutomationLibrary library) =>
@@ -157,7 +161,7 @@ internal sealed class AutomationQueryService(
         var libraries = new List<AutomationLibraryStatus>();
 
         foreach (var source in _sources)
-            libraries.Add(await GetLibraryAsync(source, recent, cancellationToken)
+            libraries.Add(await GetLibraryAsync(source, cancellationToken)
                 .ConfigureAwait(false));
 
         return new()
@@ -187,8 +191,7 @@ internal sealed class AutomationQueryService(
             .GetPolicyAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        var recent = await runs
-            .GetRecentAsync(HistoryLimit, cancellationToken)
+        var lastDryRun = await GetLastDryRunAsync(library, cancellationToken)
             .ConfigureAwait(false);
 
         return new()
@@ -196,13 +199,12 @@ internal sealed class AutomationQueryService(
             Paused = state.Paused,
             Mode = policy.Mode,
             ActiveLibrary = runControl.ActiveLibrary,
-            LastDryRunId = LastDryRun(recent, library)?.Id,
+            LastDryRunId = lastDryRun?.Id,
         };
     }
 
     private async Task<AutomationLibraryStatus> GetLibraryAsync(
         IAutomationLibrarySource source,
-        IReadOnlyList<AutomationRunRecord> recent,
         CancellationToken cancellationToken)
     {
         var policy = await source
@@ -251,7 +253,16 @@ internal sealed class AutomationQueryService(
             unresolved = null;
         }
 
-        var (stalledRuns, stallReasons) = await GetFirstCandidateStallAsync(source.Library, recent, cancellationToken)
+        // Read per library, so skipped runs and the other library never push these out of a bounded history.
+        var lastRun = (await runs
+                .GetRecentAsync(1, source.Library, true, cancellationToken)
+                .ConfigureAwait(false))
+            .FirstOrDefault();
+
+        var lastDryRun = await GetLastDryRunAsync(source.Library, cancellationToken)
+            .ConfigureAwait(false);
+
+        var (stalledRuns, stallReasons) = await GetFirstCandidateStallAsync(source.Library, cancellationToken)
             .ConfigureAwait(false);
 
         return new()
@@ -260,8 +271,8 @@ internal sealed class AutomationQueryService(
             Policy = policy,
             CurrentRankingPolicyVersion = ranking.Version,
             RankingFreeSpaceBufferBytes = ranking.FreeSpaceBufferBytes,
-            LastRun = recent.FirstOrDefault(run => run.Library == source.Library),
-            LastDryRun = LastDryRun(recent, source.Library),
+            LastRun = lastRun,
+            LastDryRun = lastDryRun,
             NextEligibleUtc = nextEligible,
             UnresolvedAttempts = unresolved,
             FirstCandidateRefusedRuns = stalledRuns,
@@ -275,16 +286,17 @@ internal sealed class AutomationQueryService(
     /// </summary>
     private async Task<(int Runs, IReadOnlyList<string> Reasons)> GetFirstCandidateStallAsync(
         AutomationLibrary library,
-        IReadOnlyList<AutomationRunRecord> recent,
         CancellationToken cancellationToken)
     {
+        var recent = await runs
+            .GetRecentAsync(StallWindow, library, false, cancellationToken)
+            .ConfigureAwait(false);
+
         var count = 0;
         int? managerId = null;
         IReadOnlyList<string> reasons = [];
 
-        foreach (var run in recent
-                     .Where(run => run.Library == library && run.Status != AutomationRunStatus.Skipped)
-                     .Take(StallWindow))
+        foreach (var run in recent)
         {
             var detail = await runs
                 .GetAsync(run.Id, cancellationToken)
@@ -307,8 +319,12 @@ internal sealed class AutomationQueryService(
         return (count, reasons);
     }
 
-    private static AutomationRunRecord? LastDryRun(IReadOnlyList<AutomationRunRecord> recent, AutomationLibrary library) =>
-        recent.FirstOrDefault(run => run.Library == library &&
-                                     run.Mode == AutomationMode.DryRun &&
-                                     run.Status != AutomationRunStatus.Skipped);
+    // Every run is a dry run in this version; the mode filter keeps the meaning once execute runs exist.
+    private async Task<AutomationRunRecord?> GetLastDryRunAsync(
+        AutomationLibrary library,
+        CancellationToken cancellationToken) =>
+        (await runs
+            .GetRecentAsync(HistoryLimit, library, false, cancellationToken)
+            .ConfigureAwait(false))
+        .FirstOrDefault(run => run.Mode == AutomationMode.DryRun);
 }

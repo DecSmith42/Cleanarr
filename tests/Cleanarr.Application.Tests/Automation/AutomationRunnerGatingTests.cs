@@ -11,6 +11,46 @@ namespace Cleanarr.Application.Tests.Automation;
 public sealed class AutomationRunnerGatingTests
 {
     [Fact]
+    public async Task MeasurementsTakenAfterTheRunStarted_AreNotFutureDated()
+    {
+        // A real provider stamps its reading when it measures, after the run took its start time.
+        var harness = new RunnerHarness();
+
+        harness.Movies.MeasureFactory = () =>
+        {
+            harness.Clock.UtcNow = harness.Clock.UtcNow.AddMilliseconds(5);
+
+            return Measurement(asOfUtc: harness.Clock.UtcNow);
+        };
+
+        harness.Movies.PreviewFactory = () =>
+        {
+            harness.Clock.UtcNow = harness.Clock.UtcNow.AddMilliseconds(5);
+
+            return Preview() with
+            {
+                AsOfUtc = harness.Clock.UtcNow,
+            };
+        };
+
+        var outcome = await harness.RunAsync();
+
+        Assert.NotEqual(AutomationRunStatus.Skipped, outcome.Status);
+        Assert.Null(outcome.SkipReason);
+    }
+
+    [Fact]
+    public async Task MeasurementAfterTheValidationTime_IsStillFutureDated()
+    {
+        var harness = new RunnerHarness();
+        harness.Movies.Measurement = Measurement(asOfUtc: Now.AddMinutes(5));
+
+        var outcome = await harness.RunAsync();
+
+        AssertSkipped(harness, outcome, AutomationSkipReason.MeasurementUnavailable);
+    }
+
+    [Fact]
     public async Task ScheduledRunUnderOff_RecordsNothing()
     {
         var harness = new RunnerHarness();

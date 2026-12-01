@@ -166,7 +166,7 @@ internal sealed class AutomationRunner
             .ConfigureAwait(false);
 
         if (measurement is null ||
-            !IsValid(measurement.FreeBytes, measurement.TotalBytes, measurement.AsOfUtc, rankingPolicy, now))
+            !IsValid(measurement.FreeBytes, measurement.TotalBytes, measurement.AsOfUtc, rankingPolicy, _clock.UtcNow))
             return await SkipAsync(start, AutomationSkipReason.MeasurementUnavailable)
                 .ConfigureAwait(false);
 
@@ -210,7 +210,7 @@ internal sealed class AutomationRunner
                 .ConfigureAwait(false);
 
         if (preview is not { FreeBytes: { } previewFree, TotalBytes: { } previewTotal, AsOfUtc: { } previewAsOf } ||
-            !IsValid(previewFree, previewTotal, previewAsOf, rankingPolicy, now))
+            !IsValid(previewFree, previewTotal, previewAsOf, rankingPolicy, _clock.UtcNow))
             return await SkipAsync(start,
                     AutomationSkipReason.MeasurementUnavailable,
                     AutomationText.PreviewMeasurementInvalidDetail)

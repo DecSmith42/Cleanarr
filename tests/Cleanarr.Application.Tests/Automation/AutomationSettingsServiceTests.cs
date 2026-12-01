@@ -226,6 +226,30 @@ public sealed class AutomationSettingsServiceTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PauseAndResume_NotifyOpenPagesWithNoRunInProgress(bool paused)
+    {
+        var notifications = 0;
+        _runControl.Changed += () => notifications++;
+
+        await Service().SetPausedAsync(paused);
+
+        Assert.Equal(1, notifications);
+    }
+
+    [Fact]
+    public async Task Save_NotifiesOpenPages()
+    {
+        var notifications = 0;
+        _runControl.Changed += () => notifications++;
+
+        await Service().SaveAsync(AutomationLibrary.Movies, Input());
+
+        Assert.Equal(1, notifications);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Get_OffersDryRunOnlyOutsideVolumeMode(bool volumeMode)

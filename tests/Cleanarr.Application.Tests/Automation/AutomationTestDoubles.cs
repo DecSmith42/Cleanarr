@@ -345,6 +345,24 @@ internal sealed class MemoryAutomationRunStore : IAutomationRunStore
                 .ToList());
     }
 
+    public Task<IReadOnlyList<AutomationRunRecord>> GetRecentAsync(
+        int limit,
+        AutomationLibrary library,
+        bool includeSkipped,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+            return Task.FromResult<IReadOnlyList<AutomationRunRecord>>(_runs
+                .Select((run, index) => (Run: run, Index: index))
+                .Where(entry => entry.Run.Library == library &&
+                                (includeSkipped || entry.Run.Status != AutomationRunStatus.Skipped))
+                .OrderByDescending(entry => entry.Run.StartedUtc)
+                .ThenByDescending(entry => entry.Index)
+                .Select(entry => entry.Run)
+                .Take(limit)
+                .ToList());
+    }
+
     public Task<AutomationRunDetail?> GetAsync(Guid runId, CancellationToken cancellationToken = default)
     {
         lock (_gate)
@@ -478,9 +496,18 @@ internal sealed class FakeAutomationSource(AutomationLibrary library = Automatio
     public Task<RankingRunRecord?> GetLatestCompletedRunAsync(CancellationToken cancellationToken) =>
         Task.FromResult(LatestCompletedRun);
 
+    /// <summary>Builds the measurement when set, as a real provider reads the clock while it measures.</summary>
+    public Func<StorageMeasurement?>? MeasureFactory { get; set; }
+
+    /// <summary>Builds the preview when set, as a real workflow measures while it previews.</summary>
+    public Func<AutomationPreview>? PreviewFactory { get; set; }
+
     public Task<StorageMeasurement?> MeasureAsync(CancellationToken cancellationToken)
     {
         MeasureCalls++;
+
+        if (MeasureFactory is not null && MeasureFailure is null)
+            return Task.FromResult(MeasureFactory());
 
         return MeasureFailure is null
             ? Task.FromResult(Measurement)
@@ -491,7 +518,7 @@ internal sealed class FakeAutomationSource(AutomationLibrary library = Automatio
     {
         PreviewRunIds.Add(rankingRunId);
 
-        return Task.FromResult(Preview);
+        return Task.FromResult(PreviewFactory?.Invoke() ?? Preview);
     }
 
     public Task RevalidateAsync(

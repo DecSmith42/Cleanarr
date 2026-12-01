@@ -279,6 +279,25 @@ public sealed class AutomationRunRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task GetRecentAsync_ForOneLibrary_FiltersByLibraryAndSkippedNewestFirst()
+    {
+        var older = await Repository.StartRunAsync(Start(AutomationLibrary.Movies, AutomationMode.DryRun, Now.AddHours(-3)));
+        var newer = await Repository.StartRunAsync(Start(AutomationLibrary.Movies, AutomationMode.DryRun, Now.AddHours(-2)));
+        var skipped = await Repository.RecordSkippedAsync(
+            Start(AutomationLibrary.Movies, AutomationMode.DryRun, Now.AddHours(-1)),
+            AutomationSkipReason.KillSwitch);
+        await Repository.StartRunAsync(Start(AutomationLibrary.Television, AutomationMode.DryRun, Now));
+
+        var withoutSkipped = await Repository.GetRecentAsync(10, AutomationLibrary.Movies, false);
+        var withSkipped = await Repository.GetRecentAsync(10, AutomationLibrary.Movies, true);
+        var limited = await Repository.GetRecentAsync(1, AutomationLibrary.Movies, false);
+
+        Assert.Equal([newer, older], withoutSkipped.Select(run => run.Id));
+        Assert.Equal([skipped, newer, older], withSkipped.Select(run => run.Id));
+        Assert.Equal([newer], limited.Select(run => run.Id));
+    }
+
+    [Fact]
     public async Task RecordSkippedAsync_DetailOverFiveHundredCharacters_Throws()
     {
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>

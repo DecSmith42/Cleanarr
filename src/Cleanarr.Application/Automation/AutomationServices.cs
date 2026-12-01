@@ -66,8 +66,16 @@ public interface IAutomationRunControl
     /// <summary>The reason given to <see cref="RequestStop" /> for the run in progress, or null.</summary>
     AutomationStopReason? RequestedStopReason { get; }
 
-    /// <summary>Raised when a run registers or ends. Handlers must not throw.</summary>
+    /// <summary>
+    ///     Raised when a run registers or ends, and by <see cref="NotifyStateChanged" />. Handlers must not throw.
+    /// </summary>
     event Action? Changed;
+
+    /// <summary>
+    ///     Tells listeners (open pages in every circuit) that persisted automation state changed, such as a pause, a
+    ///     resume or a policy save, so they read it again.
+    /// </summary>
+    void NotifyStateChanged();
 }
 
 /// <summary>The default <see cref="IAutomationRunControl" />: a singleton holding at most one run.</summary>
@@ -147,6 +155,9 @@ public sealed class AutomationRunControl : IAutomationRunControl
             // The run ended between the read and the cancel.
         }
     }
+
+    public void NotifyStateChanged() =>
+        RaiseChanged();
 
     private void Unregister(Registration registration)
     {

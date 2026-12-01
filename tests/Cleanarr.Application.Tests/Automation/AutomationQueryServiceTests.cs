@@ -64,6 +64,26 @@ public sealed class AutomationQueryServiceTests
     }
 
     [Fact]
+    public async Task LastDryRun_SurvivesMoreThanAHistoryPageOfNewerSkippedAndOtherLibraryRuns()
+    {
+        var dryRun = _runs.Seed(Run(AutomationLibrary.Movies, Now.AddDays(-60)));
+
+        for (var index = 0; index < 120; index++)
+        {
+            _runs.Seed(Run(AutomationLibrary.Movies, Now.AddHours(-index - 1), AutomationRunStatus.Skipped));
+            _runs.Seed(Run(AutomationLibrary.Television, Now.AddHours(-index - 1)));
+        }
+
+        var overview = await Service().GetOverviewAsync();
+        var notice = await Service().GetNoticeAsync(AutomationLibrary.Movies);
+
+        Assert.DoesNotContain(overview.RecentRuns, run => run.Id == dryRun.Id);
+        Assert.Equal(dryRun, Library(overview, AutomationLibrary.Movies).LastDryRun);
+        Assert.Equal(AutomationRunStatus.Skipped, Library(overview, AutomationLibrary.Movies).LastRun?.Status);
+        Assert.Equal(dryRun.Id, notice.LastDryRunId);
+    }
+
+    [Fact]
     public async Task Overview_ReportsControlStateVolumeModeAndTheActiveRun()
     {
         await _control.SetPausedAsync(true, Now.AddMinutes(-5));

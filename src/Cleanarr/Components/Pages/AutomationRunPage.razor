@@ -258,16 +258,19 @@
         if (!RendererInfo.IsInteractive || (_loadedRunId == Id && _detail is not null))
             return;
 
-        _loadedRunId = Id;
+        var requested = Id;
+        _loadedRunId = requested;
         _loading = true;
         _notFound = false;
         _error = null;
         _detail = null;
 
+        AutomationRunDetail? detail = null;
+        string? error = null;
+
         try
         {
-            _detail = await QueryService.GetRunAsync(Id, _lifetime.Token);
-            _notFound = _detail is null;
+            detail = await QueryService.GetRunAsync(requested, _lifetime.Token);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -276,12 +279,17 @@
         catch (Exception ex)
         {
             Logger.LogWarning("Could not load an automation run ({ExceptionType}).", ex.GetType().Name);
-            _error = "Unable to load the automation run.";
+            error = "Unable to load the automation run.";
         }
-        finally
-        {
-            _loading = false;
-        }
+
+        // A move to another run started a newer load; this result belongs to the old URL, so it is dropped.
+        if (_loadedRunId != requested)
+            return;
+
+        _detail = detail;
+        _notFound = detail is null && error is null;
+        _error = error;
+        _loading = false;
     }
 
     private static string FormatTarget(AutomationRunItemRecord item)
