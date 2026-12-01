@@ -73,7 +73,8 @@ public sealed class IsolatedDeletionReviewTests(IsolatedHostFixture fixture) : E
                     .ToContainTextAsync("(2 days ago)");
 
                 await Expect(series)
-                    .ToContainTextAsync("A request timed out after the deletion was sent, so it may have been applied.");
+                    .ToContainTextAsync(
+                        "A request timed out after the deletion was sent, so it may have been applied.");
 
                 await Expect(series.GetByTestId("needs-review-hint"))
                     .ToHaveTextAsync("Hint: Sonarr no longer has this record.");
@@ -275,6 +276,45 @@ public sealed class IsolatedDeletionReviewTests(IsolatedHostFixture fixture) : E
                     .ServiceProvider
                     .GetRequiredService<IDeletionReviewService>()
                     .GetUnresolvedAsync());
+            });
+
+    /// <summary>A completed automated attempt names its run and automation policy version and needs no review.</summary>
+    [Fact]
+    public Task DeletionHistory_LabelsAnAutomatedAttemptWithItsRunAndPolicyVersion() =>
+        RunWithHostAsync(Viewport.Desktop,
+            AppRoutes.DeletionHistory,
+            host => AddAuditEntryAsync(host,
+                now => new()
+                {
+                    Id = Guid.NewGuid(),
+                    MediaKind = DeletionMediaKind.Movie,
+                    ManagerId = MovieId,
+                    TmdbId = MovieId,
+                    Title = MovieTitle,
+                    Trigger = DeletionTrigger.Automated,
+                    AttemptedUtc = now - TimeSpan.FromHours(1),
+                    CompletedUtc = now - TimeSpan.FromHours(1),
+                    AutomationRunId = Guid.Parse("1a2b3c4d-0000-4000-8000-000000000001"),
+                    AutomationPolicyVersion = 3,
+                    Outcome = DeletionAuditOutcome.Deleted,
+                    DeleteRequestSent = true,
+                }),
+            async (session, _) =>
+            {
+                var page = session.Page;
+                var table = page.GetByTestId("deletion-audit-table");
+
+                await Expect(Ui.CellsFor(table, "Action"))
+                    .ToHaveTextAsync("Automated · run 1a2b3c4d · automation policy v3");
+
+                await Expect(Ui.CellsFor(table, "Outcome"))
+                    .ToContainTextAsync("Deleted");
+
+                await Expect(page.GetByTestId("needs-review"))
+                    .ToHaveCountAsync(0);
+
+                await Expect(Banner(page))
+                    .ToHaveCountAsync(0);
             });
 
     private static ILocator Banner(IPage page) =>

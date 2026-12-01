@@ -9,6 +9,7 @@
 @inject NavigationManager Navigation
 @inject IClock Clock
 @inject ILogger<DeletionHistory> Logger
+@using Resolution = Cleanarr.Application.Deletion.DeletionAuditResolution
 
 <PageTitle>Deletion history</PageTitle>
 
@@ -87,21 +88,21 @@
                                    Size="Size.Small"
                                    Color="Color.Primary"
                                    Disabled="_reviewInProgress"
-                                   OnClick="@(() => ReviewEntryAsync(entry, DeletionAuditResolution.ConfirmedDeleted))">
+                                   OnClick="@(() => ReviewEntryAsync(entry, Resolution.ConfirmedDeleted))">
                             Confirm deleted
                         </MudButton>
                         <MudButton Variant="Variant.Outlined"
                                    Size="Size.Small"
                                    Color="Color.Primary"
                                    Disabled="_reviewInProgress"
-                                   OnClick="@(() => ReviewEntryAsync(entry, DeletionAuditResolution.ConfirmedPartial))">
+                                   OnClick="@(() => ReviewEntryAsync(entry, Resolution.ConfirmedPartial))">
                             Confirm partly deleted
                         </MudButton>
                         <MudButton Variant="Variant.Outlined"
                                    Size="Size.Small"
                                    Color="Color.Primary"
                                    Disabled="_reviewInProgress"
-                                   OnClick="@(() => ReviewEntryAsync(entry, DeletionAuditResolution.ConfirmedNotDeleted))">
+                                   OnClick="@(() => ReviewEntryAsync(entry, Resolution.ConfirmedNotDeleted))">
                             Confirm not deleted
                         </MudButton>
                     </div>

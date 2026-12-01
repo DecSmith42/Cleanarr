@@ -13,7 +13,11 @@
         @(_count == 1
             ? "1 deletion attempt needs review."
             : $"{_count} deletion attempts need review.")
-        <MudLink Href="/deletions#needs-review" Typo="Typo.body2" Class="ml-1" Underline="Underline.Always">
+        <MudLink Href="/deletions#needs-review"
+                 Typo="Typo.body2"
+                 Class="ml-1"
+                 Style="white-space: nowrap"
+                 Underline="Underline.Always">
             Review them
         </MudLink>
     </MudAlert>
@@ -56,7 +60,9 @@ else if (_checkFailed)
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e) =>
         _ = InvokeAsync(RefreshAsync);
 
-    /// <summary>Reads the unresolved set. Never throws: a failure shows a neutral notice and logs the type only.</summary>
+    /// <summary>
+    ///     Reads the unresolved set. Never throws: a failure shows a neutral notice and logs the type only.
+    /// </summary>
     private async Task RefreshAsync()
     {
         if (_disposed)
