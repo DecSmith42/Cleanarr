@@ -456,6 +456,32 @@ public sealed class TvProtectedIncompleteScenarioTests(ProtectedIncompleteScenar
                     .Not
                     .ToContainTextAsync("selected candidate(s)");
             });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task SeasonTable_ExplainsUnavailableInventoryWhenSeasonsAreOn(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.TvRanking,
+            async session =>
+            {
+                var page = session.Page;
+
+                // Season ranking is on in this scenario, but the series' Sonarr inventory is inconsistent, so it has
+                // no season rows; the page must not tell the admin to turn season ranking on.
+                await page
+                    .Locator("[aria-controls=\"tv-series-details-100006\"]")
+                    .ClickAsync();
+
+                var details = page.Locator("#tv-series-details-100006");
+
+                await Expect(details.GetByTestId("tv-season-none"))
+                    .ToContainTextAsync("Sonarr episode inventory was unavailable or empty");
+
+                await Expect(details.GetByTestId("tv-season-none"))
+                    .Not
+                    .ToContainTextAsync("Turn on season candidates");
+            });
 }
 
 [Collection(Collections.IntegrationErrors)]

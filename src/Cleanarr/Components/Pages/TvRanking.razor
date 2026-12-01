@@ -406,7 +406,9 @@
                                             </tbody>
                                         </MudSimpleTable>
                                     }
-                                    <TvSeasonTable @key="context.SonarrId" Seasons="@_overview.Seasons.GetValueOrDefault(context.SonarrId)"/>
+                                    <TvSeasonTable @key="context.SonarrId"
+                                                   Seasons="@_overview.Seasons.GetValueOrDefault(context.SonarrId)"
+                                                   RunRankedSeasons="@(_overview.SnapshotRun?.SeasonDiagnostics is not null)"/>
 
                                     <MudText Typo="Typo.caption" Class="mt-2">
                                         Source timestamps - Sonarr: @FormatDate(context.InventoryAsOfUtc);

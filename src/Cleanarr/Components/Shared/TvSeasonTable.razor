@@ -3,10 +3,17 @@
 @* The read-only Seasons table in a /ranking/tv series' details (design 06 section 10.1). Seasons cannot be deleted or
    previewed. Season scores are comparable only with other season scores, never with series scores. *@
 <MudText Typo="Typo.subtitle2" Class="mt-3">Seasons</MudText>
-@if (Seasons is null || Seasons.Count == 0)
+@if (!RunRankedSeasons)
 {
     <MudText Typo="Typo.body2" data-testid="tv-season-none">
         Seasons were not ranked in this run. Turn on season candidates in TV settings to rank them.
+    </MudText>
+}
+else if (Seasons is null || Seasons.Count == 0)
+{
+    <MudText Typo="Typo.body2" data-testid="tv-season-none">
+        No seasons could be ranked for this series, because its Sonarr episode inventory was unavailable or empty in
+        this run.
     </MudText>
 }
 else
@@ -126,6 +133,10 @@ else
     /// <summary>The series' season rows in season-number order, or null when the run ranked no seasons.</summary>
     [Parameter]
     public IReadOnlyList<TvSeasonRankingItem>? Seasons { get; set; }
+
+    /// <summary>Whether the snapshot run ranked seasons at all, that is, season candidates were on.</summary>
+    [Parameter]
+    public bool RunRankedSeasons { get; set; }
 
     private TvFinding? NumberingFinding =>
         Seasons
