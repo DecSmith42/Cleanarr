@@ -32,6 +32,7 @@ public sealed class RankingScheduler(
     private readonly Lock _sweepGate = new();
     private readonly CancellationTokenSource _shutdown = new();
     private Task? _sweep;
+    private int _disposed;
 
     public async Task<AutomationRunOutcome> TriggerAutomationDryRunAsync(
         AutomationLibrary library,
@@ -339,6 +340,9 @@ public sealed class RankingScheduler(
 
     public override void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+            return;
+
         _shutdown.Cancel();
         _shutdown.Dispose();
         _runLock.Dispose();

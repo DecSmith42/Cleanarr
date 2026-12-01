@@ -73,7 +73,10 @@ internal sealed class AutomationSettingsService(
             .GetRankingPolicyAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        if (input.TargetFreeBytes is { } target && target > ranking.FreeSpaceBufferBytes)
+        // Turning a library Off is always allowed, even when the ranking buffer has shrunk below the saved target.
+        if (input.Mode != AutomationMode.Off &&
+            input.TargetFreeBytes is { } target &&
+            target > ranking.FreeSpaceBufferBytes)
             throw new AutomationSettingsException(
                 "The free-space target must be no larger than the ranking policy's free-space buffer.");
 

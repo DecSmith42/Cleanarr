@@ -94,6 +94,22 @@ public sealed class AutomationSettingsServiceTests
     }
 
     [Fact]
+    public async Task Save_Off_WithATargetAboveTheRankingBuffer_IsAllowed()
+    {
+        // The buffer can shrink below a saved target; turning the library off must still work.
+        var saved = await Service()
+            .SaveAsync(AutomationLibrary.Movies,
+                Input() with
+                {
+                    Mode = AutomationMode.Off,
+                    TargetFreeBytes = 100 * GiB + 1,
+                });
+
+        Assert.Equal(AutomationMode.Off, saved.Mode);
+        Assert.Single(_movies.SavedPolicies);
+    }
+
+    [Fact]
     public async Task Save_TargetEqualToTheRankingBuffer_IsAllowed()
     {
         var saved = await Service()
