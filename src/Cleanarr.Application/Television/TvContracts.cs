@@ -222,6 +222,19 @@ public sealed record TvRankingOverview
     {
         UnavailableReason = "TV storage has not been measured.",
     };
+
+    /// <summary>
+    ///     Whether the details show the "Seerr requests" block: Seerr is configured, or the snapshot run read or tried
+    ///     to read it. False when Seerr is unconfigured and the run never needed it.
+    /// </summary>
+    public bool ShowSeerrRequests { get; init; }
+
+    /// <summary>
+    ///     The in-memory requester entries for the snapshot run, keyed by Sonarr series ID. Empty after a restart until
+    ///     the next run completes. Requester names are user activity data and are never persisted or logged.
+    /// </summary>
+    public IReadOnlyDictionary<int, SeerrRequestDisplay> Requesters { get; init; } =
+        new Dictionary<int, SeerrRequestDisplay>();
 }
 
 public interface ITvRankingQueryService

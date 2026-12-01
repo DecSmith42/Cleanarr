@@ -277,11 +277,86 @@ public sealed class TvWorkflowTests
         var emptyId = stores.Runs[1].RunId;
         gatherer.Failure = new InvalidOperationException();
         await Assert.ThrowsAsync<InvalidOperationException>(() => workflow.RunAsync());
-        var query = new TvRankingQueryService(stores, stores, Storage(stores), new Scheduler());
+        var query = new TvRankingQueryService(stores,
+            stores,
+            Storage(stores),
+            new Scheduler(),
+            new FakeSeerrRequestHistoryProvider(),
+            new SeerrRequesterDirectory());
         var overview = await query.GetOverviewAsync();
         Assert.Equal(RankingRunStatus.Failed, overview.LatestRun!.Status);
         Assert.Equal(emptyId, overview.SnapshotRun!.RunId);
         Assert.Empty(overview.Snapshots);
+    }
+
+    [Fact]
+    public async Task OverviewCarriesRequesterOfCompletedRunUntilTheDirectoryIsLost()
+    {
+        var stores = new TvMemoryStores();
+        var directory = new SeerrRequesterDirectory();
+
+        var gatherer = new Gatherer
+        {
+            Result = new([
+                    TvTestData.Input(1) with
+                    {
+                        Requests = new(2, TvTestData.Now.AddDays(-5), TvTestData.Now),
+                    },
+                    TvTestData.Input(2),
+                ],
+                [])
+            {
+                Requesters = new Dictionary<int, SeerrRequester>
+                {
+                    [1] = new(7, "Synthetic Requester A"),
+                },
+            },
+        };
+
+        await Workflow(stores, gatherer, new(), directory).RunAsync();
+
+        var overview = await new TvRankingQueryService(stores,
+                stores,
+                Storage(stores),
+                new Scheduler(),
+                FakeSeerrRequestHistoryProvider.Healthy(),
+                directory)
+            .GetOverviewAsync();
+
+        Assert.True(overview.ShowSeerrRequests);
+        var entry = Assert.Single(overview.Requesters);
+        Assert.Equal(1, entry.Key);
+        Assert.Equal("Synthetic Requester A", entry.Value.RequesterDisplayName);
+        Assert.Equal(2, entry.Value.RequestCount);
+
+        // A restart loses the in-memory directory; the persisted count and date remain, the name does not.
+        var afterRestart = await new TvRankingQueryService(stores,
+                stores,
+                Storage(stores),
+                new Scheduler(),
+                FakeSeerrRequestHistoryProvider.Healthy(),
+                new SeerrRequesterDirectory())
+            .GetOverviewAsync();
+
+        Assert.Empty(afterRestart.Requesters);
+        Assert.Equal(2, afterRestart.Snapshots.Single(item => item.SonarrId == 1).SeerrRequestCount);
+    }
+
+    [Fact]
+    public async Task OverviewHidesRequestBlockWhenSeerrUnconfiguredAndNeverRead()
+    {
+        var stores = new TvMemoryStores();
+        await Workflow(stores, new(), new()).RunAsync();
+
+        var overview = await new TvRankingQueryService(stores,
+                stores,
+                Storage(stores),
+                new Scheduler(),
+                new FakeSeerrRequestHistoryProvider(),
+                new SeerrRequesterDirectory())
+            .GetOverviewAsync();
+
+        Assert.False(overview.ShowSeerrRequests);
     }
 
     [Fact]
@@ -302,7 +377,12 @@ public sealed class TvWorkflowTests
         };
 
         await Workflow(stores, gatherer, new()).RunAsync();
-        var query = new TvRankingQueryService(stores, stores, Storage(stores), new Scheduler());
+        var query = new TvRankingQueryService(stores,
+            stores,
+            Storage(stores),
+            new Scheduler(),
+            new FakeSeerrRequestHistoryProvider(),
+            new SeerrRequesterDirectory());
 
         var full = await query.GetOverviewAsync();
         Assert.True(full.Recommendations.IsAvailable);
@@ -498,7 +578,8 @@ public sealed class TvWorkflowTests
     private static TvRankingWorkflow Workflow(
         TvMemoryStores stores,
         Gatherer gatherer,
-        TvRankingProgressTracker progress) =>
+        TvRankingProgressTracker progress,
+        ISeerrRequesterDirectory? directory = null) =>
         new(stores,
             stores,
             gatherer,
@@ -506,7 +587,7 @@ public sealed class TvWorkflowTests
             progress,
             new FrozenClock(TvTestData.Now),
             Storage(stores),
-            new SeerrRequesterDirectory());
+            directory ?? new SeerrRequesterDirectory());
 
     private sealed class Gatherer : ITvRankingInputGatherer
     {

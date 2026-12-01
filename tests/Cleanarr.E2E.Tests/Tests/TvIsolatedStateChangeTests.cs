@@ -535,9 +535,13 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                     .ToContainTextAsync("recently-requested: Requested in Seerr on 2024-05-26; protected until " +
                                         "2024-08-24 (90-day request window).");
 
-                await Expect(requested)
+                // The finding never names the requester; only the display-only requests block does.
+                await Expect(requested.GetByText(new Regex("^recently-requested:")))
                     .Not
                     .ToContainTextAsync("Synthetic Requester");
+
+                await Expect(requested.GetByTestId("seerr-request-details"))
+                    .ToHaveTextAsync(new Regex(@"^Last requested \S+ by Synthetic Requester B; 1 request\.$"));
 
                 var warning = page
                     .GetByTestId("tv-ranking-latest-run")

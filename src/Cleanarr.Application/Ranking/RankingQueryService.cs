@@ -29,7 +29,9 @@ public sealed class RankingQueryService(
     IRankingRunStore runStore,
     IRankingSnapshotStore snapshotStore,
     IStorageRecommendationWorkflow recommendationWorkflow,
-    IRankingScheduler scheduler
+    IRankingScheduler scheduler,
+    ISeerrRequestHistoryProvider requests,
+    ISeerrRequesterDirectory requesterDirectory
 ) : IRankingQueryService
 {
     public Task<RankingOverview> GetOverviewAsync(CancellationToken cancellationToken = default) =>
@@ -58,13 +60,34 @@ public sealed class RankingQueryService(
             .RecommendAsync(snapshots, cancellationToken)
             .ConfigureAwait(false);
 
+        var requesters = new Dictionary<int, SeerrRequestDisplay>();
+
+        foreach (var snapshot in snapshots)
+            if (requesterDirectory.Find(SeerrRequestLibrary.Movies, snapshot.RunId, snapshot.Movie.TmdbId) is { } entry)
+                requesters[snapshot.Movie.TmdbId] = entry;
+
         return new()
         {
             LatestRun = latestRun,
             Snapshots = snapshots,
             Recommendations = recommendations,
+            ShowSeerrRequests = requests.IsConfigured ||
+                                snapshots.Any(snapshot => snapshot.Requests is not null) ||
+                                RunTriedSeerr(latestRun, snapshots),
+            Requesters = requesters,
         };
     }
+
+    /// <summary>
+    ///     Whether the run the snapshots came from recorded a Seerr failure, as it does when the request rule is on and
+    ///     Seerr is unconfigured or down. Only the latest run's failures are loaded, so an older snapshot run counts
+    ///     only through its snapshots.
+    /// </summary>
+    private static bool RunTriedSeerr(RankingRunRecord? latestRun, IReadOnlyList<RankingSnapshot> snapshots) =>
+        latestRun is not null &&
+        snapshots.Count > 0 &&
+        snapshots[0].RunId == latestRun.RunId &&
+        latestRun.Failures.Any(failure => failure.Source == SeerrRequestFailures.Source);
 
     public Task TriggerManualRunAsync(CancellationToken cancellationToken = default) =>
         scheduler.TriggerManualRunAsync(cancellationToken);
