@@ -1,5 +1,6 @@
 using Cleanarr.E2EHost.Fakes;
 using Cleanarr.E2EHost.Scenarios;
+using Cleanarr.Tautulli;
 
 namespace Cleanarr.E2EHost.Tests;
 
@@ -26,9 +27,9 @@ public sealed class TvFixtureTests
     {
         var definition = ScenarioCatalog.Create(E2EScenario.Populated);
         var history = await definition.TautulliClient.GetEpisodeHistoryAsync(definition.UtcNow.AddDays(-365));
-        Assert.Equal(4, history.Count);
+        Assert.Equal(5, history.Count);
 
-        Assert.Equal(4,
+        Assert.Equal(5,
             history
                 .Select(row => row.RowId)
                 .Distinct()
@@ -40,13 +41,21 @@ public sealed class TvFixtureTests
                 .Distinct()
                 .Count());
 
-        Assert.Equal(2,
+        Assert.Equal(3,
             history
                 .Select(row => row.GrandparentRatingKey)
                 .Distinct()
                 .Count());
 
         Assert.All(history, row => Assert.Equal("episode", row.MediaType));
+
+        Assert.All(history,
+            row =>
+            {
+                Assert.True(row.ParentMediaIndex >= 0);
+                Assert.True(row.MediaIndex > 0);
+            });
+
         var filtered = await definition.TautulliClient.GetEpisodeHistoryAsync(definition.UtcNow.AddDays(-37));
         Assert.Equal(2, filtered.Count);
 
@@ -56,8 +65,54 @@ public sealed class TvFixtureTests
         {
             var show = await definition.TautulliClient.GetShowMetadataAsync(key);
             Assert.Equal("show", show.MediaType);
-            Assert.Contains("tvdb://1100001", show.Guids);
+
+            Assert.Contains(key == SeriesFixture.NumberingMismatchShowKey
+                    ? "tvdb://1100009"
+                    : "tvdb://1100001",
+                show.Guids);
         }
+    }
+
+    [Fact]
+    public async Task ChildrenMetadata_MatchesSonarrForBaselineAndAddsAnEpisodeForTheMismatchSeries()
+    {
+        var definition = ScenarioCatalog.Create(E2EScenario.Populated);
+        var tautulli = definition.TautulliClient;
+
+        foreach (var (showKey, expected) in new[]
+                 {
+                     (SeriesFixture.BaselineShowKey, new[] { (0, 1), (1, 1), (1, 2), (2, 1) }),
+                     (SeriesFixture.SecondBaselineShowKey, new[] { (0, 1), (1, 1), (1, 2), (2, 1) }),
+                     (SeriesFixture.NumberingMismatchShowKey, new[] { (0, 1), (1, 1), (1, 2), (1, 3), (2, 1) }),
+                 })
+        {
+            var seasons = await tautulli.GetChildrenMetadataAsync(showKey, TautulliChildrenParent.Show);
+            Assert.All(seasons, season => Assert.Equal(showKey, season.ParentRatingKey));
+            Assert.All(seasons, season => Assert.Null(season.ParentMediaIndex));
+            List<(int, int)> episodes = [];
+
+            foreach (var season in seasons)
+            {
+                var children = await tautulli.GetChildrenMetadataAsync(season.RatingKey, TautulliChildrenParent.Season);
+
+                Assert.All(children,
+                    child =>
+                    {
+                        Assert.Equal(season.RatingKey, child.ParentRatingKey);
+                        Assert.Equal(season.MediaIndex, child.ParentMediaIndex);
+                    });
+
+                episodes.AddRange(children.Select(child => (season.MediaIndex, child.MediaIndex)));
+            }
+
+            Assert.Equal(expected, episodes.Order());
+        }
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            tautulli.GetChildrenMetadataAsync(SeriesFixture.BaselineShowKey, TautulliChildrenParent.Season));
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            tautulli.GetChildrenMetadataAsync(123_456, TautulliChildrenParent.Show));
     }
 
     [Fact]

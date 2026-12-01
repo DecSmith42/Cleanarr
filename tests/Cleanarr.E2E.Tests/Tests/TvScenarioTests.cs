@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Cleanarr.E2E.Tests.Infrastructure;
+using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
 
 namespace Cleanarr.E2E.Tests.Tests;
@@ -43,7 +44,7 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
                 var table = page.GetByTestId("tv-ranking-snapshot-table");
 
                 await Expect(Ui.CellsFor(table, "Series"))
-                    .ToHaveCountAsync(7);
+                    .ToHaveCountAsync(9);
 
                 await Expect(table)
                     .ToContainTextAsync("Cobalt Observatory");
@@ -168,6 +169,199 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
                         .First)
                     .ToBeVisibleAsync();
             });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task SeasonTable_ShowsProtectedSpecialsAndOffersNoSeasonDeletion(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.TvRanking,
+            async session =>
+            {
+                var page = session.Page;
+
+                await Expect(page.GetByText("season deletion is not available",
+                            new()
+                            {
+                                Exact = false,
+                            })
+                        .First)
+                    .ToBeVisibleAsync();
+
+                await Expect(page.GetByTestId("tv-season-diagnostics"))
+                    .ToContainTextAsync("Season diagnostics:");
+
+                var details = await ExpandSeriesAsync(page, 100_001);
+                var seasons = details.GetByTestId("tv-season-table");
+
+                await Expect(seasons)
+                    .ToBeVisibleAsync();
+
+                await Expect(details)
+                    .ToContainTextAsync("Season deletion is not available.");
+
+                await Expect(details.GetByTestId("tv-season-numbering"))
+                    .ToHaveCountAsync(0);
+
+                var rows = seasons.GetByTestId("tv-season-row");
+
+                await Expect(rows)
+                    .ToHaveCountAsync(3);
+
+                var specials = seasons.Locator("[data-testid=\"tv-season-row\"][data-season=\"0\"]");
+
+                await Expect(specials)
+                    .ToContainTextAsync("Specials (season 0)");
+
+                await Expect(specials.GetByTestId("tv-season-status"))
+                    .ToHaveTextAsync("Protected");
+
+                await Expect(seasons.Locator("[data-testid=\"tv-season-row\"][data-season=\"1\"]"))
+                    .ToContainTextAsync("Season 1");
+
+                // The table has only expand toggles; nothing deletes or previews a season.
+                await Expect(seasons.GetByRole(AriaRole.Button))
+                    .ToHaveCountAsync(3);
+
+                await Expect(seasons.GetByRole(AriaRole.Button,
+                        new()
+                        {
+                            NameRegex = new Regex("delete|remove|preview", RegexOptions.IgnoreCase),
+                        }))
+                    .ToHaveCountAsync(0);
+
+                await Expect(page.Locator("[data-testid*=\"season\"][data-testid*=\"delete\"]"))
+                    .ToHaveCountAsync(0);
+
+                await specials
+                    .GetByTestId("tv-season-row-toggle")
+                    .ClickAsync();
+
+                var specialsDetails = seasons.GetByTestId("tv-season-row-details");
+
+                await Expect(specialsDetails)
+                    .ToHaveCountAsync(1);
+
+                await Expect(specialsDetails.GetByTestId("tv-season-finding")
+                        .Filter(new()
+                        {
+                            HasText = "season-specials-protected",
+                        }))
+                    .ToHaveCountAsync(1);
+
+                if (viewport == Viewport.Mobile)
+                {
+                    var dimensions = await page
+                        .GetByTestId("tv-ranking-snapshot-table")
+                        .Locator(".mud-table-container")
+                        .First
+                        .EvaluateAsync<double[]>("element => [element.scrollWidth, element.clientWidth]");
+
+                    Assert.True(dimensions[0] <= dimensions[1] + 1,
+                        $"TV ranking table overflows with seasons open: scrollWidth={dimensions[0]}, " +
+                        $"clientWidth={dimensions[1]}.");
+                }
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task SeasonTable_ExplainsNumberingMismatchAndCrossSeasonFiles(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.TvRanking,
+            async session =>
+            {
+                var page = session.Page;
+                var mismatch = await ExpandSeriesAsync(page, 100_009);
+
+                await Expect(mismatch.GetByTestId("tv-season-numbering"))
+                    .ToHaveTextAsync("Plex and Sonarr season numbering could not be matched; season watch activity " +
+                                     "is unavailable for this series.");
+
+                var mismatchSeason = mismatch.Locator("[data-testid=\"tv-season-row\"][data-season=\"1\"]");
+
+                await Expect(mismatchSeason.GetByTestId("tv-season-status"))
+                    .ToHaveTextAsync("Protected");
+
+                await Expect(mismatchSeason)
+                    .ToContainTextAsync("Unknown");
+
+                var crossSeason = await ExpandSeriesAsync(page, 100_008);
+                var shared = crossSeason.Locator("[data-testid=\"tv-season-row\"][data-season=\"2\"]");
+
+                await shared
+                    .GetByTestId("tv-season-row-toggle")
+                    .ClickAsync();
+
+                await Expect(crossSeason
+                        .GetByTestId("tv-season-row-details")
+                        .GetByTestId("tv-season-finding")
+                        .Filter(new()
+                        {
+                            HasText = "season-file-spans-seasons",
+                        }))
+                    .ToHaveCountAsync(1);
+
+                await Expect(crossSeason.GetByTestId("tv-season-numbering"))
+                    .ToHaveCountAsync(0);
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task TvSettings_ShowsSeasonCandidatesSection(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.TvRankingSettings,
+            async session =>
+            {
+                var page = session.Page;
+
+                await Expect(page.GetByText("Season candidates",
+                            new()
+                            {
+                                Exact = true,
+                            }))
+                    .ToBeVisibleAsync();
+
+                await Expect(page.GetByTestId("tv-season-candidates-switch"))
+                    .ToBeCheckedAsync();
+
+                await Expect(page.GetByTestId("tv-season-specials-switch"))
+                    .ToBeCheckedAsync();
+
+                await Expect(page.GetByTestId("tv-season-specials-warning"))
+                    .ToHaveCountAsync(0);
+
+                var rules = page.GetByTestId("tv-season-rules-table");
+
+                await Expect(Ui.CellsFor(rules, "Season rule"))
+                    .ToHaveCountAsync(6);
+
+                await Expect(rules)
+                    .ToContainTextAsync("Series audience rating");
+
+                // Unsaved: the warning follows the switch, and the shared policy is not changed.
+                await page
+                    .GetByTestId("tv-season-specials-switch")
+                    .UncheckAsync();
+
+                await Expect(page.GetByTestId("tv-season-specials-warning"))
+                    .ToBeVisibleAsync();
+            });
+
+    private static async Task<ILocator> ExpandSeriesAsync(IPage page, int sonarrId)
+    {
+        await page
+            .Locator($"[aria-controls=\"tv-series-details-{sonarrId}\"]")
+            .ClickAsync();
+
+        var details = page.Locator($"#tv-series-details-{sonarrId}");
+
+        await Expect(details)
+            .ToBeVisibleAsync();
+
+        return details;
+    }
 }
 
 [Collection(Collections.Empty)]
@@ -255,7 +449,7 @@ public sealed class TvIntegrationErrorsScenarioTests(IntegrationErrorsScenarioFi
                 var page = session.Page;
 
                 await Expect(Ui.CellsFor(page.GetByTestId("tv-ranking-snapshot-table"), "Series"))
-                    .ToHaveCountAsync(7);
+                    .ToHaveCountAsync(9);
 
                 await Expect(page.GetByTestId("tv-ranking-latest-run"))
                     .ToContainTextAsync("Tautulli");
@@ -305,7 +499,7 @@ public sealed class TvIntegrationErrorsScenarioTests(IntegrationErrorsScenarioFi
                          {
                              "Cobalt Observatory (2018)", "Ember Almanac (2018)", "Moss Archive (2018)",
                              "Opal Chronicle (2018)", "Saffron Station (2018)", "Silver Estuary (2018)",
-                             "Velvet Signal (2018)",
+                             "Velvet Signal (2018)", "Amber Lattice (2018)", "Indigo Harbor (2018)",
                          })
                     await Expect(seerr)
                         .ToContainTextAsync(series);

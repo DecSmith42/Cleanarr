@@ -77,7 +77,7 @@ public sealed class TvScenarioTests
             .GetRequiredService<IRankingQueryService>()
             .GetOverviewAsync();
 
-        Assert.Equal(7, tv.Snapshots.Count);
+        Assert.Equal(SeriesFixture.SeriesCount, tv.Snapshots.Count);
         var baseline = Assert.Single(tv.Snapshots, row => row.SonarrId == SeriesFixture.BaselineId);
         Assert.Equal("Cobalt Observatory", baseline.Title);
         Assert.Equal(1_100_001, baseline.TvdbId);
@@ -179,7 +179,7 @@ public sealed class TvScenarioTests
             .GetRequiredService<ITvRankingQueryService>()
             .GetOverviewAsync();
 
-        Assert.Equal(7, overview.Snapshots.Count);
+        Assert.Equal(SeriesFixture.SeriesCount, overview.Snapshots.Count);
         Assert.NotNull(overview.LatestRun);
         Assert.NotEmpty(overview.LatestRun.Failures);
         Assert.False(overview.Recommendations.IsAvailable);
@@ -239,7 +239,7 @@ public sealed class TvScenarioTests
         Assert.Equal(3, files.Count);
         Assert.Equal(4, episodes.Count);
         Assert.Equal(2, episodes.Count(episode => episode.EpisodeFileId == files[0].Id));
-        Assert.Equal(2, tautulli.ShowMetadata.Count);
+        Assert.Equal(3, tautulli.ShowMetadata.Count);
 
         Assert.Equal([nameof(ISonarrClient.DeleteSeriesAsync)],
             typeof(ISonarrClient)

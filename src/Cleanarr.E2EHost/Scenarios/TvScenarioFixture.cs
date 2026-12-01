@@ -60,10 +60,16 @@ internal static class TvScenarioFixture
                         .GetPolicyAsync(cancellationToken)
                         .ConfigureAwait(false);
 
+                    // Season candidates are on, so the series details show season rows; whole-series ranking is
+                    // unchanged by them.
                     await settings
                         .SavePolicyAsync(policy with
                             {
                                 FreeSpaceBufferBytes = 100_000_000_000,
+                                Season = policy.Season with
+                                {
+                                    EnableSeasonCandidates = true,
+                                },
                             },
                             cancellationToken)
                         .ConfigureAwait(false);

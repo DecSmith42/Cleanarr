@@ -39,11 +39,28 @@ public sealed class FakeTautulliClient(
             .ToArray();
     }
 
-    public Task<IReadOnlyList<TautulliChildMetadata>> GetChildrenMetadataAsync(
+    /// <summary>
+    ///     Synthetic Plex children keyed by the parent's rating key and kind. An unconfigured parent throws
+    ///     <see cref="InvalidDataException" />, as an unverifiable read of the real client would.
+    /// </summary>
+    public IReadOnlyDictionary<(int RatingKey, TautulliChildrenParent Parent), IReadOnlyList<TautulliChildMetadata>>
+        ChildrenMetadata { get; set; } =
+        new Dictionary<(int RatingKey, TautulliChildrenParent Parent), IReadOnlyList<TautulliChildMetadata>>();
+
+    public async Task<IReadOnlyList<TautulliChildMetadata>> GetChildrenMetadataAsync(
         int ratingKey,
         TautulliChildrenParent parent,
-        CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException("Children metadata is not used by this fake yet.");
+        CancellationToken cancellationToken = default)
+    {
+        await DelayAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return ChildrenMetadata.TryGetValue((ratingKey, parent), out var children)
+            ? children
+            : throw new InvalidDataException($"No synthetic children metadata configured for {parent} key {ratingKey}.");
+    }
 
     public async Task<TautulliShowMetadata> GetShowMetadataAsync(
         int ratingKey,
