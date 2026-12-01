@@ -910,18 +910,19 @@
         }
         catch (Exception ex)
         {
+            // A failed or timed-out attempt may still have reached Sonarr, so the reload below runs for it too and
+            // the previews exclude the series while its outcome is unknown (design 06 D17).
             Snackbar.Add($"Unable to delete {label}: {ex.Message}", Severity.Error);
-
-            return;
         }
 
         await ReloadAfterDeletionAsync();
     }
 
     /// <summary>
-    ///     Reloads the overview after a deletion, so both previews, including the season preview's counts, bytes and
-    ///     ranks, are recalculated without the deleted series. A failed reload is reported apart from the deletion, which
-    ///     has already happened; the deleted rows stay removed either way.
+    ///     Reloads the overview after a deletion attempt, successful or not, so both previews, including the season
+    ///     preview's counts, bytes and ranks, are recalculated without the deleted series and without any series whose
+    ///     attempt may have reached Sonarr. A failed reload is reported apart from the deletion; the deleted rows stay
+    ///     removed either way.
     /// </summary>
     private async Task ReloadAfterDeletionAsync()
     {
@@ -1013,7 +1014,8 @@
                 ? Severity.Success
                 : Severity.Error);
 
-        if (deleted.Count > 0 && !_lifetime.IsCancellationRequested)
+        // Failed attempts may have reached Sonarr too, so any attempt reloads, not only a successful one.
+        if ((deleted.Count > 0 || failures.Count > 0) && !_lifetime.IsCancellationRequested)
             await ReloadAfterDeletionAsync();
     }
 

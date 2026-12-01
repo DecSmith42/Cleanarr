@@ -863,6 +863,53 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
             });
 
     /// <summary>
+    ///     A DELETE that fails after it was sent may still have reached Sonarr, so the page reloads after it too, and both
+    ///     previews then exclude the series (design 06 D17) and its row says why.
+    /// </summary>
+    [Fact]
+    public Task TvSeriesDeletion_AFailedSentDeleteStillRefreshesThePreviews() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                page.Dialog += async (_, dialog) => await dialog.AcceptAsync();
+
+                var first = (await GetRecommendationsAsync(host))[0];
+                var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
+                sonarr.DeleteException = new TimeoutException("Synthetic timeout after the request was sent.");
+
+                var row = page
+                    .GetByTestId("tv-ranking-snapshot-table")
+                    .Locator("tr")
+                    .Filter(new()
+                    {
+                        Has = page.Locator($"[aria-controls=\"tv-series-details-{first.SonarrId}\"]"),
+                    });
+
+                await Expect(Ui.CellsFor(row, "Recommended"))
+                    .ToHaveTextAsync("#1");
+
+                await row
+                    .GetByTestId("delete-ranking-series")
+                    .ClickAsync();
+
+                await Expect(row.GetByTestId("tv-series-changed"))
+                    .ToHaveTextAsync("Changed by a deletion since this ranking; sizes are out of date.");
+
+                await Expect(Ui.CellsFor(row, "Recommended"))
+                    .ToHaveTextAsync("No");
+
+                await Expect(page
+                        .GetByTestId("tv-ranking-recommendation")
+                        .GetByTestId("tv-preview-excluded-changed"))
+                    .ToBeVisibleAsync();
+
+                Assert.Empty(sonarr.DeletedSeriesIds);
+            });
+
+    /// <summary>
     ///     Design 06 section 6.3: "Protect season" saves a Season rule for that season only, and a rule saved after the
     ///     ranking withholds both previews until TV ranking runs again.
     /// </summary>

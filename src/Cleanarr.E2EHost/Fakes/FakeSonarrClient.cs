@@ -23,6 +23,12 @@ public sealed class FakeSonarrClient(
 
     public Exception? InventoryException { get; init; }
 
+    /// <summary>
+    ///     When set, every series DELETE throws it after the request counts as sent, the way a timeout after Sonarr
+    ///     received the request looks. Nothing is recorded as deleted. Tests set it while the host runs.
+    /// </summary>
+    public Exception? DeleteException { get; set; }
+
     public async Task<SonarrSystemStatus> GetSystemStatusAsync(CancellationToken cancellationToken = default)
     {
         if (delay > TimeSpan.Zero)
@@ -62,6 +68,10 @@ public sealed class FakeSonarrClient(
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(seriesId);
+
+        if (DeleteException is { } exception)
+            return Task.FromException(exception);
+
         _deletedSeriesIds.Add(seriesId);
 
         return Task.CompletedTask;
