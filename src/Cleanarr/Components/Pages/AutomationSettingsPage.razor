@@ -169,6 +169,8 @@
     private PolicyEditModel _model = new();
     private bool _loading = true;
     private bool _saving;
+    private bool _disposed;
+    private bool _subscribed;
     private string? _loadError;
     private string? _error;
 
@@ -188,15 +190,42 @@
             ? "TV"
             : "movie";
 
-    protected override async Task OnParametersSetAsync()
+    protected override async Task OnInitializedAsync()
     {
-        // Both routes share this component, so a move between them reuses it and only the URL tells them apart.
-        var library = LibraryFromRoute();
-
-        if (!RendererInfo.IsInteractive || (_library == library && _view is not null))
+        if (!RendererInfo.IsInteractive)
             return;
 
-        _library = library;
+        // Both routes share this component and it has no parameters, so a move between them reuses the instance
+        // without calling OnParametersSet. Only the URL tells them apart.
+        Navigation.LocationChanged += OnLocationChanged;
+        _subscribed = true;
+
+        await ShowLibraryAsync();
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) =>
+        _ = InvokeAsync(async () =>
+        {
+            try
+            {
+                if (_disposed || LibraryFromRoute() == _library)
+                    return;
+
+                await ShowLibraryAsync();
+
+                if (!_disposed)
+                    StateHasChanged();
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning("Could not switch the automation settings library ({ExceptionType}).",
+                    ex.GetType().Name);
+            }
+        });
+
+    private async Task ShowLibraryAsync()
+    {
+        _library = LibraryFromRoute();
         _view = null;
         _error = null;
         await LoadAsync();
@@ -405,6 +434,11 @@
 
     public void Dispose()
     {
+        _disposed = true;
+
+        if (_subscribed)
+            Navigation.LocationChanged -= OnLocationChanged;
+
         _lifetime.Cancel();
         _lifetime.Dispose();
     }

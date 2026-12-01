@@ -125,6 +125,38 @@ public sealed class AutomationScenarioTests(AutomationScenarioFixture fixture)
             });
 
     [Fact]
+    public Task Settings_SwitchLibraryWhenNavigatingBetweenTheTwoRoutes() =>
+        RunAsync(Viewport.Desktop,
+            AppRoutes.AutomationMovieSettings,
+            async session =>
+            {
+                var page = session.Page;
+
+                await Expect(page.GetByTestId("automation-policy-history"))
+                    .ToContainTextAsync("Dry run");
+
+                // Both routes share one component, so an in-app move reuses it and must reload the other library.
+                await Ui.NavigateAsync(page,
+                    "TV automation settings",
+                    AppRoutes.AutomationTvSettings,
+                    "TV automation settings");
+
+                await Expect(page.GetByTestId("automation-ranking-buffer"))
+                    .ToContainTextAsync("The TV ranking policy is v");
+
+                await Expect(page.GetByLabel("Free-space target (GB)"))
+                    .ToHaveValueAsync(string.Empty);
+
+                await Ui.NavigateAsync(page,
+                    "Movie automation settings",
+                    AppRoutes.AutomationMovieSettings,
+                    "Movie automation settings");
+
+                await Expect(page.GetByLabel("Free-space target (GB)"))
+                    .ToHaveValueAsync("250");
+            });
+
+    [Fact]
     public Task RunDetail_UnknownRunSaysSo() =>
         RunAsync(Viewport.Desktop,
             AppRoutes.AutomationUnknownRun,
