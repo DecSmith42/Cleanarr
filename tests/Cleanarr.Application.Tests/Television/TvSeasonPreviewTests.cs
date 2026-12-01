@@ -300,10 +300,14 @@ public sealed class TvSeasonPreviewTests
 
         Assert.Equal("TV policy changed; refresh TV ranking before previewing recommendations.", changedPolicy.UnavailableReason);
 
-        var stale = await new TvStorageRecommendationWorkflow(new FixedMeasurement(), new TvMemoryStores(), new TvMemoryStores(), new FrozenClock(Now.AddDays(8)))
+        // The measurement is fresh at the later time, so only the ranking's sources are stale.
+        var stale = await new TvStorageRecommendationWorkflow(new FixedMeasurement(Now.AddDays(8)),
+                new TvMemoryStores(),
+                new TvMemoryStores(),
+                new FrozenClock(Now.AddDays(8)))
             .RecommendSeasonsAsync([Season(1, 1, 9)], Items(1), Policy);
 
-        Assert.False(stale.IsAvailable);
+        Assert.Equal("TV ranking source data is stale or future-dated; refresh TV ranking.", stale.UnavailableReason);
 
         var unmeasured = await new TvStorageRecommendationWorkflow(new NullTvStorageMeasurementProvider(),
                 new TvMemoryStores(),
@@ -458,14 +462,14 @@ public sealed class TvSeasonPreviewTests
             DeleteRequestSent = true,
         };
 
-    private sealed class FixedMeasurement : ITvStorageMeasurementProvider
+    private sealed class FixedMeasurement(DateTimeOffset? asOf = null) : ITvStorageMeasurementProvider
     {
         public Task<StorageMeasurement?> GetCurrentAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<StorageMeasurement?>(new()
             {
                 FreeBytes = 0,
                 TotalBytes = 100_000,
-                AsOfUtc = Now,
+                AsOfUtc = asOf ?? Now,
             });
     }
 
