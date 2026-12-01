@@ -13,8 +13,10 @@ files from the ranking pages, and records every deletion attempt in a persisted 
 Every route except a short anonymous allowlist requires one configured admin, through a cookie session. There are no
 other users, roles, or stores of users.
 
-Per-season/per-episode deletion, Sonarr import-list protection, the Seerr requester watch signal, clearing Seerr records
-after a deletion, and automated cleanup execution are not implemented.
+TV runs can also rank every season of every series for review (design 06 PR 2), off by default and read only.
+Per-season/per-episode deletion, season storage previews, Season protection rules, Sonarr import-list protection, the
+Seerr requester watch signal, clearing Seerr records after a deletion, and automated cleanup execution are not
+implemented.
 `deploy/compose/` is a supported sample Compose deployment for a LAN host. Keep user-facing claims and tests explicit about that boundary.
 
 ## Repository layout
@@ -65,8 +67,8 @@ deletion are not implemented.
 | `/radarr` | Radarr movies with display-only Tautulli watch statistics matched by title/year |
 | `/ranking/movies` | Movie ranking, credits/protection actions, preview recommendations, and confirmed Radarr deletion |
 | `/ranking/movies/settings` | Versioned movie scoring policy and protection-rule editing |
-| `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations, and confirmed Sonarr deletion |
-| `/ranking/tv/settings` | Independent TV policy, normalization caps, and protection-rule editing |
+| `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations, confirmed Sonarr deletion, and read-only season tables in the details |
+| `/ranking/tv/settings` | Independent TV policy, normalization caps, season-candidate settings, and protection-rule editing |
 | `/deletions` | Read-only deletion audit trail (most recent attempts first) |
 | `/login` | Static sign-in page, anonymous, no circuit |
 | `POST /account/login` | Credential check; anonymous, rate limited, explicit antiforgery |
@@ -433,18 +435,18 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
 - Radarr and Sonarr use authenticated `api/v3/system/status` probes. Plex `identity` is public and confirms reachability,
   not credential validity.
 - Keep status response models strict enough to reject missing required fields rather than accepting default JSON values.
-- Season source data (design 06 PR 1) is read but not used yet: `SonarrSeries.SeriesType`,
-  `SonarrEpisodeFile.SeasonNumber`, `ISonarrClient.GetMediaManagementSettingsAsync` and `GetQueueForSeriesAsync`, the
-  Tautulli history fields `ParentRatingKey`, `ParentMediaIndex` and `MediaIndex`, and
-  `ITautulliClient.GetChildrenMetadataAsync`. `SonarrClient` reduces Sonarr's recycle-bin path to
+- Season source data (design 06 PR 1): season ranking reads `SonarrSeries.SeriesType`, `SonarrEpisodeFile.SeasonNumber`,
+  the Tautulli history fields `ParentMediaIndex` and `MediaIndex`, and `ITautulliClient.GetChildrenMetadataAsync`
+  (only while season candidates are on). `ISonarrClient.GetMediaManagementSettingsAsync` and `GetQueueForSeriesAsync`
+  and the history field `ParentRatingKey` are read but not used yet. `SonarrClient` reduces Sonarr's recycle-bin path to
   `RecycleBinConfigured` straight away; the path never leaves the client, and `SonarrMediaManagementSettings` must
   never gain a string member (a test enforces it). The queue read asks for the whole queue (up to 10,000 items) in one response,
   because separate pages can skip an item, and fails if any record is missing, or on an item with no series ID. Released Sonarr reports one queue item per episode, with its episode and season; its development branch
   reports one item per download with neither, so a caller must treat a queued season number, or an item with neither
   value, as queued too. History season and episode indexes read a missing, empty, negative, or unparsable value as
   null. Children metadata skips at most one show entry with no rating key and no type (Plex's "All episodes") and
-  rejects any other unverifiable child, including an empty list. The E2E and test fakes throw
-  `NotSupportedException` for the new methods.
+  rejects any other unverifiable child, including an empty list. The E2E Tautulli fake serves configured children
+  metadata; the other fakes throw `NotSupportedException` for the methods nothing uses yet.
 - `/status` must continue checking Radarr, Sonarr, Plex, and Tautulli independently, and Seerr when it is configured;
   an unconfigured Seerr shows "Not configured" and is never called.
 - Seerr is the only optional client. Its rules:
@@ -474,7 +476,33 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
 - Protection rules for movies, people/roles, production companies, Radarr tags, and manual entries are hard vetoes.
 - Saving settings creates a new immutable policy version; do not mutate historical runs or snapshots.
 - A Sonarr series is one candidate, including all locally stored episodes and specials. Deduplicate episode-file IDs
-  before summing sizes; never rank individual episodes/seasons or count a multi-episode file more than once.
+  before summing sizes; never rank individual episodes or count a multi-episode file more than once. Whole-series
+  candidates are unchanged by season ranking.
+- Season candidates (design 06 PR 2) are separate rows, evaluated only while the policy's `EnableSeasonCandidates` is
+  on (off by default); with it off, no Tautulli children call is made and no season row is written. They are derived
+  from the series input alone (`SeasonInventoryBuilder`), keyed by `SeasonKey` (series TVDb ID and Sonarr season
+  number, with the Sonarr series ID), which is never a series identity or cache key. A season owns a file only when
+  every episode referencing it is in that season and the file's Sonarr season number is that season or null; any other
+  file of the season is shared, counts toward no season, and blocks every season it touches
+  (`season-file-spans-seasons`). Owned season bytes plus shared bytes always equal the series bytes. Specials are
+  protected by default (`season-specials-protected`), and only `standard` and `daily` series have candidates.
+- Seasons inherit series findings by exclusion (README X2): `SeasonEvaluator` evaluates against the series' finished
+  `SeriesEvaluation` and copies every eligibility finding, and every protection finding prefixed `series-`, except the
+  raw codes in `SeasonInheritance` (`storage-unknown`, `airing-unknown`, `airing-future`, `addition-unknown`, each
+  replaced by a `season-` finding, and `series-has-protected-season`, which nothing produces until the Season kind
+  exists). A new series finding reaches seasons with no change; add one to the exclusion lists only deliberately, with
+  its season replacement. Series codes are constants in `SeriesFindingCodes`, which the inheritance theory enumerates.
+- Season watch activity is attributed by Tautulli's season and episode numbers only after `TvSeasonWatchAttribution`
+  proves Plex numbers the show as Sonarr does: every Plex episode of each resolved show key exists in Sonarr, and every
+  Sonarr episode with a file is in Plex. A row without indexes, or naming an episode Sonarr lacks, gives
+  `watch-season-unresolved`; any failed or inconsistent check gives `watch-season-numbering-unverified`; either leaves
+  every season of the series unavailable, never zero. These findings ride on the season inputs only and never reach the
+  series row. Zero season plays need agreement, or a series with no resolved rows.
+- Season rules have their own IDs (`SeasonRuleIds`, `tv-season-*`) in a separate list on the policy version
+  (`TvSeasonRuleWeights`). `TvPolicyRepository` normalizes them per rule ID at load (README X7): a missing known ID is
+  appended disabled with weight 1, an unknown stored ID is kept so `SeasonPolicy.Validate` fails closed, and nothing is
+  written back. Season rows (`TvSeasonSnapshots` and their findings, contributions, files and episodes tables) are
+  written with the series snapshots in one transaction, and the run stores aggregate season diagnostic counts.
 - Movie added grace and added-age scoring use the later of Radarr's movie-added and current file-import time; an
   unknown import date for a reported file is a blocker.
 - Uncorrelated Tautulli movie history (no rating key, or an unresolved/ambiguous rating key) is reported by
