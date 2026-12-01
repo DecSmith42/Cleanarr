@@ -277,6 +277,88 @@ public sealed class TautulliClient : ITautulliClient
         return metadata;
     }
 
+    public async Task<IReadOnlyList<TautulliChildMetadata>> GetChildrenMetadataAsync(
+        int ratingKey,
+        TautulliChildrenParent parent,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(ratingKey);
+
+        var (mediaType, childType) = parent switch
+        {
+            TautulliChildrenParent.Show => ("show", "season"),
+            TautulliChildrenParent.Season => ("season", "episode"),
+            _ => throw new ArgumentOutOfRangeException(nameof(parent)),
+        };
+
+        var requestUri = string.Concat("api/v2?cmd=get_children_metadata&out_type=json&rating_key=",
+            ratingKey.ToString(CultureInfo.InvariantCulture),
+            "&media_type=",
+            mediaType,
+            "&apikey=",
+            Uri.EscapeDataString(_apiKey));
+
+        var response = await SendTvAsync<TautulliChildrenResponse>(requestUri, cancellationToken)
+            .ConfigureAwait(false);
+
+        // An empty container is indistinguishable from a failed read, so it fails closed like truncation.
+        if (response?.Children is null ||
+            response.ChildrenCount is not { } count ||
+            count <= 0 ||
+            count != response.Children.Count)
+            throw new InvalidDataException("Tautulli returned incomplete or truncated children metadata.");
+
+        var children = new List<TautulliChildMetadata>(count);
+        var keys = new HashSet<int>();
+        int? seasonIndex = null;
+        var skippedAllEpisodes = false;
+
+        foreach (var child in response.Children)
+        {
+            // Plex can list an "All episodes" entry among a show's seasons, with no rating key and no type, and
+            // Tautulli passes it through. Skip at most one such entry. Skipping can only make the season set smaller,
+            // which a numbering check fails rather than passes.
+            if (parent == TautulliChildrenParent.Show &&
+                !skippedAllEpisodes &&
+                child is { RatingKey: null, ParentMediaIndex: null } &&
+                string.IsNullOrEmpty(child.MediaType))
+            {
+                skippedAllEpisodes = true;
+
+                continue;
+            }
+
+            if (child?.RatingKey is not { } childKey ||
+                childKey <= 0 ||
+                !keys.Add(childKey) ||
+                child.ParentRatingKey != ratingKey ||
+                child.MediaIndex is not { } mediaIndex ||
+                mediaIndex < 0 ||
+                !string.Equals(child.MediaType, childType, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Tautulli returned invalid or mismatched children metadata.");
+
+            int? parentIndex = null;
+
+            if (parent == TautulliChildrenParent.Season)
+            {
+                if (child.ParentMediaIndex is not { } episodeSeason ||
+                    episodeSeason < 0 ||
+                    (seasonIndex.HasValue && seasonIndex != episodeSeason))
+                    throw new InvalidDataException("Tautulli returned invalid or mismatched children metadata.");
+
+                seasonIndex = episodeSeason;
+                parentIndex = episodeSeason;
+            }
+
+            children.Add(new(childKey, ratingKey, mediaIndex, parentIndex));
+        }
+
+        if (children.Count == 0)
+            throw new InvalidDataException("Tautulli returned incomplete or truncated children metadata.");
+
+        return children;
+    }
+
     private async Task<T?> SendTvAsync<T>(string requestUri, CancellationToken cancellationToken)
     {
         try

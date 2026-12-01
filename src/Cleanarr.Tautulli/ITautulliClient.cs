@@ -6,6 +6,24 @@ public interface ITautulliClient
         DateTimeOffset since,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    ///     Lists the children of a Plex show (its seasons) or season (its episodes). Every child must name the requested
+    ///     key as its parent and carry a positive rating key and a numeric, non-negative index; episodes must also carry
+    ///     one shared numeric season index. A list whose length differs from the reported count is treated as truncated.
+    ///     For a show, one entry with no rating key and no type (Plex's "All episodes" entry) is skipped.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The rating key was not positive.</exception>
+    /// <exception cref="HttpRequestException">The request failed or timed out.</exception>
+    /// <exception cref="InvalidOperationException">Tautulli reported that the request failed.</exception>
+    /// <exception cref="InvalidDataException">
+    ///     Tautulli returned no data, a truncated list, or a child that failed validation. An empty show or season is
+    ///     reported this way too.
+    /// </exception>
+    Task<IReadOnlyList<TautulliChildMetadata>> GetChildrenMetadataAsync(
+        int ratingKey,
+        TautulliChildrenParent parent,
+        CancellationToken cancellationToken = default);
+
     Task<TautulliShowMetadata> GetShowMetadataAsync(int ratingKey, CancellationToken cancellationToken = default);
 
     Task<TautulliInfo> GetTautulliInfoAsync(CancellationToken cancellationToken = default);

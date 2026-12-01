@@ -1,9 +1,12 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Cleanarr.Sonarr;
 
 public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
 {
+    internal const int MaxQueueRecords = 10_000;
+
     public async Task<IReadOnlyList<SonarrSeries>> GetSeriesAsync(CancellationToken cancellationToken = default)
     {
         var series = await GetAsync<List<SonarrSeries>>("api/v3/series", cancellationToken)
@@ -82,6 +85,63 @@ public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
         }
 
         return distinctFiles.Values.ToArray();
+    }
+
+    public async Task<SonarrMediaManagementSettings> GetMediaManagementSettingsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var config = await GetAsync<SonarrMediaManagementConfigResponse>("api/v3/config/mediamanagement",
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        // Sonarr deletes permanently when the recycle bin is null, empty, or whitespace. Reduce the path to that test
+        // here so it never leaves the client.
+        return new(config.AutoUnmonitorPreviouslyDownloadedEpisodes, !string.IsNullOrWhiteSpace(config.RecycleBin));
+    }
+
+    public async Task<IReadOnlyList<SonarrQueueItem>> GetQueueForSeriesAsync(
+        int seriesId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(seriesId);
+
+        // Read the whole queue in one response. Separate pages are separate snapshots: an item removed from an earlier
+        // page shifts a later page, so a still-queued item can be skipped while the total and the IDs stay consistent.
+        // Sonarr versions without the seriesIds filter return the whole queue, which the series check below narrows.
+        var path = string.Concat("api/v3/queue?page=1&pageSize=",
+            MaxQueueRecords.ToString(CultureInfo.InvariantCulture),
+            "&sortKey=added&sortDirection=ascending&includeUnknownSeriesItems=false",
+            "&includeSeries=false&includeEpisode=false&seriesIds=",
+            seriesId.ToString(CultureInfo.InvariantCulture));
+
+        var response = await GetAsync<SonarrQueuePage>(path, cancellationToken)
+            .ConfigureAwait(false);
+
+        // A server that caps the page size, or a queue larger than the client reads, fails as truncated.
+        if (response.Records is null ||
+            response.Page != 1 ||
+            response.TotalRecords < 0 ||
+            response.TotalRecords > MaxQueueRecords ||
+            response.Records.Count != response.TotalRecords)
+            throw new InvalidDataException("Sonarr returned an incomplete or truncated download queue.");
+
+        var seen = new HashSet<int>();
+        var items = new List<SonarrQueueItem>();
+
+        foreach (var record in response.Records)
+        {
+            if (record is null ||
+                !seen.Add(record.Id) ||
+                record.SeriesId is not > 0 ||
+                record.EpisodeId <= 0 ||
+                record.SeasonNumber < 0)
+                throw new InvalidDataException("Sonarr returned an invalid download queue item.");
+
+            if (record.SeriesId == seriesId)
+                items.Add(new(record.Id, seriesId, record.EpisodeId, record.SeasonNumber));
+        }
+
+        return items;
     }
 
     public async Task DeleteSeriesAsync(int seriesId, CancellationToken cancellationToken = default)

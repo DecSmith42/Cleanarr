@@ -47,6 +47,21 @@ public sealed record TautulliEpisodeHistoryRecord
     [JsonConverter(typeof(TautulliNullableIntConverter))]
     public int? GrandparentRatingKey { get; init; }
 
+    /// <summary>The season's Plex rating key, or null when missing, empty, or unparsable.</summary>
+    [JsonPropertyName("parent_rating_key")]
+    [JsonConverter(typeof(TautulliOptionalIndexConverter))]
+    public int? ParentRatingKey { get; init; }
+
+    /// <summary>The Plex season number at play time, or null when missing, empty, or unparsable.</summary>
+    [JsonPropertyName("parent_media_index")]
+    [JsonConverter(typeof(TautulliOptionalIndexConverter))]
+    public int? ParentMediaIndex { get; init; }
+
+    /// <summary>The Plex episode number at play time, or null when missing, empty, or unparsable.</summary>
+    [JsonPropertyName("media_index")]
+    [JsonConverter(typeof(TautulliOptionalIndexConverter))]
+    public int? MediaIndex { get; init; }
+
     [JsonPropertyName("grandparent_title")]
     public string? GrandparentTitle { get; init; }
 

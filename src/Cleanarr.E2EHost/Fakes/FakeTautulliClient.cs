@@ -39,6 +39,12 @@ public sealed class FakeTautulliClient(
             .ToArray();
     }
 
+    public Task<IReadOnlyList<TautulliChildMetadata>> GetChildrenMetadataAsync(
+        int ratingKey,
+        TautulliChildrenParent parent,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Children metadata is not used by this fake yet.");
+
     public async Task<TautulliShowMetadata> GetShowMetadataAsync(
         int ratingKey,
         CancellationToken cancellationToken = default)
