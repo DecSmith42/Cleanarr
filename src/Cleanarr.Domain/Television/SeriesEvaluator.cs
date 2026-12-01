@@ -7,20 +7,20 @@ public sealed class SeriesEligibilityEvaluator
         var findings = input.SourceFindings.ToList();
 
         if (!input.InventoryComplete)
-            findings.Add(new("inventory-incomplete", "The whole-series episode and file inventory is incomplete."));
+            findings.Add(new(SeriesFindingCodes.InventoryIncomplete, "The whole-series episode and file inventory is incomplete."));
 
         if (!input.IdentityResolved)
-            findings.Add(new("identity-unresolved", "Stable TV identity could not be resolved unambiguously."));
+            findings.Add(new(SeriesFindingCodes.IdentityUnresolved, "Stable TV identity could not be resolved unambiguously."));
 
         if (input.Identity.SonarrId <= 0)
-            findings.Add(new("identity-invalid", "The local Sonarr series identity is invalid."));
+            findings.Add(new(SeriesFindingCodes.IdentityInvalid, "The local Sonarr series identity is invalid."));
 
         if (input.Lifecycle is not (SeriesLifecycle.Ended or SeriesLifecycle.Continuing))
-            findings.Add(new("lifecycle-unknown",
+            findings.Add(new(SeriesFindingCodes.LifecycleUnknown,
                 "Series lifecycle does not establish an aired, active library series."));
 
         if (input.InventoryAsOfUtc > now || now - input.InventoryAsOfUtc > policy.DataFreshnessThreshold)
-            findings.Add(new("inventory-stale", "The Sonarr inventory is stale or future-dated."));
+            findings.Add(new(SeriesFindingCodes.InventoryStale, "The Sonarr inventory is stale or future-dated."));
 
         if (input.Files.Count == 0 ||
             input.Files.Any(f => f.FileId <= 0 || f.SizeBytes < 0) ||
@@ -32,19 +32,19 @@ public sealed class SeriesEligibilityEvaluator
                               .Count() >
                           1) ||
             input.StoredBytes <= 0)
-            findings.Add(new("storage-unknown", "Known positive whole-series reclaimable bytes are required."));
+            findings.Add(new(SeriesFindingCodes.StorageUnknown, "Known positive whole-series reclaimable bytes are required."));
 
         if (input.Episodes.Count == 0 ||
             input.Episodes.Any(e => e.AirDateUtc is null) ||
             input.LatestAiredUtc(now) is null)
-            findings.Add(new("airing-unknown",
+            findings.Add(new(SeriesFindingCodes.AiringUnknown,
                 "Latest aired episode time cannot be established from complete episode data."));
 
         if (input.Episodes.Any(e => e.FileId is > 0 && e.AirDateUtc > now))
-            findings.Add(new("airing-future", "A stored episode has a future airing timestamp."));
+            findings.Add(new(SeriesFindingCodes.AiringFuture, "A stored episode has a future airing timestamp."));
 
         if (input.EffectiveAddedUtc is null || input.EffectiveAddedUtc > now)
-            findings.Add(new("addition-unknown",
+            findings.Add(new(SeriesFindingCodes.AdditionUnknown,
                 "Series-added and every stored file's addition time must be known and not future-dated."));
 
         if (policy.ProtectRecentlyRequestedSeries)
@@ -53,11 +53,11 @@ public sealed class SeriesEligibilityEvaluator
             if (input.Requests is not { } requests ||
                 requests.AsOfUtc > now ||
                 now - requests.AsOfUtc > policy.DataFreshnessThreshold)
-                findings.Add(new("requests-unavailable",
+                findings.Add(new(SeriesFindingCodes.RequestsUnavailable,
                     "Seerr request history is unavailable, incomplete, or stale."));
 
             if (input.RequestIdentityConflict)
-                findings.Add(new("requests-identity-conflict",
+                findings.Add(new(SeriesFindingCodes.RequestsIdentityConflict,
                     "A Seerr request's TVDb and TMDb TV identities point at different series."));
         }
 
@@ -78,13 +78,13 @@ public sealed class SeriesProtectionEvaluator
         List<SeriesFinding> findings = [];
 
         if (policy.ProtectContinuingSeries && input.Lifecycle == SeriesLifecycle.Continuing)
-            findings.Add(new("continuing-series", "Continuing series are protected by this TV policy."));
+            findings.Add(new(SeriesFindingCodes.ContinuingSeries, "Continuing series are protected by this TV policy."));
 
         if (input.LatestAiredUtc(now) is { } aired && now - aired < policy.LatestAiringGracePeriod)
-            findings.Add(new("latest-airing-grace", "A recently aired episode protects the entire series."));
+            findings.Add(new(SeriesFindingCodes.LatestAiringGrace, "A recently aired episode protects the entire series."));
 
         if (input.EffectiveAddedUtc is { } added && now - added < policy.RecentlyAddedGracePeriod)
-            findings.Add(new("latest-addition-grace",
+            findings.Add(new(SeriesFindingCodes.LatestAdditionGrace,
                 "A recent series or episode-file addition protects the entire series."));
 
         // A stale or future-dated summary gives only the requests-unavailable eligibility finding.
@@ -95,7 +95,7 @@ public sealed class SeriesProtectionEvaluator
         {
             if (requested > now)
             {
-                findings.Add(new("recently-requested",
+                findings.Add(new(SeriesFindingCodes.RecentlyRequested,
                     "Requested in Seerr with a future-dated request; protected until it can be verified."));
             }
             else
@@ -103,7 +103,7 @@ public sealed class SeriesProtectionEvaluator
                 var windowEndsUtc = requested + policy.RecentlyRequestedGracePeriod;
 
                 if (now < windowEndsUtc)
-                    findings.Add(new("recently-requested",
+                    findings.Add(new(SeriesFindingCodes.RecentlyRequested,
                         $"Requested in Seerr on {requested:yyyy-MM-dd}; protected until {windowEndsUtc:yyyy-MM-dd} " +
                         $"({policy.RecentlyRequestedGracePeriod.TotalDays:0}-day request window)."));
             }
@@ -123,7 +123,7 @@ public sealed class SeriesProtectionEvaluator
             };
 
             if (matches)
-                findings.Add(new($"protected-{rule.Kind.ToString().ToLowerInvariant()}", rule.Label));
+                findings.Add(new(SeriesFindingCodes.ProtectedBy(rule.Kind), rule.Label));
         }
 
         return findings;
@@ -312,7 +312,7 @@ public sealed class SeriesEvaluator
              input.MetadataAsOfUtc is not { } fetched ||
              fetched > now ||
              now - fetched > policy.DataFreshnessThreshold))
-            eligibility.Add(new("protection-metadata-unavailable",
+            eligibility.Add(new(SeriesFindingCodes.ProtectionMetadataUnavailable,
                 "Fresh complete TV credits and companies are required for configured protections."));
 
         List<ScoreContribution> contributions = [];

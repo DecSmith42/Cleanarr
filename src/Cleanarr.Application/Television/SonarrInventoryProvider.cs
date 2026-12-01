@@ -61,6 +61,7 @@ public sealed class SonarrInventoryProvider(ISonarrClient client) : ISonarrInven
                     : series.ImdbId.Trim()),
             Title = series.Title,
             Year = series.Year ?? 0,
+            SeriesType = series.SeriesType,
             SeriesAddedUtc = series.Added,
             Tags = series.Tags,
             InventoryAsOfUtc = now,
@@ -117,7 +118,7 @@ public sealed class SonarrInventoryProvider(ISonarrClient client) : ISonarrInven
             {
                 InventoryComplete = true,
                 Files = uniqueFiles
-                    .Select(f => new SeriesFile(f.Id, f.Size, f.DateAdded))
+                    .Select(f => new SeriesFile(f.Id, f.Size, f.DateAdded, f.SeasonNumber))
                     .ToArray(),
                 Episodes = episodes
                     .Select(e => new SeriesEpisode(e.Id,

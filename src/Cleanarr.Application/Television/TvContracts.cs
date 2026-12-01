@@ -51,6 +51,9 @@ public sealed record TvPolicySettings
         new(SeriesRuleIds.TimeSinceAdded, "Time since latest addition"),
         new(SeriesRuleIds.StorageImpact, "Whole-series storage impact"),
     ];
+
+    /// <summary>Season-candidate settings; off by default.</summary>
+    public TvSeasonPolicySettings Season { get; init; } = new();
 }
 
 public enum TvProtectionKind
@@ -235,6 +238,13 @@ public sealed record TvRankingOverview
     /// </summary>
     public IReadOnlyDictionary<int, SeerrRequestDisplay> Requesters { get; init; } =
         new Dictionary<int, SeerrRequestDisplay>();
+
+    /// <summary>
+    ///     The snapshot run's season rows, keyed by Sonarr series ID, each list in season-number order. Empty when the
+    ///     run ranked no seasons. Read only: seasons cannot be deleted or previewed.
+    /// </summary>
+    public IReadOnlyDictionary<int, IReadOnlyList<TvSeasonRankingItem>> Seasons { get; init; } =
+        new Dictionary<int, IReadOnlyList<TvSeasonRankingItem>>();
 }
 
 public interface ITvRankingQueryService
@@ -282,6 +292,7 @@ public enum TvRankingProgressPhase
     EnrichingMetadata = 5,
     EvaluatingAndScoring = 6,
     SavingResults = 7,
+    EvaluatingSeasons = 8,
 }
 
 public sealed record TvRankingProgress(
@@ -337,6 +348,32 @@ public interface ITvRankingStore
         RankingRunRecord run,
         IReadOnlyList<TvRankingItem> snapshots,
         IReadOnlyDictionary<int, StorageAllocation>? allocations,
+        CancellationToken cancellationToken = default) =>
+        CompleteRunAsync(run, snapshots, allocations, [], cancellationToken);
+
+    /// <summary>
+    ///     Completes a run with its series snapshots, their storage allocations (volume mode), and its season rows, in
+    ///     one transaction. Every season row needs a series snapshot in the same run and the run's policy version, and
+    ///     each (Sonarr ID, season number) occurs once. The run's <see cref="RankingRunRecord.SeasonDiagnostics" /> are
+    ///     stored with it.
+    /// </summary>
+    Task CompleteRunAsync(
+        RankingRunRecord run,
+        IReadOnlyList<TvRankingItem> snapshots,
+        IReadOnlyDictionary<int, StorageAllocation>? allocations,
+        IReadOnlyList<TvSeasonRankingItem> seasons,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Returns a completed run's season rows in stored order; empty for any other run.</summary>
+    Task<IReadOnlyList<TvSeasonRankingItem>> GetSeasonSnapshotsAsync(
+        Guid runId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Returns one season row of a completed run, or null when the run has no such season.</summary>
+    Task<TvSeasonRankingItem?> GetSeasonSnapshotAsync(
+        Guid runId,
+        int sonarrId,
+        int seasonNumber,
         CancellationToken cancellationToken = default);
 
     /// <summary>

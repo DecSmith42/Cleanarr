@@ -21,6 +21,13 @@ public sealed record TvGatheringResult(
     /// </summary>
     public IReadOnlyDictionary<int, ArrStorageLocation> StorageLocations { get; init; } =
         new Dictionary<int, ArrStorageLocation>();
+
+    /// <summary>
+    ///     Season watch activity, keyed by Sonarr ID; empty while season candidates are off. Its findings are
+    ///     season-only and never join a series input's source findings.
+    /// </summary>
+    public IReadOnlyDictionary<int, TvSeasonWatch> SeasonWatch { get; init; } =
+        new Dictionary<int, TvSeasonWatch>();
 }
 
 public interface ITvRankingInputGatherer
@@ -156,6 +163,7 @@ public sealed class TvRankingInputGatherer(
         {
             Requesters = requesters,
             StorageLocations = storageLocations,
+            SeasonWatch = activity.Seasons,
         };
     }
 

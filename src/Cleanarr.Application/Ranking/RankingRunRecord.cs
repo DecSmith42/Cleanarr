@@ -92,5 +92,11 @@ public sealed record RankingRunRecord
     /// </summary>
     public string? StorageLayoutFingerprint { get; init; }
 
+    /// <summary>
+    ///     TV only: the season diagnostic counts of design 06 section 14. Null for movie runs and for TV runs that ranked
+    ///     no seasons.
+    /// </summary>
+    public Television.TvSeasonDiagnostics? SeasonDiagnostics { get; init; }
+
     public required IReadOnlyList<RankingRunSourceFailure> Failures { get; init; }
 }

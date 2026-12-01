@@ -10,7 +10,14 @@ public sealed record TvWatchResult(
     IReadOnlyDictionary<int, SeriesWatchAggregate> Aggregates,
     IReadOnlyDictionary<int, IReadOnlyList<SeriesFinding>> Findings,
     IReadOnlyList<RankingRunSourceFailure> Failures
-);
+)
+{
+    /// <summary>
+    ///     Season watch activity keyed by Sonarr ID, only while season candidates are on. Its findings are season-only:
+    ///     they are never added to <see cref="Findings" />, so whole-series ranking is unchanged.
+    /// </summary>
+    public IReadOnlyDictionary<int, TvSeasonWatch> Seasons { get; init; } = new Dictionary<int, TvSeasonWatch>();
+}
 
 public interface ITvWatchAggregator
 {
@@ -36,6 +43,7 @@ public sealed class TvWatchAggregator(
     {
         var since = now - policy.WatchLookbackWindow;
         var rows = series.ToDictionary(s => s.Identity.SonarrId, _ => new List<TautulliEpisodeHistoryRecord>());
+        var showKeys = series.ToDictionary(s => s.Identity.SonarrId, _ => new HashSet<int>());
         Dictionary<int, IReadOnlyList<SeriesFinding>> findings = [];
         List<RankingRunSourceFailure> failures = [];
         var instance = SourceInstance();
@@ -156,6 +164,9 @@ public sealed class TvWatchAggregator(
                 {
                     rows[resolvedId]
                         .AddRange(group);
+
+                    showKeys[resolvedId]
+                        .Add(group.Key);
                 }
                 else if (!safelyOutsideLibrary)
                 {
@@ -185,6 +196,19 @@ public sealed class TvWatchAggregator(
             failures.Add(Failure(now, "TV episode history is unavailable or incomplete."));
         }
 
+        // Season attribution runs only while season candidates are on, so no children call is made otherwise.
+        var seasons = policy.Season.EnableSeasonCandidates
+            ? await new TvSeasonWatchAttribution(client)
+                .AttributeAsync(series,
+                    findings.Keys.ToHashSet(),
+                    rows,
+                    showKeys,
+                    since,
+                    now,
+                    cancellationToken)
+                .ConfigureAwait(false)
+            : new Dictionary<int, TvSeasonWatch>();
+
         return new(rows
                 .Where(p => !findings.ContainsKey(p.Key))
                 .ToDictionary(p => p.Key,
@@ -200,7 +224,10 @@ public sealed class TvWatchAggregator(
                         since,
                         now)),
             findings,
-            failures);
+            failures)
+        {
+            Seasons = seasons,
+        };
     }
 
     private static DateTimeOffset ActivityUtc(TautulliEpisodeHistoryRecord row) =>
