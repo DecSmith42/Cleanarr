@@ -484,7 +484,7 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   number, with the Sonarr series ID), which is never a series identity or cache key. A season owns a file only when
   every episode referencing it is in that season and the file's Sonarr season number is that season or null; any other
   file of the season is shared, counts toward no season, and blocks every season it touches
-  (`season-file-spans-seasons`). Owned season bytes plus shared bytes always equal the series bytes. Specials are
+  (`season-file-spans-seasons`). Owned season bytes plus the bytes of files no season owns always equal the series bytes. Specials are
   protected by default (`season-specials-protected`), and only `standard` and `daily` series have candidates.
 - Seasons inherit series findings by exclusion (README X2): `SeasonEvaluator` evaluates against the series' finished
   `SeriesEvaluation` and copies every eligibility finding, and every protection finding prefixed `series-`, except the

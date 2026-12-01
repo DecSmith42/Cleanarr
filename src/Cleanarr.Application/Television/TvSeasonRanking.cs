@@ -92,7 +92,10 @@ public static class TvSeasonRanking
                              .Distinct()
                              .Count() <=
                          1))
-            .Aggregate(0L, (total, s) => checked(total + s.StoredBytes));
+            .Aggregate(0L,
+                (total, s) => s.StoredBytes > long.MaxValue - total
+                    ? long.MaxValue
+                    : total + Math.Max(0, s.StoredBytes));
 
         var playsInOneEpisode = evaluations.Count(e => e.Evaluation.CanRecommend &&
                                                        e.Evaluation.Input.Watch is { EpisodePlays: > 0 } &&
