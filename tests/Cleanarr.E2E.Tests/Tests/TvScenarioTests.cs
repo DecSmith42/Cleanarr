@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Cleanarr.E2E.Tests.Infrastructure;
 using Microsoft.Playwright;
@@ -260,6 +261,24 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
                     Assert.True(dimensions[0] <= dimensions[1] + 1,
                         $"TV ranking table overflows with seasons open: scrollWidth={dimensions[0]}, " +
                         $"clientWidth={dimensions[1]}.");
+
+                    // The season table may be wider than a phone, but then it scrolls in its own container.
+                    var season = await seasons.EvaluateAsync<string[]>("""
+                                                                      element => {
+                                                                          const container = element.matches('.mud-table-container')
+                                                                              ? element
+                                                                              : element.querySelector('.mud-table-container') ??
+                                                                                element.closest('.mud-table-container');
+                                                                          return [String(container.scrollWidth), String(container.clientWidth),
+                                                                              getComputedStyle(container).overflowX];
+                                                                      }
+                                                                      """);
+
+                    Assert.True(double.Parse(season[0], CultureInfo.InvariantCulture) <=
+                                double.Parse(season[1], CultureInfo.InvariantCulture) + 1 ||
+                                season[2] is "auto" or "scroll",
+                        $"Season table is clipped: scrollWidth={season[0]}, clientWidth={season[1]}, " +
+                        $"overflow-x={season[2]}.");
                 }
             });
 
