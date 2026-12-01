@@ -182,6 +182,65 @@
                                          Min="0" Max="1" Step="0.1" Required="true"/>
                     </MudItem>
                 </MudGrid>
+
+                <MudText Typo="Typo.h6" Class="mt-6 mb-2">Season candidates</MudText>
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
+                    When on, each TV run also ranks every season of every series for review in the series details.
+                    Seasons are scored with their own rules and are never compared with series scores. Season
+                    deletion and season storage previews are not available.
+                </MudText>
+                <MudSwitch T="bool" @bind-Value="_model.EnableSeasonCandidates" Color="Color.Primary"
+                           Label="Rank seasons as candidates" data-testid="tv-season-candidates-switch"/>
+                <MudSwitch T="bool" @bind-Value="_model.ProtectSpecialsFromSeasonCleanup" Color="Color.Primary"
+                           Label="Protect specials (season 0) from season cleanup"
+                           data-testid="tv-season-specials-switch"/>
+                @if (!_model.ProtectSpecialsFromSeasonCleanup)
+                {
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="my-2"
+                              data-testid="tv-season-specials-warning">
+                        Specials have the least reliable numbering and air dates in Sonarr, TVDb, and Plex. Leaving
+                        them unprotected lets season 0 rank as a season candidate.
+                    </MudAlert>
+                }
+                <MudTable Items="_model.SeasonRules" Hover="true" Dense="true" aria-label="TV season scoring rules"
+                          Class="mt-2" data-testid="tv-season-rules-table">
+                    <HeaderContent>
+                        <MudTh>Season rule</MudTh>
+                        <MudTh>Enabled</MudTh>
+                        <MudTh>Weight</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd DataLabel="Season rule">@context.DisplayName</MudTd>
+                        <MudTd DataLabel="Enabled">
+                            <MudSwitch T="bool" @bind-Value="context.IsEnabled" Color="Color.Primary"
+                                       aria-label="@($"Enable {context.DisplayName}")"/>
+                        </MudTd>
+                        <MudTd DataLabel="Weight">
+                            <MudNumericField T="double" @bind-Value="context.Weight" Min="0" Step="0.1"
+                                             Disabled="@(!context.IsEnabled)" Required="true"
+                                             aria-label="@($"{context.DisplayName} weight")"/>
+                        </MudTd>
+                    </RowTemplate>
+                </MudTable>
+                <MudGrid Class="mt-2">
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="int" Label="Season episode plays cap"
+                                         @bind-Value="_model.SeasonEpisodePlaysCap" Min="1" Required="true"/>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="int" Label="Season distinct viewers cap"
+                                         @bind-Value="_model.SeasonDistinctViewersCap" Min="1" Required="true"/>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="double" Label="Season storage cap (GiB)"
+                                         @bind-Value="_model.SeasonStorageCapGib"
+                                         Min="0.01" Step="1" Format="0.###" Required="true"/>
+                    </MudItem>
+                </MudGrid>
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+                    Season watch recency, no-plays pressure, and addition age reuse the TV values above. The season
+                    audience rating is the series' TMDb rating.
+                </MudText>
                 <MudButton Class="mt-4" Variant="Variant.Filled" Color="Color.Primary"
                            StartIcon="@Icons.Material.Filled.Save" Disabled="@(_loading || _savingPolicy)"
                            OnClick="SavePolicyAsync">
@@ -346,6 +405,22 @@
                     IsEnabled = r.IsEnabled,
                 })
                 .ToList(),
+            EnableSeasonCandidates = policy.Season.EnableSeasonCandidates,
+            ProtectSpecialsFromSeasonCleanup = policy.Season.ProtectSpecialsFromSeasonCleanup,
+            SeasonEpisodePlaysCap = policy.Season.SeasonEpisodePlaysNormalizationCap,
+            SeasonDistinctViewersCap = policy.Season.SeasonDistinctViewersNormalizationCap,
+            SeasonStorageCapGib = policy.Season.SeasonStorageImpactNormalizationCapBytes / BytesPerGib,
+            SeasonRules = policy
+                .Season
+                .RuleSettings
+                .Select(r => new RuleWeightModel
+                {
+                    RuleId = r.RuleId,
+                    DisplayName = r.DisplayName,
+                    Weight = r.Weight,
+                    IsEnabled = r.IsEnabled,
+                })
+                .ToList(),
         };
     }
 
@@ -390,6 +465,18 @@
                     .Rules
                     .Select(r => new TvRuleSetting(r.RuleId, r.DisplayName, r.Weight, r.IsEnabled))
                     .ToList(),
+                Season = _policy.Season with
+                {
+                    EnableSeasonCandidates = _model.EnableSeasonCandidates,
+                    ProtectSpecialsFromSeasonCleanup = _model.ProtectSpecialsFromSeasonCleanup,
+                    SeasonEpisodePlaysNormalizationCap = _model.SeasonEpisodePlaysCap,
+                    SeasonDistinctViewersNormalizationCap = _model.SeasonDistinctViewersCap,
+                    SeasonStorageImpactNormalizationCapBytes = ToBytes(_model.SeasonStorageCapGib),
+                    RuleSettings = _model
+                        .SeasonRules
+                        .Select(r => new TvRuleSetting(r.RuleId, r.DisplayName, r.Weight, r.IsEnabled))
+                        .ToList(),
+                },
             };
 
             ApplyPolicy(await SettingsService.SavePolicyAsync(updated, _lifetime.Token));
@@ -546,6 +633,18 @@
         public double StorageCapGib { get; set; }
 
         public List<RuleWeightModel> Rules { get; set; } = [];
+
+        public bool EnableSeasonCandidates { get; set; }
+
+        public bool ProtectSpecialsFromSeasonCleanup { get; set; } = true;
+
+        public int SeasonEpisodePlaysCap { get; set; }
+
+        public int SeasonDistinctViewersCap { get; set; }
+
+        public double SeasonStorageCapGib { get; set; }
+
+        public List<RuleWeightModel> SeasonRules { get; set; } = [];
     }
 
     private sealed class RuleWeightModel

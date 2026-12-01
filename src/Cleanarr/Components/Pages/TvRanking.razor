@@ -16,8 +16,8 @@
         <div>
             <MudText Typo="Typo.h3" GutterBottom="true">TV ranking</MudText>
             <MudText Color="Color.Secondary">
-                Review whole-series cleanup candidates ranked by the current TV scoring policy. Nothing is deleted
-                automatically.
+                Review whole-series cleanup candidates ranked by the current TV scoring policy, and, when season
+                candidates are on, each series' seasons. Nothing is deleted automatically.
             </MudText>
         </div>
         <MudStack Row="true" Spacing="2">
@@ -34,7 +34,8 @@
 
     <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
         Recommendations are a dry-run report. Deleting a series is a separate, explicit action that requires
-        confirmation and removes its Sonarr record and every locally stored episode file.
+        confirmation and removes its Sonarr record and every locally stored episode file. Seasons can be reviewed in
+        each series' details, but season deletion is not available.
     </MudAlert>
     <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
         Sonarr import-list protection is not implemented. Use TV series, people, company, tag, or manual protections
@@ -104,6 +105,18 @@
                 </MudGrid>
 
                 <RankingRunWarnings Failures="@run.Failures" DetailSelector="@GetFailureDetails"/>
+
+                @if (run.SeasonDiagnostics is { } diagnostics)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2"
+                             data-testid="tv-season-diagnostics">
+                        Season diagnostics: @diagnostics.SeasonsNumberingOnly season(s) blocked only by unmatched
+                        season numbering; @diagnostics.SeasonsSharedFileOnly blocked only by a file shared with
+                        another season; @diagnostics.SeasonsPlaysInOneEpisode recommendable season(s) with every play
+                        in one episode; @FormatBytes(diagnostics.BytesSingleSeasonOrDaily) in daily or single-season
+                        series.
+                    </MudText>
+                }
             }
             @if (_overview.SnapshotRun is { } snapshotRun && snapshotRun.RunId != _overview.LatestRun?.RunId)
             {
@@ -393,6 +406,8 @@
                                             </tbody>
                                         </MudSimpleTable>
                                     }
+                                    <TvSeasonTable Seasons="@_overview.Seasons.GetValueOrDefault(context.SonarrId)"/>
+
                                     <MudText Typo="Typo.caption" Class="mt-2">
                                         Source timestamps - Sonarr: @FormatDate(context.InventoryAsOfUtc);
                                         Tautulli: @FormatDate(context.WatchAsOfUtc);

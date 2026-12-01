@@ -1,0 +1,170 @@
+@using Cleanarr.Application.Television
+@using Cleanarr.Domain.Television
+@* The read-only Seasons table in a /ranking/tv series' details (design 06 section 10.1). Seasons cannot be deleted or
+   previewed. Season scores are comparable only with other season scores, never with series scores. *@
+<MudText Typo="Typo.subtitle2" Class="mt-3">Seasons</MudText>
+@if (Seasons is null || Seasons.Count == 0)
+{
+    <MudText Typo="Typo.body2" data-testid="tv-season-none">
+        Seasons were not ranked in this run. Turn on season candidates in TV settings to rank them.
+    </MudText>
+}
+else
+{
+    @if (NumberingFinding is { } numbering)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="my-1"
+                  data-testid="tv-season-numbering">
+            @numbering.Message
+        </MudAlert>
+    }
+    <MudText Typo="Typo.caption" Color="Color.Secondary">
+        Season scores rank seasons only and are not comparable with series scores. Season deletion is not available.
+    </MudText>
+    <MudSimpleTable Dense="true" Class="tv-season-table" data-testid="tv-season-table">
+        <thead>
+        <tr>
+            <th></th>
+            <th>Season</th>
+            <th>Status</th>
+            <th>Season score</th>
+            <th>Reclaimable</th>
+            <th>Plays</th>
+            <th>Distinct viewers</th>
+            <th>Last watched</th>
+        </tr>
+        </thead>
+        <tbody>
+        @foreach (var season in Seasons)
+        {
+            var expanded = _expanded.Contains(season.SeasonNumber);
+
+            <tr data-testid="tv-season-row" data-season="@season.SeasonNumber">
+                <td>
+                    <MudIconButton Size="Size.Small"
+                                   Icon="@(expanded
+                                             ? Icons.Material.Filled.ExpandLess
+                                             : Icons.Material.Filled.ExpandMore)"
+                                   OnClick="@(() => Toggle(season.SeasonNumber))"
+                                   aria-label="@($"Details for {Label(season)}")"
+                                   aria-expanded="@expanded.ToString().ToLowerInvariant()"
+                                   data-testid="tv-season-row-toggle"/>
+                </td>
+                <td>@Label(season)</td>
+                <td>
+                    <MudChip T="string" Size="Size.Small" Color="@StatusColor(season)"
+                             data-testid="tv-season-status">@Status(season)</MudChip>
+                </td>
+                <td>@(season.TotalScore?.ToString("0.000") ?? "Not scored")</td>
+                <td>@FormatBytes(season.StoredBytes)</td>
+                <td>@(season.EpisodePlays?.ToString() ?? "Unknown")</td>
+                <td>@(season.DistinctViewers?.ToString() ?? "Unknown")</td>
+                <td>
+                    @(season.LastWatchedUtc is not null
+                        ? FormatDate(season.LastWatchedUtc)
+                        : season.EpisodePlays == 0
+                            ? "No plays in lookback"
+                            : "Unknown")
+                </td>
+            </tr>
+            @if (expanded)
+            {
+                <tr data-testid="tv-season-row-details">
+                    <td colspan="8">
+                        <MudText Typo="Typo.body2">
+                            @season.StoredFileCount season-owned files covering @season.StoredEpisodeCount of
+                            @season.Episodes.Count episodes. Latest aired: @FormatDate(season.LatestAiredUtc) |
+                            Latest addition: @FormatDate(season.LatestAddedUtc)
+                        </MudText>
+                        @foreach (var finding in season
+                                          .EligibilityFindings
+                                          .Concat(season.ProtectionFindings)
+                                          .Concat(season.ScoringFindings))
+                        {
+                            <MudText Typo="Typo.body2" Class="mt-1"
+                                     data-testid="tv-season-finding">@finding.Code: @finding.Message</MudText>
+                        }
+                        @if (season.Contributions.Count > 0)
+                        {
+                            <MudSimpleTable Dense="true" Class="mt-2">
+                                <thead>
+                                <tr>
+                                    <th>Rule</th>
+                                    <th>Normalized</th>
+                                    <th>Weight</th>
+                                    <th>Contribution</th>
+                                    <th>Explanation</th>
+                                </tr>
+                                </thead>
+                                <tbody>
+                                @foreach (var contribution in season.Contributions)
+                                {
+                                    <tr>
+                                        <td>@contribution.DisplayName</td>
+                                        <td>@contribution.NormalizedValue.ToString("0.00")</td>
+                                        <td>@contribution.Weight.ToString("0.00")</td>
+                                        <td>@contribution.WeightedValue.ToString("0.000")</td>
+                                        <td>@contribution.Explanation</td>
+                                    </tr>
+                                }
+                                </tbody>
+                            </MudSimpleTable>
+                        }
+                    </td>
+                </tr>
+            }
+        }
+        </tbody>
+    </MudSimpleTable>
+}
+
+@code {
+
+    private readonly HashSet<int> _expanded = [];
+
+    /// <summary>The series' season rows in season-number order, or null when the run ranked no seasons.</summary>
+    [Parameter]
+    public IReadOnlyList<TvSeasonRankingItem>? Seasons { get; set; }
+
+    private TvFinding? NumberingFinding =>
+        Seasons
+            ?.SelectMany(s => s.EligibilityFindings)
+            .FirstOrDefault(f => f.Code == SeasonFindingCodes.WatchSeasonNumberingUnverified);
+
+    private void Toggle(int seasonNumber)
+    {
+        if (!_expanded.Remove(seasonNumber))
+            _expanded.Add(seasonNumber);
+    }
+
+    private static string Label(TvSeasonRankingItem season) =>
+        season.SeasonNumber == 0
+            ? "Specials (season 0)"
+            : $"Season {season.SeasonNumber}";
+
+    private static string Status(TvSeasonRankingItem season) =>
+        season.CanRecommend
+            ? "Recommendable"
+            : season.IsProtected
+                ? "Protected"
+                : !season.IsEligible
+                    ? "Ineligible"
+                    : "Not scored";
+
+    private static Color StatusColor(TvSeasonRankingItem season) =>
+        season.CanRecommend
+            ? Color.Success
+            : season.IsProtected
+                ? Color.Info
+                : Color.Warning;
+
+    private static string FormatDate(DateTimeOffset? value) =>
+        value
+            ?.ToLocalTime()
+            .ToString("g") ??
+        "Unknown";
+
+    private static string FormatBytes(long bytes) =>
+        $"{bytes / (1024d * 1024 * 1024):N1} GB";
+
+}
