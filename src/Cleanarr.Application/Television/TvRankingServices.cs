@@ -548,6 +548,12 @@ public sealed class TvRankingQueryService(
                                 completed?.Failures.Any(failure => failure.Source == SeerrRequestFailures.Source) ==
                                 true,
             Requesters = requesters,
+            Seasons = completed is null
+                ? new Dictionary<int, IReadOnlyList<TvSeasonRankingItem>>()
+                : TvSeasonGrouping.BySeries(await rankings
+                        .GetSeasonSnapshotsAsync(completed.RunId, cancellationToken)
+                        .ConfigureAwait(false),
+                    snapshots),
             Recommendations = completed is null
                 ? new()
                 {

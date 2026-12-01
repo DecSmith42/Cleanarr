@@ -101,6 +101,7 @@ public sealed class TvRankingWorkflow(
             phase = "Evaluation";
             var evaluator = new SeriesEvaluator();
             List<TvRankingItem> snapshots = [];
+            List<SeriesEvaluation> evaluations = [];
 
             foreach (var input in gathered.Inputs)
             {
@@ -111,7 +112,9 @@ public sealed class TvRankingWorkflow(
                     snapshots.Count + 1,
                     gathered.Inputs.Count);
 
-                var item = TvMapping.ToItem(evaluator.Evaluate(input, policy, rules, now));
+                var evaluation = evaluator.Evaluate(input, policy, rules, now);
+                evaluations.Add(evaluation);
+                var item = TvMapping.ToItem(evaluation);
 
                 // The requester ID is not on the scoring input, so no evaluator sees it; it is set on the item here.
                 snapshots.Add(item.SeerrRequestCount is > 0 &&
@@ -121,6 +124,29 @@ public sealed class TvRankingWorkflow(
                         SeerrLatestRequesterId = requester.Id,
                     }
                     : item);
+            }
+
+            // Seasons are ranked only while season candidates are on; otherwise nothing new runs and no row is written.
+            TvSeasonRankingResult? seasons = null;
+
+            if (policy.Season.EnableSeasonCandidates)
+            {
+                phase = "Seasons";
+
+                seasons = TvSeasonRanking.Evaluate(evaluations,
+                    gathered.SeasonWatch,
+                    policy,
+                    now,
+                    (current, total) => progress.Report(TvRankingProgressPhase.EvaluatingSeasons,
+                        "Evaluating seasons",
+                        current,
+                        total),
+                    cancellationToken);
+
+                run = run with
+                {
+                    SeasonDiagnostics = seasons.Diagnostics,
+                };
             }
 
             phase = "Storage";
@@ -207,6 +233,7 @@ public sealed class TvRankingWorkflow(
                         .ThenBy(s => s.SonarrId)
                         .ToArray(),
                     allocations,
+                    seasons?.Items ?? [],
                     cancellationToken)
                 .ConfigureAwait(false);
 

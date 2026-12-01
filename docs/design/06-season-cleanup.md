@@ -1,6 +1,7 @@
 # Design: per-season TV cleanup (and when to go per-episode)
 
-Status: proposed, not implemented. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 6,
+Status: in progress. PRs 1 and 2 (section 15) are implemented: read-only season source data and preview-only season
+ranking. PRs 3-5 are not. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 6,
 "Per-season and per-episode TV cleanup". It covers season-level candidates in full. Episode-level candidates are out of
 scope, and [section 14](#14-episode-level-candidates-what-would-trigger-them) says what evidence would justify them.
 

@@ -18,6 +18,9 @@ namespace Cleanarr.E2E.Tests.Tests;
 [Collection(Collections.Isolated)]
 public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ETestBase
 {
+    /// <summary>Anchored, so "Episode plays cap" does not also match "Season episode plays cap".</summary>
+    private static readonly Regex EpisodePlaysCap = new("^Episode plays cap");
+
     [Theory]
     [InlineData(Viewport.Desktop)]
     [InlineData(Viewport.Mobile)]
@@ -35,7 +38,7 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                 var page = session.Page;
                 await Ui.FillFieldAsync(page.GetByLabel("Latest-airing grace period (days)"), "21");
                 await Ui.FillFieldAsync(page.GetByLabel("Free-space buffer (GiB)"), "250");
-                await Ui.FillFieldAsync(page.GetByLabel("Episode plays cap"), "88");
+                await Ui.FillFieldAsync(page.GetByLabel(EpisodePlaysCap), "88");
                 await Ui.FillFieldAsync(page.GetByLabel("Request window (days)"), "45");
                 await Ui.FillFieldAsync(page.GetByLabel("Whole-series storage cap (GiB)"), "90");
 
@@ -64,7 +67,7 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                 await Expect(page.GetByLabel("Free-space buffer (GiB)"))
                     .ToHaveValueAsync("250");
 
-                await Expect(page.GetByLabel("Episode plays cap"))
+                await Expect(page.GetByLabel(EpisodePlaysCap))
                     .ToHaveValueAsync("88");
 
                 await Expect(page.GetByLabel("Request window (days)"))
@@ -163,7 +166,7 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
 
                 Assert.NotEqual(originalTv.LatestRun?.RunId, tv.LatestRun?.RunId);
                 Assert.Equal(originalMovie.LatestRun?.RunId, movie.LatestRun?.RunId);
-                Assert.Equal(7, tv.Snapshots.Count);
+                Assert.Equal(9, tv.Snapshots.Count);
                 Assert.Empty(destructiveRequests);
             });
 
@@ -598,7 +601,7 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                         .GetRequiredService<ITvRankingQueryService>()
                         .GetOverviewAsync();
 
-                    Assert.Equal(7, overview.Snapshots.Count);
+                    Assert.Equal(9, overview.Snapshots.Count);
 
                     Assert.All(overview.Snapshots,
                         series =>

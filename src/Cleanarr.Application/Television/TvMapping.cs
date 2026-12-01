@@ -28,6 +28,7 @@ public static class TvMapping
                 .RuleSettings
                 .Select(s => new SeriesRuleSetting(s.RuleId, s.Weight, s.IsEnabled))
                 .ToArray(),
+            Season = TvSeasonMapping.ToDomain(settings.Season),
         };
 
     public static SeriesProtectionRule ToDomain(TvProtectionRule rule) =>

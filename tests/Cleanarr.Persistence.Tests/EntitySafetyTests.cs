@@ -27,6 +27,7 @@ public sealed class EntitySafetyTests
         typeof(ScoreContributionEntity),
         typeof(TvPolicyEntity),
         typeof(TvRuleWeightEntity),
+        typeof(TvSeasonRuleWeightEntity),
         typeof(TvProtectionEntity),
         typeof(TvRunEntity),
         typeof(TvRunFailureEntity),
@@ -35,6 +36,11 @@ public sealed class EntitySafetyTests
         typeof(TvSnapshotContributionEntity),
         typeof(TvSnapshotCreditEntity),
         typeof(TvSnapshotTimestampEntity),
+        typeof(TvSeasonSnapshotEntity),
+        typeof(TvSeasonSnapshotFindingEntity),
+        typeof(TvSeasonSnapshotContributionEntity),
+        typeof(TvSeasonSnapshotFileEntity),
+        typeof(TvSeasonSnapshotEpisodeEntity),
         typeof(TvIdentityMappingEntity),
         typeof(TvMetadataEntity),
         typeof(TvMetadataCreditEntity),
@@ -118,6 +124,26 @@ public sealed class EntitySafetyTests
         var forbidden = new[] { "userid", "username", "viewername", "playername" };
 
         var offendingProperties = typeof(RankingSnapshotEntity)
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => forbidden.Any(f => p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)))
+            .Select(p => p.Name)
+            .ToList();
+
+        Assert.Empty(offendingProperties);
+    }
+
+    /// <summary>Season rows store counts, identifiers and scores only: no path, title, or individual user.</summary>
+    [Theory]
+    [InlineData(typeof(TvSeasonSnapshotEntity))]
+    [InlineData(typeof(TvSeasonSnapshotFindingEntity))]
+    [InlineData(typeof(TvSeasonSnapshotContributionEntity))]
+    [InlineData(typeof(TvSeasonSnapshotFileEntity))]
+    [InlineData(typeof(TvSeasonSnapshotEpisodeEntity))]
+    public void SeasonSnapshotEntities_HaveNoPathTitleOrUserFields(Type entityType)
+    {
+        var forbidden = new[] { "path", "title", "user", "requester" };
+
+        var offendingProperties = entityType
             .GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(p => forbidden.Any(f => p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)))
             .Select(p => p.Name)

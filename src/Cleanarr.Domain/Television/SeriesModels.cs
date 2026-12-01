@@ -35,7 +35,15 @@ public sealed record SeriesCompany(int CompanyId, string Name);
 
 public sealed record SeriesFinding(string Code, string Message);
 
-public sealed record SeriesFile(int FileId, long SizeBytes, DateTimeOffset? AddedUtc);
+/// <summary>One episode file of a series.</summary>
+/// <param name="FileId">Sonarr's episode file ID.</param>
+/// <param name="SizeBytes">The file's size in bytes.</param>
+/// <param name="AddedUtc">When Sonarr imported the file, or null when unknown.</param>
+/// <param name="SeasonNumber">
+///     Sonarr's season number for the file, used only to cross-check the seasons of the episodes that reference it.
+///     Null when Sonarr did not report one.
+/// </param>
+public sealed record SeriesFile(int FileId, long SizeBytes, DateTimeOffset? AddedUtc, int? SeasonNumber = null);
 
 public sealed record SeriesEpisode(
     int EpisodeId,
@@ -78,6 +86,12 @@ public sealed record SeriesScoringInput
     public int Year { get; init; }
 
     public SeriesLifecycle Lifecycle { get; init; }
+
+    /// <summary>
+    ///     Sonarr's series type (<c>standard</c>, <c>daily</c> or <c>anime</c>), unvalidated. Only season candidates
+    ///     read it; whole-series ranking never does.
+    /// </summary>
+    public string? SeriesType { get; init; }
 
     public DateTimeOffset? SeriesAddedUtc { get; init; }
 

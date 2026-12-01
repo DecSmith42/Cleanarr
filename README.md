@@ -7,7 +7,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 > [!IMPORTANT]
 > Cleanarr is in early development. Recommendations remain previews and are never executed automatically. The ranking
 > pages offer explicit, confirmed Radarr and Sonarr actions that delete selected movie or whole-series records and
-> their media files. Per-season and per-episode deletion is not supported.
+> their media files. Seasons can be ranked for review, but per-season and per-episode deletion is not supported.
 
 > [!WARNING]
 > Cleanarr requires a single-admin login, and it still must not be exposed to the internet. It can delete media, and on
@@ -38,6 +38,8 @@ preview-only storage recommendations. Movies and TV have independent policies, p
   history page, and record your review of any attempt whose outcome is unknown or may have been applied.
 - Check Radarr, Sonarr, Plex, and Tautulli independently on the service-status page, and Seerr when it is configured.
 - Rank each Sonarr series as one candidate, including all its locally stored seasons, episodes, and specials.
+- Optionally rank each season of each series for review, with its own scores, owned files, and watch activity. Season
+  deletion and season storage previews are not available.
 - Aggregate episode plays and distinct viewers across a show, with series-level TMDb ratings, creators, cast, and companies.
 - Configure separate TV scoring weights, normalization caps, grace periods, and hard-veto protections.
 - Protect continuing shows by default and protect whole shows when episodes recently aired or files were recently added.
@@ -54,8 +56,8 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 | `/radarr` | Radarr movie inventory joined with Tautulli watch counts and last-watched dates |
 | `/ranking/movies` | Movie ranking, credits, protection actions, preview recommendations, and confirmed Radarr deletion |
 | `/ranking/movies/settings` | Movie scoring weights, grace periods, storage policy, and protection rules |
-| `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, preview recommendations, and confirmed Sonarr deletion |
-| `/ranking/tv/settings` | Independent TV scoring policy, normalization caps, and protection rules |
+| `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, preview recommendations, confirmed Sonarr deletion, and read-only season rows |
+| `/ranking/tv/settings` | Independent TV scoring policy, normalization caps, season candidates, and protection rules |
 | `/deletions` | Audit trail of the most recent movie and series deletion attempts, and a Needs review section for attempts whose outcome is unknown |
 | `/login` | Single-admin sign-in; the only page, with the error page, that opens without a session |
 
@@ -135,6 +137,32 @@ grace period uses the latest aired episode, and the added grace period uses the 
 episode-file addition. Unknown identities, lifecycle status, required timestamps, or incomplete watch/source data are
 explicit findings, never favorable cleanup signals.
 
+#### Season ranking (review only)
+
+Seasons are ranked for review; season deletion is not available, and there is no season storage preview. Season ranking
+is off by default. Turn on "Rank seasons as candidates" in `/ranking/tv/settings`; the next TV run then adds a
+**Seasons** table to each series' details, with every season's status, season score, reclaimable bytes, plays, distinct
+viewers, last watched date, findings, and score breakdown. Season scores are comparable only with other seasons, never
+with series scores, and whole-series ranking is unchanged whether season ranking is on or off.
+
+- A season owns a file only when every episode in that file belongs to the season. A file that holds episodes of two
+  seasons, or that Sonarr files under a different season, is shared: it counts toward neither season's reclaimable
+  bytes and blocks every season it touches.
+- Every series finding applies to every season, except the series-wide storage, air-date, and addition checks, which
+  each season makes for itself. Series protections, including continuing-series protection and the series-wide grace
+  periods, therefore protect every season.
+- Specials (season 0) are protected from season cleanup by default; the setting can be turned off.
+- Only `standard` and `daily` Sonarr series have season candidates; `anime` series do not.
+- Season watch activity uses Plex's season and episode numbers, so Cleanarr first checks that Plex numbers the show the
+  way Sonarr does. If it cannot prove that, or a play has no season or episode number, every season of that series shows
+  watch activity as unavailable ("Plex and Sonarr season numbering could not be matched"), never as zero plays. The
+  series row is not affected.
+- Seasons have their own rule weights and caps for plays, viewers, and storage. Watch recency, no-plays pressure, and
+  addition age reuse the TV values, and the season audience rating is the series' TMDb rating. A policy version saved
+  before season ranking existed loads with every season rule disabled; enable the rules you want and save.
+- The latest run also shows aggregate season diagnostics (counts and bytes only) that help judge whether per-episode
+  candidates would be worth adding.
+
 TV has its own Seerr request rule with the same behavior as the movie rule, off by default, and the same requests
 block in each series' details. A request for any season
 protects the whole series. A request whose TVDb and TMDb TV IDs point at different series marks every series involved
@@ -177,10 +205,10 @@ a list very recently may not be protected yet. Check by hand that every enabled 
 | Service | Implemented use |
 |---|---|
 | Radarr | Authenticated status, inventory, import-list membership, metadata, and explicit movie deletion |
-| Tautulli | Authenticated status, paginated movie/episode history, viewer aggregates, and movie/show GUIDs |
+| Tautulli | Authenticated status, paginated movie/episode history, viewer aggregates, movie/show GUIDs, and show season/episode listings for season ranking |
 | TMDb | Movie and TV details, credits, creators, production companies, and stable IDs |
 | Plex | Public server-identity probe |
-| Sonarr | Authenticated status, series/episode/file inventory, whole-series ranking, and explicit series deletion |
+| Sonarr | Authenticated status, series/episode/file inventory, whole-series and season ranking, and explicit series deletion |
 | Seerr | Optional. Authenticated status and paginated request history (read only), used by request protection |
 
 The `/status` page currently checks Radarr, Sonarr, Plex, and Tautulli. It also checks Seerr, which reads "Not
@@ -714,7 +742,8 @@ pixel-perfect baselines; never commit them.
 
 Cleanarr is not ready to manage a production library automatically. Movie and whole-series TV ranking, preview
 recommendations, explicitly confirmed deletion through Radarr or Sonarr, and an audit trail of deletion attempts are
-implemented. Per-season or per-episode ranking/deletion, Sonarr import-list protection, automated cleanup execution,
+implemented. Seasons can be ranked for review only. Per-episode ranking, per-season and per-episode deletion, season
+storage previews, Sonarr import-list protection, automated cleanup execution,
 a Seerr requester watch signal, and clearing Seerr records after a deletion remain unimplemented. Access control is a single admin login by design; additional users,
 roles, or viewer accounts are not planned.
 

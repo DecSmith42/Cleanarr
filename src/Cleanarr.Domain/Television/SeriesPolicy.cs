@@ -63,8 +63,14 @@ public record SeriesPolicy
         .Select(id => new SeriesRuleSetting(id))
         .ToArray();
 
+    /// <summary>Season-candidate settings, validated with the series policy but against their own rule list.</summary>
+    public SeasonPolicy Season { get; init; } = new();
+
     public void Validate()
     {
+        ArgumentNullException.ThrowIfNull(Season);
+        Season.Validate();
+
         if (PolicyVersion < 1 ||
             LatestAiringGracePeriod < TimeSpan.Zero ||
             RecentlyAddedGracePeriod < TimeSpan.Zero ||

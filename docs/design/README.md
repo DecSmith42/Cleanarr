@@ -172,7 +172,9 @@ and 06 both follow this.
    in parallel with 03, and the second to merge rebases its TV policy migration and, if the other added it, drops its
    own X3 severity migration. The severity column covers both `RankingRunSourceFailureEntity` and `TvRunFailureEntity`.
 9. 05 PR 0 coverage gate (owner), then 05 PRs 1-3.
-10. 06 PRs 1-5, then optional 6a-c.
+10. 06 PRs 1-5, then optional 6a-c. Done: 06 PR 1, read-only season source data from Sonarr and Tautulli; 06 PR 2,
+    preview-only season ranking (season models, watch attribution with the numbering check, policy fields and season
+    snapshot tables, and the read-only Seasons table).
 11. 07 PRs 1-6, after 01 PR 3. Done: 07 PR 1, volume identity and the shared `StorageVolumeMeasurer`; 07 PR 2,
     storage layout configuration and startup validation, with volume mode withholding every preview; 07 PR 3, Radarr
     and Sonarr paths, allocation during movie and TV runs, and the `AddMultiVolumeStorage` migration (fingerprints,
