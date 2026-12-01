@@ -15,7 +15,7 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201104316_AddAutomatedCleanup";
+    public override string LastMigrationId => "20261201122041_AddAutomatedCleanup";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -338,7 +338,7 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("MediaKind", "TvdbId");
 
-                b.HasIndex("MediaKind", "Outcome", "DeleteRequestSent");
+                b.HasIndex("Outcome", "DeleteRequestSent", "MediaKind");
 
                 b.ToTable("DeletionAudits");
             });

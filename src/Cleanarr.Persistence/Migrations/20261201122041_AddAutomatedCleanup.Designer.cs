@@ -11,8 +11,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Cleanarr.Persistence.Migrations;
 
 [DbContext(typeof(CleanarrDbContext))]
-[Migration("20261201104316_AddAutomatedCleanup")]
-partial class _20261201104316_AddAutomatedCleanup
+[Migration("20261201122041_AddAutomatedCleanup")]
+partial class _20261201122041_AddAutomatedCleanup
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -336,7 +336,7 @@ partial class _20261201104316_AddAutomatedCleanup
 
                 b.HasIndex("MediaKind", "TvdbId");
 
-                b.HasIndex("MediaKind", "Outcome", "DeleteRequestSent");
+                b.HasIndex("Outcome", "DeleteRequestSent", "MediaKind");
 
                 b.ToTable("DeletionAudits");
             });

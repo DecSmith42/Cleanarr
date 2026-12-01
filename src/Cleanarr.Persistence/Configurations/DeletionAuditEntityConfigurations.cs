@@ -16,12 +16,13 @@ internal static class DeletionAuditEntityConfigurations
 
         audit.HasIndex(a => a.AttemptedUtc);
 
-        // The unresolved-attempt query and the anti-churn identity lookups.
+        // The unresolved-attempt query and the anti-churn identity lookups. Outcome leads, because the banner and the
+        // Needs review section ask for every media kind; automation's per-library query narrows on MediaKind after it.
         audit.HasIndex(a => new
         {
-            a.MediaKind,
             a.Outcome,
             a.DeleteRequestSent,
+            a.MediaKind,
         });
 
         audit.HasIndex(a => new

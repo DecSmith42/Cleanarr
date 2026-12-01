@@ -26,10 +26,48 @@ public abstract class AutomationPolicyRepository<TEntity>(IDbContextFactory<Clea
         if (entity is not null)
             return ToSettings(entity);
 
-        // Like the ranking policies, a library with no saved version gets the default saved as its first version. Two
-        // first reads at once can each save one; both are the same Off default, and nothing treats version 1 as special.
-        return await SaveNewVersionAsync(AutomationPolicySettings.Default, cancellationToken)
+        return await SaveDefaultIfEmptyAsync(cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    ///     Saves the default as the first version, unless a version appeared since the read. The recheck and the insert
+    ///     share one write transaction, so a concurrent explicit save is never superseded by a later default.
+    /// </summary>
+    private async Task<AutomationPolicySettings> SaveDefaultIfEmptyAsync(CancellationToken cancellationToken)
+    {
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        // SQLite takes the write lock when this transaction begins, so two first reads cannot both see an empty table.
+        await using var transaction = await db
+            .Database
+            .BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var existing = await db
+            .Set<TEntity>()
+            .AsNoTracking()
+            .OrderByDescending(p => p.Version)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (existing is not null)
+            return ToSettings(existing);
+
+        var entity = ToEntity(AutomationPolicySettings.Default);
+        db.Add(entity);
+
+        await db
+            .SaveChangesAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        await transaction
+            .CommitAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return ToSettings(entity);
     }
 
     public async Task<AutomationPolicySettings> SaveNewVersionAsync(
@@ -45,17 +83,7 @@ public abstract class AutomationPolicyRepository<TEntity>(IDbContextFactory<Clea
             .CreateDbContextAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        var entity = new TEntity
-        {
-            CreatedUtc = clock.UtcNow,
-            Mode = policy.Mode.ToString(),
-            MaxItemsPerRun = policy.Limits.MaxItemsPerRun,
-            MaxBytesPerRun = policy.Limits.MaxBytesPerRun,
-            TargetFreeBytes = policy.TargetFreeBytes,
-            MinimumGapTicks = policy.Limits.MinimumGapBetweenRuns.Ticks,
-            ApprovedRankingPolicyVersion = policy.ApprovedRankingPolicyVersion,
-        };
-
+        var entity = ToEntity(policy);
         db.Add(entity);
 
         await db
@@ -87,6 +115,18 @@ public abstract class AutomationPolicyRepository<TEntity>(IDbContextFactory<Clea
             .Select(ToSettings)
             .ToList();
     }
+
+    private TEntity ToEntity(AutomationPolicySettings policy) =>
+        new()
+        {
+            CreatedUtc = clock.UtcNow,
+            Mode = policy.Mode.ToString(),
+            MaxItemsPerRun = policy.Limits.MaxItemsPerRun,
+            MaxBytesPerRun = policy.Limits.MaxBytesPerRun,
+            TargetFreeBytes = policy.TargetFreeBytes,
+            MinimumGapTicks = policy.Limits.MinimumGapBetweenRuns.Ticks,
+            ApprovedRankingPolicyVersion = policy.ApprovedRankingPolicyVersion,
+        };
 
     /// <summary>
     ///     Reads a stored version back. A mode this binary does not know fails closed with an exception rather than

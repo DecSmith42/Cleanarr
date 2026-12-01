@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Cleanarr.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261201104316_AddAutomatedCleanup : Migration
+public partial class _20261201122041_AddAutomatedCleanup : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -195,11 +195,6 @@ public partial class _20261201104316_AddAutomatedCleanup : Migration
             });
 
         migrationBuilder.CreateIndex(
-            name: "IX_DeletionAudits_MediaKind_Outcome_DeleteRequestSent",
-            table: "DeletionAudits",
-            columns: new[] { "MediaKind", "Outcome", "DeleteRequestSent" });
-
-        migrationBuilder.CreateIndex(
             name: "IX_DeletionAudits_MediaKind_TmdbId",
             table: "DeletionAudits",
             columns: new[] { "MediaKind", "TmdbId" });
@@ -208,6 +203,11 @@ public partial class _20261201104316_AddAutomatedCleanup : Migration
             name: "IX_DeletionAudits_MediaKind_TvdbId",
             table: "DeletionAudits",
             columns: new[] { "MediaKind", "TvdbId" });
+
+        migrationBuilder.CreateIndex(
+            name: "IX_DeletionAudits_Outcome_DeleteRequestSent_MediaKind",
+            table: "DeletionAudits",
+            columns: new[] { "Outcome", "DeleteRequestSent", "MediaKind" });
 
         migrationBuilder.CreateIndex(
             name: "IX_AutomationRuns_Library_Mode_StartedUtc",
@@ -248,15 +248,15 @@ public partial class _20261201104316_AddAutomatedCleanup : Migration
             name: "AutomationRuns");
 
         migrationBuilder.DropIndex(
-            name: "IX_DeletionAudits_MediaKind_Outcome_DeleteRequestSent",
-            table: "DeletionAudits");
-
-        migrationBuilder.DropIndex(
             name: "IX_DeletionAudits_MediaKind_TmdbId",
             table: "DeletionAudits");
 
         migrationBuilder.DropIndex(
             name: "IX_DeletionAudits_MediaKind_TvdbId",
+            table: "DeletionAudits");
+
+        migrationBuilder.DropIndex(
+            name: "IX_DeletionAudits_Outcome_DeleteRequestSent_MediaKind",
             table: "DeletionAudits");
 
         migrationBuilder.DropColumn(

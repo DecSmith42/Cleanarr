@@ -452,7 +452,7 @@ depends on those values (X8).
 | `RankingRunSourceFailures`, `TvRunFailures` (altered, only if X3 has not shipped yet) | `+ Severity` (`Blocking` or `Informational`) | Existing rows migrate as `Blocking` (X3). Clean-ranking checks (D9) read it. |
 | `TvRuns` (altered, only once item 4 has shipped) | `+ ImportListCoverageFingerprint` (nullable, 64) | A SHA-256 hex digest over the covered Sonarr list IDs with their `tagExisting` modes and the protected tag IDs, sorted. No names, URLs or fields (04 D12, D13). Written by the TV ranking when the 04 rule is on and coverage is verified; null otherwise (§7.5). |
 
-`DeletionAudits` gets a new index on (`MediaKind`, `Outcome`, `DeleteRequestSent`) for the unresolved query, and one on
+`DeletionAudits` gets a new index on (`Outcome`, `DeleteRequestSent`, `MediaKind`) for the unresolved query (`Outcome` first, because `/deletions` and the banner query every media kind), and one on
 (`MediaKind`, `TmdbId`) and (`MediaKind`, `TvdbId`) for anti-churn.
 
 The migration is additive and needs no data backfill. Rollback note: an older binary cannot parse `Trigger = Automated`
