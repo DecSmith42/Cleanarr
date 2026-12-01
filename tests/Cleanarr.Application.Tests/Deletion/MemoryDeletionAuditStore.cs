@@ -84,4 +84,58 @@ internal sealed class MemoryDeletionAuditStore : IDeletionAuditStore
             .Reverse()
             .Take(limit)
             .ToList());
+
+    private readonly Dictionary<Guid, DeletionAuditReview> _reviews = [];
+
+    public IReadOnlyList<DeletionAuditReview> Reviews
+    {
+        get
+        {
+            lock (_entries)
+                return [.. _reviews.Values];
+        }
+    }
+
+    public Task<IReadOnlyList<DeletionAuditEntry>> GetUnresolvedSentAttemptsAsync(
+        IReadOnlySet<DeletionMediaKind>? kinds,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_entries)
+            return Task.FromResult<IReadOnlyList<DeletionAuditEntry>>(_entries
+                .Where(entry => DeletionAttemptResolution.MayNeedReview(entry.Outcome, entry.DeleteRequestSent))
+                .Where(entry => kinds is null || kinds.Contains(entry.MediaKind))
+                .Where(entry => !_reviews.ContainsKey(entry.Id))
+                .ToList());
+    }
+
+    public Task<bool> HasDeletedIdentityAsync(
+        DeletionMediaKind kind,
+        int? tmdbId,
+        int? tvdbId,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_entries)
+            return Task.FromResult(_entries.Any(entry =>
+                entry.MediaKind == kind &&
+                ((tmdbId is not null && entry.TmdbId == tmdbId) || (tvdbId is not null && entry.TvdbId == tvdbId)) &&
+                (entry.Outcome == DeletionAuditOutcome.Deleted ||
+                 (_reviews.TryGetValue(entry.Id, out var review) &&
+                  review.Resolution == DeletionAuditResolution.ConfirmedDeleted))));
+    }
+
+    public Task AddReviewAsync(DeletionAuditReview review, CancellationToken cancellationToken = default)
+    {
+        lock (_entries)
+        {
+            var entry = _entries.FirstOrDefault(existing => existing.Id == review.AuditId);
+
+            if (entry is null || !DeletionAttemptResolution.MayNeedReview(entry.Outcome, entry.DeleteRequestSent))
+                return Task.FromException(new DeletionReviewRejectedException("Not unresolved."));
+
+            if (!_reviews.TryAdd(review.AuditId, review))
+                return Task.FromException(new DeletionReviewRejectedException("Already reviewed."));
+        }
+
+        return Task.CompletedTask;
+    }
 }

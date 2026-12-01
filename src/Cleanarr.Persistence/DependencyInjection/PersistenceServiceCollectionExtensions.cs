@@ -1,3 +1,4 @@
+using Cleanarr.Application.Automation;
 using Cleanarr.Application.Deletion;
 using Cleanarr.Application.Television;
 
@@ -51,6 +52,10 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<ITvIdentityMappingCache, TvIdentityMappingRepository>();
         services.AddScoped<IDeletionAuditStore, DeletionAuditRepository>();
         services.AddScoped<IDeletionAuditHistory>(sp => sp.GetRequiredService<IDeletionAuditStore>());
+        services.AddScoped<IMovieAutomationPolicyStore, MovieAutomationPolicyRepository>();
+        services.AddScoped<ITvAutomationPolicyStore, TvAutomationPolicyRepository>();
+        services.AddScoped<IAutomationControlStore, AutomationControlRepository>();
+        services.AddScoped<IAutomationRunStore, AutomationRunRepository>();
 
         return services;
     }

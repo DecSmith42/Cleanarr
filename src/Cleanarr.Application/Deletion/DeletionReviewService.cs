@@ -1,0 +1,209 @@
+using Cleanarr.Application.Automation;
+using Cleanarr.Sonarr;
+
+namespace Cleanarr.Application.Deletion;
+
+/// <summary>
+///     What Cleanarr found when it looked up an unresolved attempt's target in Radarr or Sonarr. It is advice for the
+///     admin only: Cleanarr never resolves an attempt on its own.
+/// </summary>
+public enum DeletionReviewHint
+{
+    /// <summary>The manager still has the record, with the same stable identity.</summary>
+    RecordPresent,
+
+    /// <summary>The manager has no record with that ID.</summary>
+    RecordNotFound,
+
+    /// <summary>The manager has a record with that ID, but for other media.</summary>
+    RecordChanged,
+
+    /// <summary>The manager could not be read.</summary>
+    CouldNotCheck,
+}
+
+/// <summary>
+///     The admin review flow for deletion attempts whose outcome is unknown or may be partial. Every reader of the
+///     unresolved set goes through this service, because only it knows which Pending entries are still held by a live
+///     attempt in this process.
+/// </summary>
+public interface IDeletionReviewService
+{
+    /// <summary>
+    ///     Returns the unresolved attempts, oldest first, with no row limit: a Pending entry not held by a live attempt
+    ///     in this process (whatever its age), or a Failed entry with the DELETE sent, with no review. A null
+    ///     <paramref name="library" /> means every library.
+    /// </summary>
+    Task<IReadOnlyList<DeletionAuditEntry>> GetUnresolvedAsync(
+        AutomationLibrary? library = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Looks each attempt's target up in Radarr or Sonarr, reading each manager's catalog at most once. Any failure
+    ///     gives <see cref="DeletionReviewHint.CouldNotCheck" />; nothing here throws for a source failure.
+    /// </summary>
+    Task<IReadOnlyDictionary<Guid, DeletionReviewHint>> GetHintsAsync(
+        IReadOnlyList<DeletionAuditEntry> entries,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Records the admin's review of one unresolved attempt. Throws <see cref="DeletionReviewRejectedException" />
+    ///     when the attempt is still running in this process, needs no review, or was already reviewed.
+    /// </summary>
+    Task ReviewAsync(Guid auditId, DeletionAuditResolution resolution, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Default <see cref="IDeletionReviewService" />.</summary>
+internal sealed class DeletionReviewService(
+    IDeletionAuditStore store,
+    ILiveDeletionAttempts liveAttempts,
+    IRadarrClient radarr,
+    ISonarrClient sonarr,
+    IClock clock
+) : IDeletionReviewService
+{
+    public async Task<IReadOnlyList<DeletionAuditEntry>> GetUnresolvedAsync(
+        AutomationLibrary? library = null,
+        CancellationToken cancellationToken = default)
+    {
+        var kinds = library is { } value
+            ? DeletionAttemptResolution.KindsFor(value)
+            : null;
+
+        var entries = await store
+            .GetUnresolvedSentAttemptsAsync(kinds, cancellationToken)
+            .ConfigureAwait(false);
+
+        // After the query: an attempt that registers after the snapshot wrote its pending entry after the query too,
+        // so it cannot be in the result. One that ends between the two reads looks stuck for this read only, which
+        // fails closed.
+        var live = liveAttempts.Snapshot();
+
+        return entries
+            .Where(entry => entry.Outcome != DeletionAuditOutcome.Pending || !live.Contains(entry.Id))
+            .ToList();
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, DeletionReviewHint>> GetHintsAsync(
+        IReadOnlyList<DeletionAuditEntry> entries,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+
+        var hints = new Dictionary<Guid, DeletionReviewHint>();
+
+        if (entries.Count == 0)
+            return hints;
+
+        var movies = entries.Any(entry => entry.MediaKind == DeletionMediaKind.Movie)
+            ? await TryReadAsync(async () => (await radarr
+                        .GetMoviesAsync(cancellationToken)
+                        .ConfigureAwait(false))
+                    .GroupBy(movie => movie.Id)
+                    .ToDictionary(group => group.Key, group => group.ToList()),
+                cancellationToken)
+            : null;
+
+        var series = entries.Any(entry => entry.MediaKind == DeletionMediaKind.Series)
+            ? await TryReadAsync(async () => (await sonarr
+                        .GetSeriesAsync(cancellationToken)
+                        .ConfigureAwait(false))
+                    .GroupBy(item => item.Id)
+                    .ToDictionary(group => group.Key, group => group.ToList()),
+                cancellationToken)
+            : null;
+
+        foreach (var entry in entries)
+            hints[entry.Id] = entry.MediaKind switch
+            {
+                DeletionMediaKind.Movie => HintForMovie(entry, movies),
+                DeletionMediaKind.Series => HintForSeries(entry, series),
+                _ => DeletionReviewHint.CouldNotCheck,
+            };
+
+        return hints;
+    }
+
+    public async Task ReviewAsync(
+        Guid auditId,
+        DeletionAuditResolution resolution,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Enum.IsDefined(resolution))
+            throw new ArgumentOutOfRangeException(nameof(resolution), resolution, "Unknown review resolution.");
+
+        // A live attempt has not finished, so there is nothing to review yet. A Pending entry that is not live is
+        // accepted at once, whatever its age.
+        if (liveAttempts
+            .Snapshot()
+            .Contains(auditId))
+            throw new DeletionReviewRejectedException(
+                "This deletion attempt is still running. Review it once it has finished.");
+
+        await store
+            .AddReviewAsync(new(auditId, resolution, clock.UtcNow), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static DeletionReviewHint HintForMovie(
+        DeletionAuditEntry entry,
+        Dictionary<int, List<RadarrMovie>>? movies)
+    {
+        if (movies is null)
+            return DeletionReviewHint.CouldNotCheck;
+
+        if (!movies.TryGetValue(entry.ManagerId, out var matches))
+            return DeletionReviewHint.RecordNotFound;
+
+        // Two records with one ID is a response Cleanarr cannot interpret.
+        if (matches.Count != 1 || entry.TmdbId is not { } tmdbId)
+            return DeletionReviewHint.CouldNotCheck;
+
+        return matches[0].TmdbId == tmdbId
+            ? DeletionReviewHint.RecordPresent
+            : DeletionReviewHint.RecordChanged;
+    }
+
+    private static DeletionReviewHint HintForSeries(
+        DeletionAuditEntry entry,
+        Dictionary<int, List<SonarrSeries>>? series)
+    {
+        if (series is null)
+            return DeletionReviewHint.CouldNotCheck;
+
+        if (!series.TryGetValue(entry.ManagerId, out var matches))
+            return DeletionReviewHint.RecordNotFound;
+
+        if (matches.Count != 1 || (entry.TvdbId is null && entry.TmdbId is null))
+            return DeletionReviewHint.CouldNotCheck;
+
+        var current = matches[0];
+
+        // Every stable ID the audit recorded must still match; one that differs means other media.
+        var tvdbMatches = entry.TvdbId is not { } tvdbId || current.TvdbId == tvdbId;
+        var tmdbMatches = entry.TmdbId is not { } tmdbId || current.TmdbId == tmdbId;
+
+        return tvdbMatches && tmdbMatches
+            ? DeletionReviewHint.RecordPresent
+            : DeletionReviewHint.RecordChanged;
+    }
+
+    private static async Task<T?> TryReadAsync<T>(Func<Task<T>> read, CancellationToken cancellationToken)
+        where T : class
+    {
+        try
+        {
+            return await read()
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // A hint is advice only; any failure reads as "could not check", with no source detail.
+            return null;
+        }
+    }
+}

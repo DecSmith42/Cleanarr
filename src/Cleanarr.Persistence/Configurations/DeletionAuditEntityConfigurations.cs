@@ -16,6 +16,26 @@ internal static class DeletionAuditEntityConfigurations
 
         audit.HasIndex(a => a.AttemptedUtc);
 
+        // The unresolved-attempt query and the anti-churn identity lookups.
+        audit.HasIndex(a => new
+        {
+            a.MediaKind,
+            a.Outcome,
+            a.DeleteRequestSent,
+        });
+
+        audit.HasIndex(a => new
+        {
+            a.MediaKind,
+            a.TmdbId,
+        });
+
+        audit.HasIndex(a => new
+        {
+            a.MediaKind,
+            a.TvdbId,
+        });
+
         audit
             .Property(a => a.MediaKind)
             .HasMaxLength(30);
