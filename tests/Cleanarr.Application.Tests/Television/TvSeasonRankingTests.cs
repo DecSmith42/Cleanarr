@@ -220,6 +220,14 @@ public sealed class TvSeasonRankingTests
         Assert.Contains(progress.Reports,
             p => p.Phase == TvRankingProgressPhase.EvaluatingSeasons && p.TotalItems == inputs.Length);
 
+        // The page shows the phase number as "Phase n of total", so the workflow must never report a lower number later.
+        var phases = progress
+            .Reports
+            .Select(p => (int)p.Phase)
+            .ToArray();
+
+        Assert.Equal(phases.Order(), phases);
+
         Assert.Equal(shared[2], await stores.GetSeasonSnapshotAsync(run.RunId, 2, 2));
     }
 

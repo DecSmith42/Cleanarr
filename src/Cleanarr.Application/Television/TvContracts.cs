@@ -291,8 +291,9 @@ public enum TvRankingProgressPhase
     GatheringWatchActivity = 4,
     EnrichingMetadata = 5,
     EvaluatingAndScoring = 6,
-    SavingResults = 7,
-    EvaluatingSeasons = 8,
+    // The numbers are the order the workflow reports phases in; progress is in memory only, so they can be renumbered.
+    EvaluatingSeasons = 7,
+    SavingResults = 8,
 }
 
 public sealed record TvRankingProgress(
