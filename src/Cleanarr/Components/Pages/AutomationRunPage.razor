@@ -2,6 +2,7 @@
 @rendermode InteractiveServer
 @implements IDisposable
 @inject IAutomationQueryService QueryService
+@inject IAutomationRunControl RunControl
 @inject ILogger<AutomationRunPage> Logger
 
 <PageTitle>Automation run</PageTitle>
@@ -249,6 +250,8 @@
     private bool _notFound;
     private string? _error;
     private Guid _loadedRunId;
+    private bool _subscribed;
+    private bool _disposed;
 
     [Parameter]
     public Guid Id { get; set; }
@@ -322,8 +325,50 @@
             _ => string.Empty,
         };
 
+    protected override void OnInitialized()
+    {
+        // A run that was still Running when it loaded is read again when a run ends, so the page never stays stale.
+        if (RendererInfo.IsInteractive)
+        {
+            RunControl.Changed += OnRunControlChanged;
+            _subscribed = true;
+        }
+    }
+
+    private void OnRunControlChanged() =>
+        _ = InvokeAsync(async () =>
+        {
+            try
+            {
+                if (_disposed || _detail?.Run.Status != AutomationRunStatus.Running)
+                    return;
+
+                var requested = _loadedRunId;
+                var detail = await QueryService.GetRunAsync(requested, _lifetime.Token);
+
+                // Keeps what is shown when the run moved on or the read found nothing.
+                if (_disposed || detail is null || _loadedRunId != requested)
+                    return;
+
+                _detail = detail;
+                StateHasChanged();
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning("Could not refresh an automation run ({ExceptionType}).", ex.GetType().Name);
+            }
+        });
+
     public void Dispose()
     {
+        _disposed = true;
+
+        if (_subscribed)
+            RunControl.Changed -= OnRunControlChanged;
+
         _lifetime.Cancel();
         _lifetime.Dispose();
     }
