@@ -196,6 +196,9 @@ public sealed class SonarrSeasonSourceTests
             new[] { QueuePage(1, 1, """{"id":11,"seriesId":7,"episodeId":0}""") },
             new[] { QueuePage(1, 1, """{"id":11,"seriesId":7,"seasonNumber":-1}""") },
             new[] { QueuePage(1, 1, """{"id":11,"seriesId":0}""") },
+            // An item with no series could belong to any series, so it cannot be left out.
+            new[] { QueuePage(1, 1, """{"id":11}""") },
+            new[] { QueuePage(1, 1, """{"id":11,"seriesId":null}""") },
             new[] { QueuePage(1, 1, "null") },
             new[] { QueuePage(1, 1, """{"seriesId":7}""") },
             new[] { """{"page":1,"records":[]}""" },

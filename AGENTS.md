@@ -420,7 +420,7 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   `ITautulliClient.GetChildrenMetadataAsync`. `SonarrClient` reduces Sonarr's recycle-bin path to
   `RecycleBinConfigured` straight away; the path never leaves the client, and `SonarrMediaManagementSettings` must
   never gain a string member (a test enforces it). The queue read pages until it has every item and fails on any change
-  while paging. Released Sonarr reports one queue item per episode, with its episode and season; its development branch
+  while paging, or on an item with no series ID. Released Sonarr reports one queue item per episode, with its episode and season; its development branch
   reports one item per download with neither, so a caller must treat a queued season number, or an item with neither
   value, as queued too. History season and episode indexes read a missing, empty, negative, or unparsable value as
   null. Children metadata skips at most one show entry with no rating key and no type (Plex's "All episodes") and

@@ -143,7 +143,7 @@ public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
             {
                 if (record is null ||
                     !seen.Add(record.Id) ||
-                    record.SeriesId <= 0 ||
+                    record.SeriesId is not > 0 ||
                     record.EpisodeId <= 0 ||
                     record.SeasonNumber < 0)
                     throw new InvalidDataException("Sonarr returned an invalid or changing download queue item.");
