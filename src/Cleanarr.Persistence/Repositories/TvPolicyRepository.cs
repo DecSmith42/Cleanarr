@@ -1,4 +1,5 @@
 using Cleanarr.Application.Television;
+using Cleanarr.Domain.Television;
 
 namespace Cleanarr.Persistence.Repositories;
 
@@ -13,7 +14,9 @@ public sealed class TvPolicyRepository(IDbContextFactory<CleanarrDbContext> fact
         var entity = await db
             .Set<TvPolicyEntity>()
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(p => p.RuleWeights)
+            .Include(p => p.SeasonRuleWeights)
             .OrderByDescending(p => p.Version)
             .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -69,6 +72,23 @@ public sealed class TvPolicyRepository(IDbContextFactory<CleanarrDbContext> fact
                     IsEnabled = r.IsEnabled,
                 })
                 .ToList(),
+            EnableSeasonCandidates = policy.Season.EnableSeasonCandidates,
+            ProtectSpecialsFromSeasonCleanup = policy.Season.ProtectSpecialsFromSeasonCleanup,
+            SeasonEpisodePlaysNormalizationCap = policy.Season.SeasonEpisodePlaysNormalizationCap,
+            SeasonDistinctViewersNormalizationCap = policy.Season.SeasonDistinctViewersNormalizationCap,
+            SeasonStorageImpactNormalizationCapBytes = policy.Season.SeasonStorageImpactNormalizationCapBytes,
+            SeasonRuleWeights = policy
+                .Season
+                .RuleSettings
+                .Select((r, position) => new TvSeasonRuleWeightEntity
+                {
+                    RuleId = r.RuleId,
+                    DisplayName = r.DisplayName,
+                    Position = position,
+                    Weight = r.Weight,
+                    IsEnabled = r.IsEnabled,
+                })
+                .ToList(),
         };
 
         db.Add(entity);
@@ -106,5 +126,39 @@ public sealed class TvPolicyRepository(IDbContextFactory<CleanarrDbContext> fact
                 .OrderBy(r => r.Position)
                 .Select(r => new TvRuleSetting(r.RuleId, r.DisplayName, r.Weight, r.IsEnabled))
                 .ToList(),
+            Season = new()
+            {
+                EnableSeasonCandidates = entity.EnableSeasonCandidates,
+                ProtectSpecialsFromSeasonCleanup = entity.ProtectSpecialsFromSeasonCleanup,
+                SeasonEpisodePlaysNormalizationCap = entity.SeasonEpisodePlaysNormalizationCap,
+                SeasonDistinctViewersNormalizationCap = entity.SeasonDistinctViewersNormalizationCap,
+                SeasonStorageImpactNormalizationCapBytes = entity.SeasonStorageImpactNormalizationCapBytes,
+                RuleSettings = SeasonRuleSettings(entity.SeasonRuleWeights),
+            },
         };
+
+    /// <summary>
+    ///     Normalizes stored season rule rows per rule ID (README X7): the stored rows in their stored order, unknown IDs
+    ///     included so that validation fails closed, then each known season rule with no stored row, appended disabled
+    ///     with weight 1 and its default display name. Nothing is written back and the version is unchanged, so a
+    ///     version stored before season ranking existed loads with every season rule disabled.
+    /// </summary>
+    private static List<TvRuleSetting> SeasonRuleSettings(IEnumerable<TvSeasonRuleWeightEntity> stored)
+    {
+        var settings = stored
+            .OrderBy(r => r.Position)
+            .Select(r => new TvRuleSetting(r.RuleId, r.DisplayName, r.Weight, r.IsEnabled))
+            .ToList();
+
+        var storedIds = settings
+            .Select(s => s.RuleId)
+            .ToHashSet(StringComparer.Ordinal);
+
+        settings.AddRange(SeasonRuleIds
+            .All
+            .Where(id => !storedIds.Contains(id))
+            .Select(id => new TvRuleSetting(id, TvSeasonPolicySettings.DefaultDisplayNames[id], 1, false)));
+
+        return settings;
+    }
 }

@@ -35,6 +35,29 @@ internal static class TvEntityConfigurations
             .Property(w => w.DisplayName)
             .HasMaxLength(200);
 
+        policy
+            .HasMany(p => p.SeasonRuleWeights)
+            .WithOne()
+            .HasForeignKey(w => w.PolicyVersion)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        var seasonWeight = model.Entity<TvSeasonRuleWeightEntity>();
+        seasonWeight.ToTable("TvSeasonRuleWeights");
+
+        seasonWeight.HasKey(w => new
+        {
+            w.PolicyVersion,
+            w.RuleId,
+        });
+
+        seasonWeight
+            .Property(w => w.RuleId)
+            .HasMaxLength(100);
+
+        seasonWeight
+            .Property(w => w.DisplayName)
+            .HasMaxLength(200);
+
         var protection = model.Entity<TvProtectionEntity>();
         protection.ToTable("TvProtections");
         protection.HasKey(p => p.Id);
@@ -250,6 +273,8 @@ internal static class TvEntityConfigurations
             .Property(t => t.Source)
             .HasMaxLength(100);
 
+        ConfigureSeasonSnapshots(model);
+
         var mapping = model.Entity<TvIdentityMappingEntity>();
         mapping.ToTable("TvIdentityMappings");
 
@@ -320,5 +345,153 @@ internal static class TvEntityConfigurations
         company
             .Property(c => c.Name)
             .HasMaxLength(500);
+    }
+
+    /// <summary>
+    ///     Season rows (design 06 section 8.3) belong to their series snapshot and go with it. No column holds a path
+    ///     or a title.
+    /// </summary>
+    private static void ConfigureSeasonSnapshots(ModelBuilder model)
+    {
+        var season = model.Entity<TvSeasonSnapshotEntity>();
+        season.ToTable("TvSeasonSnapshots");
+
+        season.HasKey(s => new
+        {
+            s.RunId,
+            s.SonarrId,
+            s.SeasonNumber,
+        });
+
+        season
+            .Property(s => s.SonarrId)
+            .ValueGeneratedNever();
+
+        season
+            .Property(s => s.SeasonNumber)
+            .ValueGeneratedNever();
+
+        season
+            .HasOne<TvSnapshotEntity>()
+            .WithMany()
+            .HasForeignKey(s => new
+            {
+                s.RunId,
+                s.SonarrId,
+            })
+            .OnDelete(DeleteBehavior.Cascade);
+
+        season
+            .HasMany(s => s.Findings)
+            .WithOne()
+            .HasForeignKey(f => new
+            {
+                f.RunId,
+                f.SonarrId,
+                f.SeasonNumber,
+            })
+            .OnDelete(DeleteBehavior.Cascade);
+
+        season
+            .HasMany(s => s.Contributions)
+            .WithOne()
+            .HasForeignKey(c => new
+            {
+                c.RunId,
+                c.SonarrId,
+                c.SeasonNumber,
+            })
+            .OnDelete(DeleteBehavior.Cascade);
+
+        season
+            .HasMany(s => s.Files)
+            .WithOne()
+            .HasForeignKey(f => new
+            {
+                f.RunId,
+                f.SonarrId,
+                f.SeasonNumber,
+            })
+            .OnDelete(DeleteBehavior.Cascade);
+
+        season
+            .HasMany(s => s.Episodes)
+            .WithOne()
+            .HasForeignKey(e => new
+            {
+                e.RunId,
+                e.SonarrId,
+                e.SeasonNumber,
+            })
+            .OnDelete(DeleteBehavior.Cascade);
+
+        var finding = model.Entity<TvSeasonSnapshotFindingEntity>();
+        finding.ToTable("TvSeasonSnapshotFindings");
+
+        finding.HasKey(f => new
+        {
+            f.RunId,
+            f.SonarrId,
+            f.SeasonNumber,
+            f.Stage,
+            f.Position,
+        });
+
+        finding
+            .Property(f => f.Stage)
+            .HasMaxLength(30);
+
+        finding
+            .Property(f => f.Code)
+            .HasMaxLength(100);
+
+        var contribution = model.Entity<TvSeasonSnapshotContributionEntity>();
+        contribution.ToTable("TvSeasonSnapshotContributions");
+
+        contribution.HasKey(c => new
+        {
+            c.RunId,
+            c.SonarrId,
+            c.SeasonNumber,
+            c.Position,
+        });
+
+        contribution
+            .Property(c => c.RuleId)
+            .HasMaxLength(100);
+
+        contribution
+            .Property(c => c.DisplayName)
+            .HasMaxLength(200);
+
+        var file = model.Entity<TvSeasonSnapshotFileEntity>();
+        file.ToTable("TvSeasonSnapshotFiles");
+
+        file.HasKey(f => new
+        {
+            f.RunId,
+            f.SonarrId,
+            f.SeasonNumber,
+            f.EpisodeFileId,
+        });
+
+        file
+            .Property(f => f.EpisodeFileId)
+            .ValueGeneratedNever();
+
+        var episode = model.Entity<TvSeasonSnapshotEpisodeEntity>();
+        episode.ToTable("TvSeasonSnapshotEpisodes");
+
+        episode.HasKey(e => new
+        {
+            e.RunId,
+            e.SonarrId,
+            e.SeasonNumber,
+            e.EpisodeId,
+        });
+
+        episode
+            .Property(e => e.EpisodeId)
+            .ValueGeneratedNever();
     }
 }

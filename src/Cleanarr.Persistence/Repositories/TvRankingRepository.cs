@@ -39,14 +39,23 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
         CancellationToken cancellationToken = default) =>
         CompleteRunAsync(run, snapshots, null, cancellationToken);
 
+    public Task CompleteRunAsync(
+        RankingRunRecord run,
+        IReadOnlyList<TvRankingItem> snapshots,
+        IReadOnlyDictionary<int, StorageAllocation>? allocations,
+        CancellationToken cancellationToken = default) =>
+        CompleteRunAsync(run, snapshots, allocations, [], cancellationToken);
+
     public async Task CompleteRunAsync(
         RankingRunRecord run,
         IReadOnlyList<TvRankingItem> snapshots,
         IReadOnlyDictionary<int, StorageAllocation>? allocations,
+        IReadOnlyList<TvSeasonRankingItem> seasons,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(run);
         ArgumentNullException.ThrowIfNull(snapshots);
+        ArgumentNullException.ThrowIfNull(seasons);
         ValidateTerminalRun(run, RankingRunStatus.Completed);
 
         if (snapshots.Any(s => s.SonarrId <= 0 || s.PolicyVersion != run.PolicyVersion))
@@ -66,6 +75,12 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
                     .Select(s => s.SonarrId)
                     .ToArray(),
                 nameof(allocations));
+
+        ValidateSeasons(run,
+            snapshots
+                .Select(s => s.SonarrId)
+                .ToHashSet(),
+            seasons);
 
         await using var db = await factory
             .CreateDbContextAsync(cancellationToken)
@@ -101,6 +116,8 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
                     VolumeName = volumeName,
                 };
             }));
+
+        db.AddRange(seasons.Select((s, position) => ToEntity(run.RunId, s, position)));
 
         await db
             .SaveChangesAsync(cancellationToken)
@@ -187,6 +204,60 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
         return rows.ToDictionary(a => a.SonarrId, a => StorageAllocationCodes.Read(a.Code, a.VolumeName));
     }
 
+    public Task<IReadOnlyList<TvSeasonRankingItem>> GetSeasonSnapshotsAsync(
+        Guid runId,
+        CancellationToken cancellationToken = default) =>
+        GetCompletedSeasonsAsync(runId, null, cancellationToken);
+
+    public async Task<TvSeasonRankingItem?> GetSeasonSnapshotAsync(
+        Guid runId,
+        int sonarrId,
+        int seasonNumber,
+        CancellationToken cancellationToken = default) =>
+        (await GetCompletedSeasonsAsync(runId, (sonarrId, seasonNumber), cancellationToken)
+            .ConfigureAwait(false)).SingleOrDefault();
+
+    private async Task<IReadOnlyList<TvSeasonRankingItem>> GetCompletedSeasonsAsync(
+        Guid runId,
+        (int SonarrId, int SeasonNumber)? key,
+        CancellationToken cancellationToken)
+    {
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!await db
+                .Set<TvRunEntity>()
+                .AnyAsync(r => r.Id == runId && r.Status == nameof(RankingRunStatus.Completed), cancellationToken)
+                .ConfigureAwait(false))
+            return [];
+
+        var query = db
+            .Set<TvSeasonSnapshotEntity>()
+            .AsNoTracking()
+            .AsSplitQuery()
+            .Where(s => s.RunId == runId);
+
+        if (key is { } season)
+        {
+            var (sonarrId, seasonNumber) = season;
+            query = query.Where(s => s.SonarrId == sonarrId && s.SeasonNumber == seasonNumber);
+        }
+
+        var entities = await query
+            .Include(s => s.Findings)
+            .Include(s => s.Contributions)
+            .Include(s => s.Files)
+            .Include(s => s.Episodes)
+            .OrderBy(s => s.Position)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return entities
+            .Select(ToSeasonItem)
+            .ToList();
+    }
+
     private async Task<IReadOnlyList<TvRankingItem>> GetCompletedSnapshotsAsync(
         Guid runId,
         int? sonarrId,
@@ -260,6 +331,7 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
                 RecommendationItemCount = entity.RecommendationItemCount,
                 RecommendationTotalReclaimedBytes = entity.RecommendationTotalReclaimedBytes,
                 StorageLayoutFingerprint = entity.StorageLayoutFingerprint,
+                SeasonDiagnostics = SeasonDiagnostics(entity),
                 Failures = entity
                     .Failures
                     .OrderBy(f => f.Position)
@@ -272,6 +344,64 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
                     })
                     .ToList(),
             };
+    }
+
+    /// <summary>The stored season diagnostics, or null unless all four counts are stored.</summary>
+    private static TvSeasonDiagnostics? SeasonDiagnostics(TvRunEntity entity) =>
+        entity is
+        {
+            DiagSeasonsNumberingOnly: { } numberingOnly,
+            DiagSeasonsSharedFileOnly: { } sharedFileOnly,
+            DiagBytesSingleSeasonOrDaily: { } singleSeasonOrDailyBytes,
+            DiagSeasonsPlaysInOneEpisode: { } playsInOneEpisode,
+        }
+            ? new(numberingOnly, sharedFileOnly, singleSeasonOrDailyBytes, playsInOneEpisode)
+            : null;
+
+    /// <summary>
+    ///     Checks season rows before anything is written: each belongs to a series snapshot of the same call, has a
+    ///     nonnegative season number and the run's policy version, occurs once per (Sonarr ID, season number), and lists
+    ///     each episode file and episode once.
+    /// </summary>
+    private static void ValidateSeasons(
+        RankingRunRecord run,
+        IReadOnlySet<int> seriesIds,
+        IReadOnlyList<TvSeasonRankingItem> seasons)
+    {
+        if (seasons.Any(s => s is null))
+            throw new ArgumentException("TV season rows cannot be null.", nameof(seasons));
+
+        if (seasons.Any(s => !seriesIds.Contains(s.SonarrId)))
+            throw new ArgumentException("Every TV season row needs a series snapshot in the same run.",
+                nameof(seasons));
+
+        if (seasons.Any(s => s.SeasonNumber < 0 || s.PolicyVersion != run.PolicyVersion))
+            throw new ArgumentException(
+                "TV season rows require a nonnegative season number and the run's policy version.",
+                nameof(seasons));
+
+        if (seasons
+                .Select(s => (s.SonarrId, s.SeasonNumber))
+                .Distinct()
+                .Count() !=
+            seasons.Count)
+            throw new ArgumentException("A TV run can contain only one row per series season.", nameof(seasons));
+
+        if (seasons.Any(s => s.Files is null ||
+                             s.Episodes is null ||
+                             s
+                                 .Files
+                                 .Select(f => f.EpisodeFileId)
+                                 .Distinct()
+                                 .Count() !=
+                             s.Files.Count ||
+                             s
+                                 .Episodes
+                                 .Select(e => e.EpisodeId)
+                                 .Distinct()
+                                 .Count() !=
+                             s.Episodes.Count))
+            throw new ArgumentException("A TV season row lists each episode file and episode once.", nameof(seasons));
     }
 
     private static void ValidateTerminalRun(RankingRunRecord run, RankingRunStatus status)
@@ -314,6 +444,10 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
         entity.StorageAsOfUtc = run.StorageAsOfUtc;
         entity.RecommendationItemCount = run.RecommendationItemCount;
         entity.RecommendationTotalReclaimedBytes = run.RecommendationTotalReclaimedBytes;
+        entity.DiagSeasonsNumberingOnly = run.SeasonDiagnostics?.SeasonsNumberingOnly;
+        entity.DiagSeasonsSharedFileOnly = run.SeasonDiagnostics?.SeasonsSharedFileOnly;
+        entity.DiagBytesSingleSeasonOrDaily = run.SeasonDiagnostics?.BytesSingleSeasonOrDaily;
+        entity.DiagSeasonsPlaysInOneEpisode = run.SeasonDiagnostics?.SeasonsPlaysInOneEpisode;
 
         entity.Failures = run
             .Failures
@@ -426,6 +560,147 @@ public sealed class TvRankingRepository(IDbContextFactory<CleanarrDbContext> fac
                 });
         }
     }
+
+    private static TvSeasonSnapshotEntity ToEntity(Guid runId, TvSeasonRankingItem item, int position)
+    {
+        var entity = new TvSeasonSnapshotEntity
+        {
+            RunId = runId,
+            SonarrId = item.SonarrId,
+            SeasonNumber = item.SeasonNumber,
+            SeriesTvdbId = item.SeriesTvdbId,
+            Position = position,
+            StoredFileCount = item.StoredFileCount,
+            StoredEpisodeCount = item.StoredEpisodeCount,
+            StoredBytes = item.StoredBytes,
+            LatestAiredUtc = item.LatestAiredUtc,
+            LatestAddedUtc = item.LatestAddedUtc,
+            EpisodePlays = item.EpisodePlays,
+            DistinctViewers = item.DistinctViewers,
+            LastWatchedUtc = item.LastWatchedUtc,
+            WatchWindowStartUtc = item.WatchWindowStartUtc,
+            PolicyVersion = item.PolicyVersion,
+            EvaluatedUtc = item.EvaluatedUtc,
+            IsEligible = item.IsEligible,
+            IsProtected = item.IsProtected,
+            TotalScore = item.TotalScore,
+            Contributions = item
+                .Contributions
+                .Select((c, index) => new TvSeasonSnapshotContributionEntity
+                {
+                    RunId = runId,
+                    SonarrId = item.SonarrId,
+                    SeasonNumber = item.SeasonNumber,
+                    Position = index,
+                    RuleId = c.RuleId,
+                    DisplayName = c.DisplayName,
+                    NormalizedValue = c.NormalizedValue,
+                    Weight = c.Weight,
+                    WeightedValue = c.WeightedValue,
+                    Explanation = c.Explanation,
+                })
+                .ToList(),
+            Files = item
+                .Files
+                .Select(f => new TvSeasonSnapshotFileEntity
+                {
+                    RunId = runId,
+                    SonarrId = item.SonarrId,
+                    SeasonNumber = item.SeasonNumber,
+                    EpisodeFileId = f.EpisodeFileId,
+                    SizeBytes = f.SizeBytes,
+                })
+                .ToList(),
+            Episodes = item
+                .Episodes
+                .Select(e => new TvSeasonSnapshotEpisodeEntity
+                {
+                    RunId = runId,
+                    SonarrId = item.SonarrId,
+                    SeasonNumber = item.SeasonNumber,
+                    EpisodeId = e.EpisodeId,
+                    EpisodeFileId = e.EpisodeFileId,
+                })
+                .ToList(),
+        };
+
+        AddFindings("Eligibility", item.EligibilityFindings);
+        AddFindings("Protection", item.ProtectionFindings);
+        AddFindings("Scoring", item.ScoringFindings);
+
+        return entity;
+
+        void AddFindings(string stage, IReadOnlyList<TvFinding> findings)
+        {
+            entity.Findings.AddRange(findings.Select((f, index) => new TvSeasonSnapshotFindingEntity
+            {
+                RunId = runId,
+                SonarrId = item.SonarrId,
+                SeasonNumber = item.SeasonNumber,
+                Stage = stage,
+                Position = index,
+                Code = f.Code,
+                Message = f.Message,
+            }));
+        }
+    }
+
+    /// <summary>
+    ///     Rebuilds a season row. Files and episodes have no stored position and come back in ID order, the order the
+    ///     ranking writes them in.
+    /// </summary>
+    private static TvSeasonRankingItem ToSeasonItem(TvSeasonSnapshotEntity entity) =>
+        new()
+        {
+            SonarrId = entity.SonarrId,
+            SeriesTvdbId = entity.SeriesTvdbId,
+            SeasonNumber = entity.SeasonNumber,
+            StoredFileCount = entity.StoredFileCount,
+            StoredEpisodeCount = entity.StoredEpisodeCount,
+            StoredBytes = entity.StoredBytes,
+            LatestAiredUtc = entity.LatestAiredUtc,
+            LatestAddedUtc = entity.LatestAddedUtc,
+            EpisodePlays = entity.EpisodePlays,
+            DistinctViewers = entity.DistinctViewers,
+            LastWatchedUtc = entity.LastWatchedUtc,
+            WatchWindowStartUtc = entity.WatchWindowStartUtc,
+            PolicyVersion = entity.PolicyVersion,
+            EvaluatedUtc = entity.EvaluatedUtc,
+            IsEligible = entity.IsEligible,
+            IsProtected = entity.IsProtected,
+            TotalScore = entity.TotalScore,
+            EligibilityFindings = SeasonFindings(entity, "Eligibility"),
+            ProtectionFindings = SeasonFindings(entity, "Protection"),
+            ScoringFindings = SeasonFindings(entity, "Scoring"),
+            Contributions = entity
+                .Contributions
+                .OrderBy(c => c.Position)
+                .Select(c => new TvScoreContribution(c.RuleId,
+                    c.DisplayName,
+                    c.NormalizedValue,
+                    c.Weight,
+                    c.WeightedValue,
+                    c.Explanation))
+                .ToList(),
+            Files = entity
+                .Files
+                .OrderBy(f => f.EpisodeFileId)
+                .Select(f => new TvSeasonFile(f.EpisodeFileId, f.SizeBytes))
+                .ToList(),
+            Episodes = entity
+                .Episodes
+                .OrderBy(e => e.EpisodeId)
+                .Select(e => new TvSeasonEpisode(e.EpisodeId, e.EpisodeFileId))
+                .ToList(),
+        };
+
+    private static IReadOnlyList<TvFinding> SeasonFindings(TvSeasonSnapshotEntity entity, string stage) =>
+        entity
+            .Findings
+            .Where(f => f.Stage == stage)
+            .OrderBy(f => f.Position)
+            .Select(f => new TvFinding(f.Code, f.Message))
+            .ToList();
 
     /// <summary>
     ///     Rebuilds the stored Seerr request summary. A missing or inconsistent count, latest date, or "Seerr" timestamp

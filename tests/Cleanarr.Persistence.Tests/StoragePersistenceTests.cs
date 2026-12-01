@@ -426,6 +426,7 @@ public sealed class StoragePersistenceTests : IDisposable
         var tvRun = Guid.NewGuid();
         string[] tables = ["RankingRuns", "RankingSnapshots", "TvRuns", "TvSnapshots"];
         Dictionary<string, List<string>> before;
+        Dictionary<string, List<string>> beforeColumns = [];
 
         await using (var db = new CleanarrDbContext(options))
         {
@@ -469,16 +470,20 @@ public sealed class StoragePersistenceTests : IDisposable
             before = [];
 
             foreach (var table in tables)
-                before[table] = await RowsAsync(connection, table, await ColumnsAsync(connection, table));
+            {
+                beforeColumns[table] = await ColumnsAsync(connection, table);
+                before[table] = await RowsAsync(connection, table, beforeColumns[table]);
+            }
         }
 
         await using (var db = new CleanarrDbContext(options))
             await db.Database.MigrateAsync();
 
+        // Later migrations may add columns to these tables; every value that existed before must be unchanged.
         foreach (var table in tables)
         {
             Assert.Single(before[table]);
-            Assert.Equal(before[table], await RowsAsync(connection, table, await OldColumnsAsync(connection, table)));
+            Assert.Equal(before[table], await RowsAsync(connection, table, beforeColumns[table]));
         }
 
         await using (var db = new CleanarrDbContext(options))
@@ -664,11 +669,6 @@ public sealed class StoragePersistenceTests : IDisposable
         .ToList();
 
     /// <summary>The columns that existed before the migration: every column except the new fingerprint.</summary>
-    private static async Task<List<string>> OldColumnsAsync(SqliteConnection connection, string table) =>
-        (await ColumnsAsync(connection, table))
-        .Where(name => name != "StorageLayoutFingerprint")
-        .ToList();
-
     private static async Task<List<string>> RowsAsync(SqliteConnection connection, string table, List<string> columns)
     {
         await using var command = connection.CreateCommand();
