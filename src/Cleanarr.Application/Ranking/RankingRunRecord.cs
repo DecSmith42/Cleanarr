@@ -93,8 +93,8 @@ public sealed record RankingRunRecord
     public string? StorageLayoutFingerprint { get; init; }
 
     /// <summary>
-    ///     TV only: the season diagnostic counts of design 06 section 14. Null for movie runs and for TV runs that ranked
-    ///     no seasons.
+    ///     TV only: the season diagnostic counts of design 06 section 14. Null for movie runs and for TV runs made with
+    ///     season candidates off; an empty library with them on stores zero counts.
     /// </summary>
     public Television.TvSeasonDiagnostics? SeasonDiagnostics { get; init; }
 
