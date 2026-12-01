@@ -236,6 +236,15 @@ public sealed class TvStorageRecommendationWorkflow(
         if (snapshots.Count == 0)
             return PerVolume([], []);
 
+        var rules = await protections
+            .GetActiveAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        // Checked before measuring, so an outdated ranking never waits for every volume, and again after it, because
+        // the freshness thresholds move with the clock.
+        if (GetLibraryReason(snapshots, policy, rules, clock.UtcNow) is { } earlyReason)
+            return Unavailable(earlyReason);
+
         var set = measurements ??
                   await volumeMeasurements
                       .MeasureAsync(cancellationToken)
@@ -244,18 +253,8 @@ public sealed class TvStorageRecommendationWorkflow(
         // Read after measuring, so a measurement taken during this call is never future-dated against it.
         var now = clock.UtcNow;
 
-        if (snapshots.Any(s => s.PolicyVersion != policy.PolicyVersion))
-            return Unavailable("TV policy changed; refresh TV ranking before previewing recommendations.");
-
-        if (snapshots.Any(s => s.CanRecommend && !SourcesAreFresh(s, policy, now)))
-            return Unavailable("TV ranking source data is stale or future-dated; refresh TV ranking.");
-
-        var rules = await protections
-            .GetActiveAsync(cancellationToken)
-            .ConfigureAwait(false);
-
-        if (rules.Any(r => r.UpdatedUtc > snapshots.Min(s => s.EvaluatedUtc)))
-            return Unavailable("TV protections changed; refresh TV ranking before previewing recommendations.");
+        if (GetLibraryReason(snapshots, policy, rules, now) is { } reason)
+            return Unavailable(reason);
 
         // Design 06's changed-series exclusion (06-D17) belongs here, before grouping: it only removes candidates.
         var candidates = snapshots
@@ -297,6 +296,24 @@ public sealed class TvStorageRecommendationWorkflow(
                                                }),
             ],
             [.. plan.Unallocated.Select(item => new TvUnallocatedSeries(item.Item.SonarrId, item.Code))]);
+    }
+
+    /// <summary>The library-level checks of the volume branch, the same as the single-path preview's.</summary>
+    private static string? GetLibraryReason(
+        IReadOnlyList<TvRankingItem> snapshots,
+        TvPolicySettings policy,
+        IReadOnlyList<TvProtectionRule> rules,
+        DateTimeOffset now)
+    {
+        if (snapshots.Any(s => s.PolicyVersion != policy.PolicyVersion))
+            return "TV policy changed; refresh TV ranking before previewing recommendations.";
+
+        if (snapshots.Any(s => s.CanRecommend && !SourcesAreFresh(s, policy, now)))
+            return "TV ranking source data is stale or future-dated; refresh TV ranking.";
+
+        return rules.Any(r => r.UpdatedUtc > snapshots.Min(s => s.EvaluatedUtc))
+            ? "TV protections changed; refresh TV ranking before previewing recommendations."
+            : null;
     }
 
     private static TvVolumeGroupRecommendation SelectGroup(

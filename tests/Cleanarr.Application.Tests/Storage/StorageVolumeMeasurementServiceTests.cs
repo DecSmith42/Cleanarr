@@ -290,6 +290,41 @@ public sealed class StorageVolumeMeasurementServiceTests
     }
 
     [Fact]
+    public async Task MeasureAsync_ConcurrentCallers_ShareOneCallPerVolume()
+    {
+        var source = new FakeVolumeSource();
+        source.Volumes[DiskA] = new(100, 1_000);
+        using var gate = new ManualResetEventSlim(false);
+        source.Gates[DiskA] = gate;
+
+        var service = Service(VolumeModeLayouts.Named(TimeSpan.FromSeconds(30), "disk_a"), source);
+
+        Task<StorageVolumeMeasurementSet> first;
+        Task<StorageVolumeMeasurementSet> second;
+
+        try
+        {
+            // Two pages loading at once, both while the volume's only call is still running.
+            first = service.MeasureAsync();
+            second = service.MeasureAsync();
+
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+
+            while (source.CallsTo(DiskA) == 0 && DateTime.UtcNow < deadline)
+                await Task.Delay(TimeSpan.FromMilliseconds(10));
+        }
+        finally
+        {
+            gate.Set();
+        }
+
+        var sets = await Task.WhenAll(first, second);
+
+        Assert.All(sets, set => Assert.Equal(StorageVolumeStatus.Available, Assert.Single(set.Volumes).Status));
+        Assert.Equal(1, source.CallsTo(DiskA));
+    }
+
+    [Fact]
     public async Task MeasureAsync_WhenTheCallerIsAlreadyCancelled_ThrowsWithoutMeasuring()
     {
         var source = new FakeVolumeSource();

@@ -1269,8 +1269,13 @@ As shipped in PR 4:
   `RankingOutdated`, snapshots that do not all share one run.
 - **Clock.** The workflows and runs read the clock after taking the measurement set, so a volume measured during the
   call is never future-dated against it.
-- **Hung volumes.** While a timed-out call is still blocked, that volume reports `TimedOut` again without starting
-  another call, so at most one blocked thread exists per volume, and the abandonment is logged once.
+- **Hung volumes.** At most one call per volume runs at a time: concurrent callers wait on the same call. While a
+  timed-out call is still blocked, that volume reports `TimedOut` again without starting another call, so at most one
+  blocked thread exists per volume, and the abandonment is logged once. Both workflows run their library-level checks
+  before measuring, and again after, so an outdated ranking never waits for every volume.
+- **Identity reads.** `GetVolumeIdentity` (PR 1) reads `/proc/self/mountinfo` once per volume, not once per set as
+  section 6.3 says. A mount change between two reads in one set could keep two paths on one filesystem from merging for
+  that set. This is left as it is.
 - **Volume rows.** Each member of a group records the count and bytes of the group's selection allocated to that member
   (section 8.7 left this open), so rows add up without double counting. `GroupName` is null for a volume that was not
   available. The stored status and category codes are fixed (`StorageVolumeCodes`), and an unreadable one reads back as

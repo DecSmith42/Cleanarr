@@ -209,6 +209,11 @@ public sealed class StorageRecommendationWorkflow(
             .GetActiveRulesAsync(cancellationToken)
             .ConfigureAwait(false);
 
+        // Checked before measuring, so an outdated ranking never waits for every volume, and again after it, because
+        // the freshness threshold moves with the clock.
+        if (GetOutdatedRankingReason(snapshots, policy, rules, clock.UtcNow) is { } earlyReason)
+            return StorageRecommendationOutcome.RankingOutdated(earlyReason);
+
         var allocations = await snapshotStore
             .GetAllocationsAsync(runId, cancellationToken)
             .ConfigureAwait(false);

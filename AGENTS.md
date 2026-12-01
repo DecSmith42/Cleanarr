@@ -164,8 +164,8 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   identity failure cannot fail them.
 - In volume mode `StorageVolumeMeasurementService` takes a measurement set: each configured volume once, in name
   order, on the thread pool with `Storage:MeasurementTimeout` (10 seconds by default). A timeout is `Failed` with
-  `TimedOut`; while the abandoned call is still blocked, that volume reports `TimedOut` again without another call, so
-  at most one blocked thread exists per volume. Not ready is `Unavailable`, a classified exception `Failed`, a
+  `TimedOut`. Concurrent callers share the one running call per volume; while an abandoned call is still blocked,
+  that volume reports `TimedOut` again without another call, so at most one blocked thread exists per volume. Not ready is `Unavailable`, a classified exception `Failed`, a
   future-dated measurement or more free than total bytes `Invalid`, and, with more than one volume configured, a null
   identity `IdentityUnknown`. `StorageVolumeMeasurementSet` groups the available volumes by identity; a group is
   named by its members joined with ` + ` and takes its first member's figures, and groups with equal free and total

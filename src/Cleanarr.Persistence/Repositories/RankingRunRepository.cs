@@ -87,6 +87,10 @@ public sealed class RankingRunRepository(CleanarrDbContext db) : IRankingRunStor
         ArgumentNullException.ThrowIfNull(failures);
         ArgumentNullException.ThrowIfNull(volumeMeasurements);
 
+        // Check the run exists before tracking anything, so a missing run leaves no orphan rows in the context.
+        await GetRequiredAsync(runId, cancellationToken)
+            .ConfigureAwait(false);
+
         // The volume rows are added to the same context, so one SaveChanges writes them with the completion.
         db.Set<RankingRunVolumeMeasurementEntity>().AddRange(volumeMeasurements.Select(m => new RankingRunVolumeMeasurementEntity
         {

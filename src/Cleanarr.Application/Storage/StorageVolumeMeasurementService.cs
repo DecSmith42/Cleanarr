@@ -19,9 +19,10 @@ public interface IStorageVolumeMeasurementService
 ///         <item>
 ///             Each measurement runs on the thread pool with the layout's per-volume timeout, so a hung network mount
 ///             cannot hang a page or a run. A timed-out volume is <see cref="StorageVolumeStatus.Failed" /> with
-///             <see cref="StorageVolumeFailureCategory.TimedOut" />. The abandoned call may stay blocked in the kernel; while
-///             it is, that volume is reported as timed out again without starting another call, so at most one blocked
-///             call exists per volume, and the abandonment is logged once.
+///             <see cref="StorageVolumeFailureCategory.TimedOut" />. At most one call per volume runs at a time:
+///             concurrent callers, such as two pages loading at once, wait on the same call. A call that timed out may
+///             stay blocked in the kernel; while it is, that volume is reported as timed out again without starting
+///             another call, and the abandonment is logged once.
 ///         </item>
 ///         <item>
 ///             A classified exception is <see cref="StorageVolumeStatus.Failed" />, a volume that is not ready is
@@ -41,7 +42,7 @@ public sealed class StorageVolumeMeasurementService(
     ILogger<StorageVolumeMeasurementService> logger
 ) : IStorageVolumeMeasurementService
 {
-    private readonly ConcurrentDictionary<StorageVolumeName, Task> _abandoned = new();
+    private readonly ConcurrentDictionary<StorageVolumeName, Lazy<InFlightMeasurement>> _inFlight = new();
     private readonly StorageVolumeMeasurer _measurer = new(volumes, clock);
 
     public async Task<StorageVolumeMeasurementSet> MeasureAsync(CancellationToken cancellationToken = default)
@@ -83,44 +84,43 @@ public sealed class StorageVolumeMeasurementService(
         StorageVolume volume,
         CancellationToken cancellationToken)
     {
+        var (entry, flight) = Join(volume);
+
         // A call abandoned by an earlier timeout that is still blocked: report it again rather than pile up threads.
-        if (_abandoned.TryGetValue(volume.Name, out var pending))
-        {
-            if (!pending.IsCompleted)
-                return Withheld(volume.Name, StorageVolumeStatus.Failed, StorageVolumeFailureCategory.TimedOut);
-
-            _abandoned.TryRemove(new(volume.Name, pending));
-        }
-
-        var measurement = Task.Run(() => _measurer.Measure(volume.Path), CancellationToken.None);
+        if (flight.IsAbandoned)
+            return Withheld(volume.Name, StorageVolumeStatus.Failed, StorageVolumeFailureCategory.TimedOut);
 
         StorageVolumeMeasurement result;
 
         try
         {
-            result = await measurement
+            result = await flight
+                .Task
                 .WaitAsync(layout.MeasurementTimeout, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
-            // A call that finished just as the wait expired is not blocked, so only an unfinished one is remembered.
-            if (!measurement.IsCompleted)
-                Abandon(volume.Name, measurement);
+            // A call that finished just as the wait expired is not blocked, so only an unfinished one stays abandoned.
+            if (!flight.Task.IsCompleted && flight.Abandon())
+                logger.LogWarning("Storage volume {Volume} did not respond; its measurement call was abandoned.",
+                    volume.Name.Value);
 
             return Withheld(volume.Name, StorageVolumeStatus.Failed, StorageVolumeFailureCategory.TimedOut);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            if (!measurement.IsCompleted)
-                Abandon(volume.Name, measurement);
-
+            // The call keeps running for any other caller; a later call that finds it finished starts afresh.
             throw;
         }
         catch (Exception ex) when (StorageMeasurementFailure.IsMeasurementFailure(ex))
         {
+            _inFlight.TryRemove(new(volume.Name, entry));
+
             return Withheld(volume.Name, StorageVolumeStatus.Failed, StorageVolumeFailures.Categorize(ex));
         }
+
+        _inFlight.TryRemove(new(volume.Name, entry));
 
         if (result.Space is not { } space)
             return Withheld(volume.Name, StorageVolumeStatus.Unavailable, StorageVolumeFailureCategory.NotReady);
@@ -147,16 +147,47 @@ public sealed class StorageVolumeMeasurementService(
         };
     }
 
-    private void Abandon(StorageVolumeName name, Task measurement)
+    /// <summary>
+    ///     Returns the volume's running call, starting one when there is none. A call that already finished is never
+    ///     reused, so every measurement set gets a fresh reading. The <see cref="Lazy{T}" /> makes sure only the winning
+    ///     entry starts a call when callers race.
+    /// </summary>
+    private (Lazy<InFlightMeasurement> Entry, InFlightMeasurement Flight) Join(StorageVolume volume)
     {
-        _abandoned[name] = measurement;
-        logger.LogWarning("Storage volume {Volume} did not respond; its measurement call was abandoned.", name.Value);
+        while (true)
+        {
+            var started = false;
 
-        // Observe the eventual outcome so an abandoned call's exception is never unobserved.
-        _ = measurement.ContinueWith(static task => _ = task.Exception,
+            var entry = _inFlight.GetOrAdd(volume.Name,
+                _ => new Lazy<InFlightMeasurement>(() =>
+                    {
+                        started = true;
+
+                        return Start(volume.Path);
+                    },
+                    LazyThreadSafetyMode.ExecutionAndPublication));
+
+            var flight = entry.Value;
+
+            // A call this caller just started is always used, even when it finished at once.
+            if (started || !flight.Task.IsCompleted)
+                return (entry, flight);
+
+            _inFlight.TryRemove(new(volume.Name, entry));
+        }
+    }
+
+    private InFlightMeasurement Start(string path)
+    {
+        var task = Task.Run(() => _measurer.Measure(path), CancellationToken.None);
+
+        // Observe the eventual outcome so a call nobody awaits any more never leaves an unobserved exception.
+        _ = task.ContinueWith(static completed => _ = completed.Exception,
             CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
+
+        return new(task);
     }
 
     private static StorageVolumeMeasurementEntry Withheld(
@@ -169,6 +200,21 @@ public sealed class StorageVolumeMeasurementService(
             Status = status,
             FailureCategory = category,
         };
+
+    /// <summary>One running measurement call, shared by every caller that measures the volume while it runs.</summary>
+    private sealed class InFlightMeasurement(Task<StorageVolumeMeasurement> task)
+    {
+        private int _abandoned;
+
+        public Task<StorageVolumeMeasurement> Task { get; } = task;
+
+        /// <summary>True once a caller's wait timed out while the call was still running.</summary>
+        public bool IsAbandoned => Volatile.Read(ref _abandoned) == 1;
+
+        /// <summary>Marks the call abandoned; true only for the first caller to do so.</summary>
+        public bool Abandon() =>
+            Interlocked.Exchange(ref _abandoned, 1) == 0;
+    }
 }
 
 /// <summary>
