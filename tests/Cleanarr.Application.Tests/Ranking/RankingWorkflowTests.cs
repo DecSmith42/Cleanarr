@@ -503,14 +503,13 @@ public sealed class RankingWorkflowTests
     }
 
     /// <summary>
-    ///     disk_c is Sonarr only but shares a filesystem with disk_a, whose group is stale for movies. The brief for the
-    ///     run records says a volume the library does not map takes its status from the set, so disk_c should read as
-    ///     available with no failure. <c>StorageVolumeRunRecords.Build</c> takes the plan entry for every member of a
-    ///     planned group instead, so disk_c is recorded as stale with an Informational failure.
+    ///     disk_c is Sonarr only but shares a filesystem with disk_a, whose group is stale for movies. Design 07 section 10
+    ///     keeps a group with any Radarr-mapped member, Sonarr-only members included, and withholds the whole group as
+    ///     stale; section 8.7 makes a failure on a volume the library does not map Informational. So disk_c is recorded as
+    ///     stale for this movie run, with an Informational failure.
     /// </summary>
-    [Fact(Skip = "Spec question: StorageVolumeRunRecords.Build applies a stale library group to an unmapped member " +
-                 "(src/Cleanarr.Application/Storage/StorageVolumeRunRecords.cs:42,51-54); design 07 sections 8.7 and 10 lean toward the code, so this test may be wrong.")]
-    public async Task RunAsync_InVolumeMode_AnUnmappedMemberOfAStaleGroup_TakesItsStatusFromTheSet()
+    [Fact]
+    public async Task RunAsync_InVolumeMode_AnUnmappedMemberOfAStaleGroup_IsWithheldWithTheGroup_AsInformational()
     {
         var runStore = new RecordingRunStore();
 
@@ -527,9 +526,14 @@ public sealed class RankingWorkflowTests
         await workflow.RunAsync();
 
         var diskC = runStore.VolumeMeasurements!.Single(record => record.VolumeName.Value == "disk_c");
-        Assert.Equal(StorageVolumeStatus.Available, diskC.Status);
-        Assert.Null(diskC.FailureCategory);
-        Assert.DoesNotContain(runStore.Failures, failure => failure.ErrorMessage.Contains("'disk_c'", StringComparison.Ordinal));
+        Assert.Equal(StorageVolumeStatus.Stale, diskC.Status);
+        Assert.Equal(StorageVolumeFailureCategory.Stale, diskC.FailureCategory);
+        Assert.Equal("disk_a + disk_c", diskC.GroupName);
+        Assert.Null(diskC.RecommendationItemCount);
+
+        var failure = Assert.Single(runStore.Failures,
+            failure => failure.ErrorMessage.Contains("'disk_c'", StringComparison.Ordinal));
+        Assert.Equal(SourceFailureSeverity.Informational, failure.Severity);
     }
 
     [Fact]
