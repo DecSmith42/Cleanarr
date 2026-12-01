@@ -161,7 +161,14 @@ public sealed partial class AuthenticationHostTests
         await using var host = await StartHostAsync();
         using var client = new TestClient(host);
 
-        foreach (var path in new[] { "/_framework/blazor.web.js", "/app.css" })
+        // The static login page uses the bundled fonts, so they must load before sign-in.
+        foreach (var path in new[]
+                 {
+                     "/_framework/blazor.web.js",
+                     "/app.css",
+                     "/fonts/inter-latin-wght-normal.woff2",
+                     "/fonts/plus-jakarta-sans-latin-wght-normal.woff2",
+                 })
         {
             using var response = await client.Http.GetAsync(path);
 
