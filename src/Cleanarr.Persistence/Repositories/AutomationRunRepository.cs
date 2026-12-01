@@ -102,9 +102,17 @@ public sealed class AutomationRunRepository(IDbContextFactory<CleanarrDbContext>
                 .ToList(),
         });
 
-        await db
-            .SaveChangesAsync(cancellationToken)
-            .ConfigureAwait(false);
+        try
+        {
+            await db
+                .SaveChangesAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (DbUpdateException)
+        {
+            // The (RunId, Position) primary key keeps one row per planned item.
+            throw new AutomationRunStoreException("This automation run item is already recorded.");
+        }
     }
 
     public async Task CompleteRunAsync(

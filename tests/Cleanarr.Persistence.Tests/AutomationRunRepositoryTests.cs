@@ -316,7 +316,7 @@ public sealed class AutomationRunRepositoryTests : IDisposable
         var id = await Repository.StartRunAsync(Start());
         await Repository.AddItemAsync(id, Item(0, AutomationItemOutcome.WouldDelete, 10));
 
-        await Assert.ThrowsAsync<DbUpdateException>(() =>
+        await Assert.ThrowsAsync<AutomationRunStoreException>(() =>
             Repository.AddItemAsync(id, Item(0, AutomationItemOutcome.WouldRefuse, 20)));
 
         var stored = Assert.Single((await Repository.GetAsync(id))!.Items);

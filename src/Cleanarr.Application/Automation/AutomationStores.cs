@@ -201,13 +201,18 @@ public interface IAutomationRunStore
     /// <summary>Saves the run's write-ahead Running row and returns its ID.</summary>
     Task<Guid> StartRunAsync(AutomationRunStart start, CancellationToken cancellationToken = default);
 
-    /// <summary>Inserts one item. Throws when the run does not exist or the position is already recorded.</summary>
+    /// <summary>
+    ///     Inserts one item. Throws <see cref="AutomationRunStoreException" /> when the run does not exist or the
+    ///     position is already recorded.
+    /// </summary>
     Task AddItemAsync(Guid runId, AutomationRunItemRecord item, CancellationToken cancellationToken = default);
 
     /// <summary>
     ///     Moves a Running run to <paramref name="status" />, once, counting its Deleted or WouldDelete items in the
     ///     same transaction. Throws <see cref="AutomationRunStoreException" /> when the run does not exist or is not
-    ///     Running, or for a status that is not final or is Skipped (use <see cref="RecordSkippedAsync" />).
+    ///     Running, and <see cref="ArgumentOutOfRangeException" /> for a status that is not final or is Skipped (a run
+    ///     skipped before planning is saved with <see cref="RecordSkippedAsync" />). A skip reason may still accompany
+    ///     another final status, for a run that started and then found nothing to plan.
     /// </summary>
     Task CompleteRunAsync(
         Guid runId,
