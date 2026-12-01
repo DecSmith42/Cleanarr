@@ -102,9 +102,11 @@ public sealed class StorageVolumeMeasurementService(
                 .WaitAsync(layout.MeasurementTimeout, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (TimeoutException) when (!measurement.IsCompleted)
+        catch (TimeoutException)
         {
-            Abandon(volume.Name, measurement);
+            // A call that finished just as the wait expired is not blocked, so only an unfinished one is remembered.
+            if (!measurement.IsCompleted)
+                Abandon(volume.Name, measurement);
 
             return Withheld(volume.Name, StorageVolumeStatus.Failed, StorageVolumeFailureCategory.TimedOut);
         }
