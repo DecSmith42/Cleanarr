@@ -1,4 +1,4 @@
-@page "/automation/runs/{RunId:guid}"
+@page "/automation/runs/{Id:guid}"
 @rendermode InteractiveServer
 @implements IDisposable
 @inject IAutomationQueryService QueryService
@@ -251,14 +251,14 @@
     private Guid _loadedRunId;
 
     [Parameter]
-    public Guid RunId { get; set; }
+    public Guid Id { get; set; }
 
     protected override async Task OnParametersSetAsync()
     {
-        if (!RendererInfo.IsInteractive || (_loadedRunId == RunId && _detail is not null))
+        if (!RendererInfo.IsInteractive || (_loadedRunId == Id && _detail is not null))
             return;
 
-        _loadedRunId = RunId;
+        _loadedRunId = Id;
         _loading = true;
         _notFound = false;
         _error = null;
@@ -266,7 +266,7 @@
 
         try
         {
-            _detail = await QueryService.GetRunAsync(RunId, _lifetime.Token);
+            _detail = await QueryService.GetRunAsync(Id, _lifetime.Token);
             _notFound = _detail is null;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)

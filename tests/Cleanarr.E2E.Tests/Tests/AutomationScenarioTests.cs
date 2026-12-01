@@ -156,6 +156,29 @@ public sealed class AutomationScenarioTests(AutomationScenarioFixture fixture)
                     .ToHaveValueAsync("250");
             });
 
+    [Theory]
+    [InlineData(AppRoutes.Automation)]
+    [InlineData(AppRoutes.AutomationMovieSettings)]
+    [InlineData(AppRoutes.AutomationTvSettings)]
+    [InlineData(AppRoutes.AutomationUnknownRun)]
+    public Task AnonymousAutomationRoute_RedirectsToLoginWithReturnUrl(string route) =>
+        RunAnonymousAsync(Fixture.Browser,
+            Fixture.Host,
+            Viewport.Desktop,
+            route,
+            async session =>
+            {
+                var page = session.Page;
+                var url = new Uri(page.Url);
+
+                Assert.Equal("/login", url.AbsolutePath);
+                Assert.StartsWith("?returnUrl=", url.Query, StringComparison.Ordinal);
+                Assert.Equal(route, Uri.UnescapeDataString(url.Query["?returnUrl=".Length..]));
+
+                await Expect(page.GetByTestId("login-username"))
+                    .ToBeVisibleAsync();
+            });
+
     [Fact]
     public Task RunDetail_UnknownRunSaysSo() =>
         RunAsync(Viewport.Desktop,
