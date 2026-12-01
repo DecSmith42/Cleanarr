@@ -2,6 +2,13 @@
 @rendermode InteractiveServer
 @implements IDisposable
 @inject IDeletionAuditHistory AuditHistory
+@inject IDeletionReviewService ReviewService
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject IScrollManager ScrollManager
+@inject NavigationManager Navigation
+@inject IClock Clock
+@inject ILogger<DeletionHistory> Logger
 
 <PageTitle>Deletion history</PageTitle>
 
@@ -11,7 +18,8 @@
             <MudText Typo="Typo.h3" GutterBottom="true">Deletion history</MudText>
             <MudText Color="Color.Secondary">
                 Every confirmed movie and series deletion attempt, newest first, including attempts that
-                execution-time revalidation refused. This audit trail is read-only.
+                execution-time revalidation refused. Audit entries never change, but an attempt whose outcome is
+                unknown or may be partial can be reviewed once you have checked Radarr or Sonarr.
             </MudText>
         </div>
         <MudButton Variant="Variant.Filled"
@@ -31,6 +39,76 @@
     {
         <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_error</MudAlert>
     }
+    @if (_unresolvedError is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" data-testid="needs-review-error">
+            @_unresolvedError
+        </MudAlert>
+    }
+
+    @if (_unresolved is { Count: > 0 })
+    {
+        @* The scroll margin keeps the heading clear of the fixed app bar when /deletions#needs-review scrolls here. *@
+        <MudPaper Class="pa-4"
+                  Style="scroll-margin-top: calc(var(--mud-appbar-height) + 16px)"
+                  id="needs-review"
+                  data-testid="needs-review">
+            <MudText Typo="Typo.h5" HtmlTag="h2" GutterBottom="true">Needs review</MudText>
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
+                Cleanarr may have applied these deletions without recording the result. Check each item in Radarr or
+                Sonarr, then record what you found. A review never retries a deletion and never changes the recorded
+                outcome.
+            </MudText>
+
+            @foreach (var entry in _unresolved)
+            {
+                <MudDivider Class="my-3"/>
+                <div data-testid="needs-review-entry" data-audit-id="@entry.Id">
+                    <div class="d-flex justify-space-between align-start gap-2 flex-wrap">
+                        <div>
+                            <MudText Typo="Typo.subtitle1">@(entry.Title ?? "Unknown title")</MudText>
+                            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                                @FormatTarget(entry) · @FormatAction(entry)
+                            </MudText>
+                        </div>
+                        <MudChip T="string" Size="Size.Small" Color="@GetOutcomeColor(entry.Outcome)">
+                            @FormatOutcome(entry.Outcome)
+                        </MudChip>
+                    </div>
+                    <MudText Typo="Typo.body2" Class="mt-1">
+                        Attempted @FormatTime(entry.AttemptedUtc) (@FormatAge(entry.AttemptedUtc) ago).
+                        @DescribeUnresolved(entry)
+                    </MudText>
+                    <MudText Typo="Typo.body2" Class="mt-1" data-testid="needs-review-hint">
+                        <strong>Hint:</strong> @DescribeHint(entry)
+                    </MudText>
+                    <div class="d-flex flex-wrap gap-2 mt-2">
+                        <MudButton Variant="Variant.Outlined"
+                                   Size="Size.Small"
+                                   Color="Color.Primary"
+                                   Disabled="_reviewInProgress"
+                                   OnClick="@(() => ReviewEntryAsync(entry, DeletionAuditResolution.ConfirmedDeleted))">
+                            Confirm deleted
+                        </MudButton>
+                        <MudButton Variant="Variant.Outlined"
+                                   Size="Size.Small"
+                                   Color="Color.Primary"
+                                   Disabled="_reviewInProgress"
+                                   OnClick="@(() => ReviewEntryAsync(entry, DeletionAuditResolution.ConfirmedPartial))">
+                            Confirm partly deleted
+                        </MudButton>
+                        <MudButton Variant="Variant.Outlined"
+                                   Size="Size.Small"
+                                   Color="Color.Primary"
+                                   Disabled="_reviewInProgress"
+                                   OnClick="@(() => ReviewEntryAsync(entry, DeletionAuditResolution.ConfirmedNotDeleted))">
+                            Confirm not deleted
+                        </MudButton>
+                    </div>
+                </div>
+            }
+        </MudPaper>
+    }
 
     @if (_entries is not null)
     {
@@ -47,12 +125,10 @@
                     <MudTh>Details</MudTh>
                 </HeaderContent>
                 <RowTemplate>
-                    <MudTd DataLabel="Attempted">@context.AttemptedUtc.ToLocalTime().ToString("g")</MudTd>
+                    <MudTd DataLabel="Attempted">@FormatTime(context.AttemptedUtc)</MudTd>
                     <MudTd DataLabel="Media">@(context.Title ?? "Unknown title")</MudTd>
                     <MudTd DataLabel="Target">@FormatTarget(context)</MudTd>
-                    <MudTd DataLabel="Action">@(context.Trigger == DeletionTrigger.Bulk
-                            ? "Bulk"
-                            : "Single row")</MudTd>
+                    <MudTd DataLabel="Action">@FormatAction(context)</MudTd>
                     <MudTd DataLabel="Ranking">@FormatRanking(context.Ranking)</MudTd>
                     <MudTd DataLabel="Outcome">
                         <MudChip T="string" Size="Size.Small" Color="@GetOutcomeColor(context.Outcome)">
@@ -73,6 +149,13 @@
                         {
                             @DescribeOutcome(context)
                         }
+                        @if (context.Review is { } review)
+                        {
+                            <div class="mt-1" data-testid="deletion-review">
+                                <strong>@FormatReview(review.Resolution)</strong>
+                                (@FormatTime(review.ReviewedUtc))
+                            </div>
+                        }
                     </MudTd>
                 </RowTemplate>
                 <NoRecordsContent>
@@ -82,7 +165,8 @@
 
             <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2">
                 Shows the @Limit most recent attempts. Ranking is the latest completed ranking's score and policy
-                version when the attempt was made.
+                version when the attempt was made. An automated attempt also records its automation run and the
+                automation policy version that run used.
             </MudText>
         </MudPaper>
     }
@@ -91,35 +175,314 @@
 @code
 {
     private const int Limit = 200;
+    private const string NeedsReviewFragment = "needs-review";
     private readonly CancellationTokenSource _lifetime = new();
     private IReadOnlyList<DeletionAuditEntry>? _entries;
+    private IReadOnlyList<DeletionAuditEntry>? _unresolved;
+    private IReadOnlyDictionary<Guid, DeletionReviewHint>? _hints;
+    private bool _hintsLoading;
     private bool _loading = true;
+    private bool _reviewInProgress;
+    private bool _scrollPending;
+    private int _refreshVersion;
     private string? _error;
+    private string? _unresolvedError;
+
+    [CascadingParameter]
+    public NeedsReviewRefresh? NeedsReviewRefresh { get; set; }
 
     protected override async Task OnInitializedAsync()
     {
-        if (RendererInfo.IsInteractive)
-            await RefreshAsync();
+        if (!RendererInfo.IsInteractive)
+            return;
+
+        // The section loads after the first render, so the browser cannot scroll to it on its own.
+        _scrollPending = Navigation
+            .ToAbsoluteUri(Navigation.Uri)
+            .Fragment == "#" + NeedsReviewFragment;
+
+        await RefreshAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_scrollPending || _unresolved is not { Count: > 0 })
+            return;
+
+        _scrollPending = false;
+
+        try
+        {
+            await ScrollManager.ScrollIntoViewAsync("#" + NeedsReviewFragment, ScrollBehavior.Smooth);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            // Scrolling is a convenience only.
+        }
     }
 
     private async Task RefreshAsync()
     {
+        var version = ++_refreshVersion;
         _loading = true;
         _error = null;
+        _unresolvedError = null;
 
         try
         {
             _entries = await AuditHistory.GetRecentAsync(Limit, _lifetime.Token);
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
         catch (Exception ex)
         {
             _error = $"Unable to load the deletion history: {ex.Message}";
+        }
+
+        try
+        {
+            // The review service is the only reader of the unresolved set: it drops attempts still running here.
+            _unresolved = await ReviewService.GetUnresolvedAsync(null, _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Could not read the deletion attempts that need review ({ExceptionType}).",
+                ex.GetType().Name);
+
+            _unresolved = null;
+            _unresolvedError = "Unable to load the deletion attempts that need review.";
         }
         finally
         {
             _loading = false;
         }
+
+        _hints = null;
+        _hintsLoading = false;
+
+        if (_unresolved is not { Count: > 0 } unresolved)
+            return;
+
+        // Hints read Radarr and Sonarr, which can be slow, so the section renders first and the hints follow.
+        _hintsLoading = true;
+        StateHasChanged();
+
+        IReadOnlyDictionary<Guid, DeletionReviewHint>? hints = null;
+
+        try
+        {
+            hints = await ReviewService.GetHintsAsync(unresolved, _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            // A hint is advice only; without one the entry says Cleanarr could not check.
+            Logger.LogWarning("Could not check the deletion attempts that need review ({ExceptionType}).",
+                ex.GetType().Name);
+        }
+
+        // A newer refresh owns the section now.
+        if (version != _refreshVersion)
+            return;
+
+        _hints = hints;
+        _hintsLoading = false;
+    }
+
+    /// <summary>
+    ///     Records one review after a confirmation dialog. Reviews run one at a time, and the gate closes before the
+    ///     first await, so a double-click cannot open a second dialog or record a second review.
+    /// </summary>
+    private async Task ReviewEntryAsync(DeletionAuditEntry entry, DeletionAuditResolution resolution)
+    {
+        if (_reviewInProgress)
+            return;
+
+        _reviewInProgress = true;
+
+        try
+        {
+            if (!await ConfirmReviewAsync(entry, resolution))
+                return;
+
+            try
+            {
+                await ReviewService.ReviewAsync(entry.Id, resolution, _lifetime.Token);
+                Snackbar.Add($"Review recorded: {FormatResolution(resolution)}.", Severity.Success);
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (DeletionReviewRejectedException ex)
+            {
+                // Fixed text that names no media.
+                Snackbar.Add(ex.Message, Severity.Warning);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning("A deletion review could not be recorded ({ExceptionType}).", ex.GetType().Name);
+                Snackbar.Add("Unable to record the review. Nothing was changed.", Severity.Error);
+            }
+
+            await RefreshAsync();
+
+            if (NeedsReviewRefresh is not null)
+                await NeedsReviewRefresh.RequestAsync();
+        }
+        finally
+        {
+            _reviewInProgress = false;
+        }
+    }
+
+    // A dialog that cannot be shown or answered is not a confirmation.
+    private async Task<bool> ConfirmReviewAsync(DeletionAuditEntry entry, DeletionAuditResolution resolution)
+    {
+        var manager = GetManagerName(entry);
+        var finding = resolution switch
+        {
+            DeletionAuditResolution.ConfirmedDeleted => "was deleted",
+            DeletionAuditResolution.ConfirmedPartial => "was partly deleted, with some of its files remaining",
+            DeletionAuditResolution.ConfirmedNotDeleted => "was not deleted",
+            _ => throw new ArgumentOutOfRangeException(nameof(resolution), resolution, "Unknown review resolution."),
+        };
+
+        var message = $"Record that you checked {manager} and {entry.Title ?? "this media"} ({FormatTarget(entry)}) " +
+                      $"{finding}. Check {manager} first. This review does not retry or undo anything, and it does " +
+                      $"not change the recorded outcome ({FormatOutcome(entry.Outcome)}); it only marks the attempt " +
+                      "as checked.";
+
+        try
+        {
+            var result = await DialogService.ShowMessageBoxAsync(ReviewTitle(resolution),
+                message,
+                ReviewButton(resolution),
+                cancelText: "Cancel",
+                options: new()
+                {
+                    CloseOnEscapeKey = true,
+                    MaxWidth = MaxWidth.Small,
+                    FullWidth = true,
+                });
+
+            return result == true;
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException or
+                                       InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private static string ReviewTitle(DeletionAuditResolution resolution) =>
+        resolution switch
+        {
+            DeletionAuditResolution.ConfirmedDeleted => "Confirm deleted?",
+            DeletionAuditResolution.ConfirmedPartial => "Confirm partly deleted?",
+            _ => "Confirm not deleted?",
+        };
+
+    private static string ReviewButton(DeletionAuditResolution resolution) =>
+        resolution switch
+        {
+            DeletionAuditResolution.ConfirmedDeleted => "Confirm deleted",
+            DeletionAuditResolution.ConfirmedPartial => "Confirm partly deleted",
+            _ => "Confirm not deleted",
+        };
+
+    private static string GetManagerName(DeletionAuditEntry entry) =>
+        entry.MediaKind == DeletionMediaKind.Movie
+            ? "Radarr"
+            : "Sonarr";
+
+    private static string FormatTime(DateTimeOffset value) =>
+        value
+            .ToLocalTime()
+            .ToString("g", CultureInfo.CurrentCulture);
+
+    private string FormatAge(DateTimeOffset attemptedUtc)
+    {
+        var age = Clock.UtcNow - attemptedUtc;
+
+        if (age < TimeSpan.FromMinutes(1))
+            return "less than a minute";
+
+        if (age < TimeSpan.FromHours(1))
+            return Plural((int)age.TotalMinutes, "minute");
+
+        if (age < TimeSpan.FromDays(1))
+            return Plural((int)age.TotalHours, "hour");
+
+        return Plural((int)age.TotalDays, "day");
+    }
+
+    private static string Plural(int count, string unit) =>
+        count == 1
+            ? $"1 {unit}"
+            : $"{count} {unit}s";
+
+    private string DescribeHint(DeletionAuditEntry entry)
+    {
+        var manager = GetManagerName(entry);
+
+        if (_hintsLoading)
+            return $"Checking {manager}…";
+
+        var hint = _hints is not null && _hints.TryGetValue(entry.Id, out var value)
+            ? value
+            : DeletionReviewHint.CouldNotCheck;
+
+        return hint switch
+        {
+            DeletionReviewHint.RecordPresent => entry.MediaKind == DeletionMediaKind.Movie
+                ? "Radarr still has this movie."
+                : "Sonarr still has this series.",
+            DeletionReviewHint.RecordNotFound => $"{manager} no longer has this record.",
+            DeletionReviewHint.RecordChanged => "The record now belongs to other media.",
+            _ => $"Could not check {manager}.",
+        };
+    }
+
+    private static string DescribeUnresolved(DeletionAuditEntry entry) =>
+        entry.Outcome switch
+        {
+            DeletionAuditOutcome.Pending =>
+                "The deletion was sent or about to be sent, and its outcome was never recorded.",
+            DeletionAuditOutcome.Failed =>
+                $"{DescribeFailure(entry.FailureCategory)} after the deletion was sent, so it may have been applied.",
+            _ => "Its outcome is unknown.",
+        };
+
+    private static string FormatAction(DeletionAuditEntry entry) =>
+        entry.Trigger switch
+        {
+            DeletionTrigger.SingleRow => "Single row",
+            DeletionTrigger.Bulk => "Bulk",
+            DeletionTrigger.Automated => FormatAutomated(entry),
+            _ => "Unknown",
+        };
+
+    private static string FormatAutomated(DeletionAuditEntry entry)
+    {
+        var parts = new List<string> { "Automated" };
+
+        if (entry.AutomationRunId is { } runId)
+            parts.Add($"run {runId.ToString("N", CultureInfo.InvariantCulture)[..8]}");
+
+        if (entry.AutomationPolicyVersion is { } version)
+            parts.Add($"automation policy v{version}");
+
+        return string.Join(" · ", parts);
     }
 
     private static string FormatTarget(DeletionAuditEntry entry)
@@ -156,6 +519,18 @@
             DeletionAuditOutcome.Failed => "Failed",
             _ => "Outcome unknown",
         };
+
+    private static string FormatResolution(DeletionAuditResolution resolution) =>
+        resolution switch
+        {
+            DeletionAuditResolution.ConfirmedDeleted => "confirmed deleted",
+            DeletionAuditResolution.ConfirmedPartial => "confirmed partly deleted",
+            DeletionAuditResolution.ConfirmedNotDeleted => "confirmed not deleted",
+            _ => "unknown",
+        };
+
+    private static string FormatReview(DeletionAuditResolution resolution) =>
+        $"Reviewed: {FormatResolution(resolution)}";
 
     private static Color GetOutcomeColor(DeletionAuditOutcome outcome) =>
         outcome switch
