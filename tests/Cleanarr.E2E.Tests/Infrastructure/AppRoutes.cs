@@ -26,6 +26,22 @@ public static class AppRoutes
     /// <summary>The deletion audit trail and its Needs review section.</summary>
     public const string DeletionHistory = "/deletions";
 
+    /// <summary>The automation overview, its library cards and run history.</summary>
+    public const string Automation = "/automation";
+
+    /// <summary>The movie automation policy page.</summary>
+    public const string AutomationMovieSettings = "/automation/settings/movies";
+
+    /// <summary>The TV automation policy page.</summary>
+    public const string AutomationTvSettings = "/automation/settings/tv";
+
+    /// <summary>The run detail route for a run ID no scenario records, so it renders the not-found message.</summary>
+    public const string AutomationUnknownRun = "/automation/runs/00000000-0000-0000-0000-000000000001";
+
+    /// <summary>The detail route of one automation run.</summary>
+    public static string AutomationRun(Guid runId) =>
+        $"/automation/runs/{runId:D}";
+
     /// <summary>An intentionally unknown route, used to exercise the not-found experience.</summary>
     public const string Unknown = "/this-route-does-not-exist";
 
@@ -45,6 +61,10 @@ public static class AppRoutes
         TvRanking,
         TvRankingSettings,
         DeletionHistory,
+        Automation,
+        AutomationMovieSettings,
+        AutomationTvSettings,
+        AutomationUnknownRun,
         Unknown,
     ];
 
@@ -60,6 +80,10 @@ public static class AppRoutes
             TvRanking => "TV ranking",
             TvRankingSettings => "TV ranking settings",
             DeletionHistory => "Deletion history",
+            Automation => "Automation",
+            AutomationMovieSettings => "Movie automation settings",
+            AutomationTvSettings => "TV automation settings",
+            AutomationUnknownRun => "Automation run",
             Unknown => "Not found",
             _ => throw new ArgumentOutOfRangeException(nameof(route), route, "Unknown route."),
         };
@@ -76,6 +100,10 @@ public static class AppRoutes
             TvRanking => "TV ranking",
             TvRankingSettings => "TV ranking settings",
             DeletionHistory => "Deletion history",
+            Automation => "Automation",
+            AutomationMovieSettings => "Movie automation settings",
+            AutomationTvSettings => "TV automation settings",
+            AutomationUnknownRun => "Automation run",
             Unknown => "Page not found",
             _ => throw new ArgumentOutOfRangeException(nameof(route), route, "Unknown route."),
         };

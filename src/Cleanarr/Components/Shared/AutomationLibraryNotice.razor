@@ -1,0 +1,133 @@
+@implements IDisposable
+@inject IAutomationQueryService QueryService
+@inject IAutomationRunControl RunControl
+@inject ILogger<AutomationLibraryNotice> Logger
+
+@* Reads the database and in-process state only. Any failure renders nothing and logs the exception type. *@
+@if (_paused)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" data-testid="automation-paused-notice">
+        All automation is paused. No automation run starts until it is resumed on the
+        <MudLink Href="/automation" Typo="Typo.body2" Underline="Underline.Always">Automation</MudLink> page.
+    </MudAlert>
+}
+@if (_activeLibrary is { } active)
+{
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" data-testid="automation-running-notice">
+        Automation is running for @AutomationDisplay.LibraryInSentence(active); a manual ranking will start when it
+        finishes.
+    </MudAlert>
+}
+@if (Library is not null && _lastDryRunId is { } lastDryRunId)
+{
+    <MudAlert Severity="Severity.Normal" Variant="Variant.Text" Dense="true" data-testid="automation-last-dry-run">
+        Automation runs as a dry run only: it records what it would delete and deletes nothing.
+        <MudLink Href="@AutomationDisplay.RunHref(lastDryRunId)"
+                 Typo="Typo.body2"
+                 Class="ml-1"
+                 Underline="Underline.Always">
+            View the last automation dry-run
+        </MudLink>
+    </MudAlert>
+}
+
+@code
+{
+    private readonly CancellationTokenSource _lifetime = new();
+    private bool _paused;
+    private AutomationLibrary? _activeLibrary;
+    private Guid? _lastDryRunId;
+    private int _version;
+    private bool _disposed;
+    private bool _subscribed;
+
+    /// <summary>
+    ///     The library whose last dry-run is linked. Without one, only the pause warning and the running notice show.
+    /// </summary>
+    [Parameter]
+    public AutomationLibrary? Library { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Prerendering does not query: the circuit does it at once.
+        if (!RendererInfo.IsInteractive)
+            return;
+
+        try
+        {
+            RunControl.Changed += OnRunControlChanged;
+            _subscribed = true;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Could not watch automation runs for a notice ({ExceptionType}).", ex.GetType().Name);
+        }
+
+        await RefreshAsync();
+    }
+
+    private void OnRunControlChanged() =>
+        _ = InvokeAsync(RefreshAsync);
+
+    /// <summary>Reloads the notice. Never throws: a failure hides the notice and logs the type only.</summary>
+    public async Task RefreshAsync()
+    {
+        if (_disposed)
+            return;
+
+        var version = ++_version;
+        bool paused;
+        AutomationLibrary? active;
+        Guid? lastDryRunId = null;
+
+        try
+        {
+            active = RunControl.ActiveLibrary;
+
+            // The notice reads movies when no library is given: the pause state is global either way.
+            var notice = await QueryService.GetNoticeAsync(Library ?? AutomationLibrary.Movies, _lifetime.Token);
+            paused = notice.Paused;
+
+            if (Library is not null)
+                lastDryRunId = notice.LastDryRunId;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Could not read the automation notice ({ExceptionType}).", ex.GetType().Name);
+            paused = false;
+            active = null;
+        }
+
+        // A newer refresh started while this one waited, so its result is the current one.
+        if (_disposed || version != _version)
+            return;
+
+        _paused = paused;
+        _activeLibrary = active;
+        _lastDryRunId = lastDryRunId;
+
+        try
+        {
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Could not render the automation notice ({ExceptionType}).", ex.GetType().Name);
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+
+        if (_subscribed)
+            RunControl.Changed -= OnRunControlChanged;
+
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

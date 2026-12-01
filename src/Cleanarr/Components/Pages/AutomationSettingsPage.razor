@@ -1,0 +1,424 @@
+@page "/automation/settings/movies"
+@page "/automation/settings/tv"
+@rendermode InteractiveServer
+@implements IDisposable
+@inject IAutomationSettingsService SettingsService
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+@inject ILogger<AutomationSettingsPage> Logger
+
+<PageTitle>@Title</PageTitle>
+
+<MudStack Spacing="4">
+    <div>
+        <MudText Typo="Typo.h3" GutterBottom="true">@Title</MudText>
+        <MudText Color="Color.Secondary">
+            Set how automation treats @LibraryInSentence. Saving always creates a new immutable version, so past runs
+            stay traceable to the policy they used. In this version a run is a dry run: it records what it would delete
+            and deletes nothing.
+        </MudText>
+        <MudButton Href="/automation" StartIcon="@Icons.Material.Filled.ArrowBack" Class="mt-2">
+            Automation
+        </MudButton>
+    </div>
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary"/>
+    }
+    @if (_loadError is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_loadError</MudAlert>
+    }
+
+    @if (_view is { } view)
+    {
+        <MudPaper Class="pa-4">
+            <div class="d-flex justify-space-between align-center flex-wrap gap-2">
+                <MudText Typo="Typo.h5" HtmlTag="h2">Policy</MudText>
+                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" data-testid="automation-policy-version">
+                    Current version: v@(view.Current.Version)
+                </MudChip>
+            </div>
+            <MudText Color="Color.Secondary" Class="mb-4" data-testid="automation-ranking-buffer">
+                The @RankingName ranking policy is v@(view.CurrentRankingPolicyVersion), with a free-space buffer
+                of @AutomationDisplay.Bytes(view.RankingFreeSpaceBufferBytes). The free-space target must be no larger
+                than that buffer.
+            </MudText>
+
+            @if (view.VolumeModeConfigured)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4"
+                          data-testid="automation-volume-mode">
+                    @AutomationText.VolumeModeReason Only Off can be saved.
+                </MudAlert>
+            }
+
+            @if (_error is not null)
+            {
+                <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4"
+                          data-testid="automation-settings-error">
+                    @_error
+                </MudAlert>
+            }
+
+            <MudGrid>
+                <MudItem xs="12" sm="6" md="4">
+                    <MudSelect T="AutomationMode"
+                               Label="Mode"
+                               @bind-Value="_model.Mode"
+                               ToStringFunc="@(mode => AutomationDisplay.Mode(mode))"
+                               data-testid="automation-mode-select">
+                        @foreach (var mode in view.AvailableModes)
+                        {
+                            <MudSelectItem T="AutomationMode" Value="@mode">@AutomationDisplay.Mode(mode)</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="4">
+                    <MudNumericField T="int"
+                                     Label="Most items per run"
+                                     @bind-Value="_model.MaxItemsPerRun"
+                                     Min="AutomationLimits.MinimumItemsPerRun"
+                                     Max="AutomationLimits.MaximumItemsPerRun"
+                                     Step="1"
+                                     HelperText="@($"From {AutomationLimits.MinimumItemsPerRun} to {AutomationLimits.MaximumItemsPerRun}.")"/>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="4">
+                    <MudNumericField T="double?"
+                                     Label="Most data per run (GB)"
+                                     @bind-Value="_model.MaxBytesPerRunGb"
+                                     Min="0"
+                                     Step="1"
+                                     HelperText="Required unless the mode is Off. Counted from the ranking's expected sizes."/>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="4">
+                    <MudNumericField T="double?"
+                                     Label="Free-space target (GB)"
+                                     @bind-Value="_model.TargetFreeGb"
+                                     Min="0"
+                                     Step="1"
+                                     HelperText="@($"Required unless the mode is Off. At most {AutomationDisplay.Bytes(view.RankingFreeSpaceBufferBytes)}.")"/>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="4">
+                    <MudNumericField T="double"
+                                     Label="Minimum gap between runs (hours)"
+                                     @bind-Value="_model.MinimumGapHours"
+                                     Min="@AutomationLimits.MinimumGap.TotalHours"
+                                     Max="@AutomationLimits.MaximumGap.TotalHours"
+                                     Step="1"
+                                     HelperText="From 6 hours to 30 days (720 hours)."/>
+                </MudItem>
+            </MudGrid>
+
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-4" data-testid="automation-approval-help">
+                Saving approves this policy against the current @RankingName ranking policy
+                (v@(view.CurrentRankingPolicyVersion)). After you change the ranking policy, save here again to approve
+                the new one.
+            </MudText>
+
+            <MudButton Class="mt-4"
+                       Variant="Variant.Filled"
+                       Color="Color.Primary"
+                       StartIcon="@Icons.Material.Filled.Save"
+                       Disabled="@(_loading || _saving)"
+                       OnClick="@SaveAsync">
+                Save automation policy
+            </MudButton>
+        </MudPaper>
+
+        <MudPaper Class="pa-4">
+            <MudText Typo="Typo.h5" HtmlTag="h2" GutterBottom="true">Version history</MudText>
+            <MudTable Items="view.History" Hover="true" Dense="true" Breakpoint="Breakpoint.Sm"
+                      aria-label="Automation policy versions" data-testid="automation-policy-history">
+                <HeaderContent>
+                    <MudTh>Version</MudTh>
+                    <MudTh>Saved</MudTh>
+                    <MudTh>Mode</MudTh>
+                    <MudTh>Items per run</MudTh>
+                    <MudTh>Data per run</MudTh>
+                    <MudTh>Target</MudTh>
+                    <MudTh>Gap</MudTh>
+                    <MudTh>Approved ranking policy</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd DataLabel="Version">v@(context.Version)</MudTd>
+                    <MudTd DataLabel="Saved">@AutomationDisplay.Time(context.CreatedUtc)</MudTd>
+                    <MudTd DataLabel="Mode">@AutomationDisplay.Mode(context.Mode)</MudTd>
+                    <MudTd DataLabel="Items per run">@context.Limits.MaxItemsPerRun</MudTd>
+                    <MudTd DataLabel="Data per run">@AutomationDisplay.Bytes(context.Limits.MaxBytesPerRun)</MudTd>
+                    <MudTd DataLabel="Target">@AutomationDisplay.Bytes(context.TargetFreeBytes)</MudTd>
+                    <MudTd DataLabel="Gap">@AutomationDisplay.Gap(context.Limits.MinimumGapBetweenRuns)</MudTd>
+                    <MudTd DataLabel="Approved ranking policy">
+                        @(context.ApprovedRankingPolicyVersion == 0 ? "None" : $"v{context.ApprovedRankingPolicyVersion}")
+                    </MudTd>
+                </RowTemplate>
+                <NoRecordsContent>
+                    <MudText>No version has been saved yet. Automation is off until one is.</MudText>
+                </NoRecordsContent>
+            </MudTable>
+        </MudPaper>
+    }
+</MudStack>
+
+@code
+{
+    private readonly CancellationTokenSource _lifetime = new();
+    private AutomationLibrary? _library;
+    private AutomationSettingsView? _view;
+    private PolicyEditModel _model = new();
+    private bool _loading = true;
+    private bool _saving;
+    private string? _loadError;
+    private string? _error;
+
+    private AutomationLibrary Library =>
+        _library ?? LibraryFromRoute();
+
+    private string Title =>
+        Library == AutomationLibrary.Television
+            ? "TV automation settings"
+            : "Movie automation settings";
+
+    private string LibraryInSentence =>
+        AutomationDisplay.LibraryInSentence(Library);
+
+    private string RankingName =>
+        Library == AutomationLibrary.Television
+            ? "TV"
+            : "movie";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Both routes share this component, so a move between them reuses it and only the URL tells them apart.
+        var library = LibraryFromRoute();
+
+        if (!RendererInfo.IsInteractive || (_library == library && _view is not null))
+            return;
+
+        _library = library;
+        _view = null;
+        _error = null;
+        await LoadAsync();
+    }
+
+    private AutomationLibrary LibraryFromRoute() =>
+        Navigation
+            .ToBaseRelativePath(Navigation.Uri)
+            .StartsWith("automation/settings/tv", StringComparison.OrdinalIgnoreCase)
+            ? AutomationLibrary.Television
+            : AutomationLibrary.Movies;
+
+    private async Task LoadAsync()
+    {
+        var library = Library;
+        _loading = true;
+        _loadError = null;
+
+        try
+        {
+            var view = await SettingsService.GetAsync(library, _lifetime.Token);
+
+            if (library != Library)
+                return;
+
+            Apply(view);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Could not load the automation settings ({ExceptionType}).", ex.GetType().Name);
+            _loadError = "Unable to load the automation settings.";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void Apply(AutomationSettingsView view)
+    {
+        _view = view;
+        var current = view.Current;
+
+        _model = new()
+        {
+            Mode = current.Mode,
+            MaxItemsPerRun = current.Limits.MaxItemsPerRun,
+            MaxBytesPerRunGb = current.Limits.MaxBytesPerRun / AutomationDisplay.BytesPerGigabyte,
+            TargetFreeGb = current.TargetFreeBytes / AutomationDisplay.BytesPerGigabyte,
+            MinimumGapHours = current.Limits.MinimumGapBetweenRuns.TotalHours,
+        };
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving || _view is not { } view)
+            return;
+
+        _saving = true;
+        _error = null;
+
+        try
+        {
+            var library = Library;
+            var input = BuildInput(view, out var problem);
+
+            if (input is null)
+            {
+                _error = problem;
+
+                return;
+            }
+
+            AutomationPolicySettings saved;
+
+            try
+            {
+                saved = await SettingsService.SaveAsync(library, input, _lifetime.Token);
+            }
+            catch (AutomationSettingsException ex)
+            {
+                // Fixed text, written for this page.
+                _error = ex.Message;
+
+                return;
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning("The automation policy could not be saved ({ExceptionType}).", ex.GetType().Name);
+                _error = "Unable to save the automation policy. Nothing was changed.";
+
+                return;
+            }
+
+            Snackbar.Add($"Automation policy saved as version {saved.Version}.", Severity.Success);
+            await LoadAsync();
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    /// <summary>
+    ///     Checks the form as the service will, so the page can explain a refusal before sending anything. The service
+    ///     still validates everything again.
+    /// </summary>
+    private AutomationPolicyInput? BuildInput(AutomationSettingsView view, out string? problem)
+    {
+        problem = null;
+
+        if (!view.AvailableModes.Contains(_model.Mode))
+        {
+            problem = view.VolumeModeConfigured
+                ? AutomationText.VolumeModeReason
+                : "Choose one of the offered modes.";
+
+            return null;
+        }
+
+        if (_model.MaxItemsPerRun is < AutomationLimits.MinimumItemsPerRun or > AutomationLimits.MaximumItemsPerRun)
+        {
+            problem = $"Most items per run must be from {AutomationLimits.MinimumItemsPerRun} to " +
+                      $"{AutomationLimits.MaximumItemsPerRun}.";
+
+            return null;
+        }
+
+        var gap = TimeSpan.FromHours(_model.MinimumGapHours);
+
+        if (double.IsNaN(_model.MinimumGapHours) || gap < AutomationLimits.MinimumGap || gap > AutomationLimits.MaximumGap)
+        {
+            problem = "The minimum gap between runs must be from 6 hours to 30 days (720 hours).";
+
+            return null;
+        }
+
+        var maxBytes = ToBytes(_model.MaxBytesPerRunGb);
+        var target = ToBytes(_model.TargetFreeGb);
+
+        if (maxBytes is <= 0 or > AutomationLimits.MaximumBytesPerRun)
+        {
+            problem = "Most data per run must be above zero and at most 50 TiB.";
+
+            return null;
+        }
+
+        if (target is <= 0)
+        {
+            problem = "The free-space target must be above zero.";
+
+            return null;
+        }
+
+        if (target > view.RankingFreeSpaceBufferBytes)
+        {
+            problem = "The free-space target must be no larger than the ranking policy's free-space buffer " +
+                      $"({AutomationDisplay.Bytes(view.RankingFreeSpaceBufferBytes)}).";
+
+            return null;
+        }
+
+        if (_model.Mode != AutomationMode.Off && (maxBytes is null || target is null))
+        {
+            problem = "A dry run needs both most data per run and a free-space target.";
+
+            return null;
+        }
+
+        return new()
+        {
+            Mode = _model.Mode,
+            Limits = new()
+            {
+                MaxItemsPerRun = _model.MaxItemsPerRun,
+                MaxBytesPerRun = maxBytes,
+                MinimumGapBetweenRuns = gap,
+            },
+            TargetFreeBytes = target,
+        };
+    }
+
+    private static long? ToBytes(double? gigabytes)
+    {
+        if (gigabytes is not { } value || double.IsNaN(value))
+            return null;
+
+        var bytes = value * AutomationDisplay.BytesPerGigabyte;
+
+        // Anything outside these bounds is out of every range checked above.
+        if (bytes <= 0)
+            return 0;
+
+        return bytes >= long.MaxValue
+            ? long.MaxValue
+            : (long)Math.Round(bytes);
+    }
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+
+    private sealed class PolicyEditModel
+    {
+        public AutomationMode Mode { get; set; }
+
+        public int MaxItemsPerRun { get; set; } = AutomationLimits.DefaultMaxItemsPerRun;
+
+        public double? MaxBytesPerRunGb { get; set; }
+
+        public double? TargetFreeGb { get; set; }
+
+        public double MinimumGapHours { get; set; } = AutomationLimits.DefaultGap.TotalHours;
+    }
+}
