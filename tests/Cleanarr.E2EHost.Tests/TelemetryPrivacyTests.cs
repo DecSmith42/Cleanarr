@@ -194,6 +194,12 @@ public sealed class TelemetryPrivacyTests
             outcomes.Add(await automation.TriggerAutomationDryRunAsync(library));
         }
 
+        // The overview records the unresolved-attempt gauge per library.
+        await scope
+            .ServiceProvider
+            .GetRequiredService<IAutomationQueryService>()
+            .GetOverviewAsync();
+
         meterListener.RecordObservableInstruments();
 
         var titles = (await scope
@@ -226,6 +232,7 @@ public sealed class TelemetryPrivacyTests
         Assert.Contains(automationLines, line => line.StartsWith("metric cleanarr.automation.runs.started", StringComparison.Ordinal));
         Assert.Contains(automationLines, line => line.StartsWith("metric cleanarr.automation.items", StringComparison.Ordinal));
         Assert.Contains(automationLines, line => line.StartsWith("metric cleanarr.automation.bytes.expected", StringComparison.Ordinal));
+        Assert.Contains(automationLines, line => line.StartsWith("metric cleanarr.automation.blocked", StringComparison.Ordinal));
 
         var everything = string.Join('\n', automationLines);
 

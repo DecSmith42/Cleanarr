@@ -151,18 +151,30 @@ public sealed class AutomationSchedulerTests
         var revalidating = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         harness.Movies.Revalidator = Block(revalidating, release);
-        using var scheduler = harness.CreateScheduler(runOnStartup: true, interval: TimeSpan.FromMilliseconds(20));
+
+        // Only the startup tick: a skipped tick never runs, and a queued one would run after the release.
+        using var scheduler = harness.CreateScheduler(runOnStartup: true);
 
         var dryRun = scheduler.TriggerAutomationDryRunAsync(AutomationLibrary.Movies);
         await revalidating.Task.WaitAsync(Timeout);
         await scheduler.StartAsync(CancellationToken.None);
-        await Task.Delay(300);
 
-        Assert.DoesNotContain("rank:Movies", harness.Events);
+        var deadline = DateTime.UtcNow + Timeout;
+
+        while (!harness.Logger.Entries.Any(entry => entry.Message.StartsWith("Skipping scheduled ranking run",
+                   StringComparison.Ordinal)))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The scheduled tick was not skipped.");
+            await Task.Delay(10);
+        }
 
         release.SetResult();
         await dryRun.WaitAsync(Timeout);
+        await Task.Delay(100);
         await scheduler.StopAsync(CancellationToken.None);
+
+        Assert.DoesNotContain(harness.Events, text => text.StartsWith("rank:", StringComparison.Ordinal));
+        Assert.Equal(AutomationRunTrigger.ManualDryRun, harness.Runs.SingleRun().Trigger);
     }
 
     [Fact]

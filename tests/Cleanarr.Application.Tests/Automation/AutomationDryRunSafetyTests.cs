@@ -55,7 +55,7 @@ public sealed class AutomationDryRunSafetyTests
         Assert.Equal(AutomationStopReason.TargetProjected, outcome.StopReason);
         var item = Assert.Single(harness.Runs.Items(outcome.RunId!.Value));
         Assert.Equal(AutomationItemOutcome.WouldDelete, item.Outcome);
-        Assert.Equal("The Matrix (ranked)", item.Title);
+        Assert.Equal("Synthetic movie (ranked)", item.Title);
         Assert.Equal(AutomationMode.DryRun, harness.Runs.SingleRun().Mode);
 
         // The revalidator really read Radarr, and nothing was sent or audited.
@@ -233,15 +233,21 @@ public sealed class AutomationDryRunSafetyTests
 
             Assert.Equal(AutomationItemOutcome.WouldDelete,
                 Assert.Single(harness.Runs.Items(outcome.RunId!.Value)).Outcome);
+
+            // The lock really is held: a manual delete of the same series waits for it and is refused as busy.
+            await Assert.ThrowsAsync<DeletionTargetBusyException>(() => harness
+                .CreateManagementService(locks)
+                .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow));
         }
 
         Assert.Null(harness.Sonarr.DeletedSeriesId);
+        Assert.Equal(DeletionAuditOutcome.Refused, Assert.Single(harness.Audits.Entries).Outcome);
     }
 
     /// <summary>
-    ///     Nothing on the dry-run path can reach a delete: no automation type, library source or shared revalidator
-    ///     takes the deletion auditor, a management service, the session gate, the live-attempt set or the target
-    ///     locks, by constructor or by field.
+    ///     No automation type, library source or shared revalidator takes the deletion auditor, a management service,
+    ///     the session gate, the live-attempt set or the target locks, by constructor or by field. The revalidators do
+    ///     hold the Radarr or Sonarr client, which they only read; the DELETE-counting tests above cover that.
     /// </summary>
     [Theory]
     [InlineData(typeof(AutomationRunner))]
@@ -284,8 +290,8 @@ public sealed class AutomationDryRunSafetyTests
         {
             Id = 42,
             TmdbId = tmdbId,
-            Title = "The Matrix",
-            Year = 1999,
+            Title = "Synthetic movie",
+            Year = 2001,
             HasFile = true,
             SizeOnDisk = 1_000,
             MovieFile = new()
@@ -310,7 +316,7 @@ public sealed class AutomationDryRunSafetyTests
                 TmdbId = 603,
                 RadarrId = 42,
             },
-            MovieTitle = "The Matrix (ranked)",
+            MovieTitle = "Synthetic movie (ranked)",
             Eligibility = EligibilityResult.Eligible(),
             Protection = ProtectionResult.NotProtected(),
             Score = new()
@@ -577,6 +583,23 @@ public sealed class AutomationDryRunSafetyTests
                     NullLogger<AutomationRunner>.Instance)
                 .RunAsync(AutomationLibrary.Television, trigger, TvNow.AddHours(-1), CancellationToken.None);
         }
+
+        /// <summary>The manual path over the same Sonarr client, stores and audit store, with the given locks.</summary>
+        public SonarrSeriesManagementService CreateManagementService(DeletionTargetLocks locks) =>
+            new(Sonarr,
+                new SonarrInventoryProvider(Sonarr),
+                new TvMetadataProvider(new TvTmdbClient(), Stores),
+                Stores,
+                Stores,
+                Stores,
+                new FakeSeerrRequestHistoryProvider(),
+                new FrozenClock(TvNow),
+                new DeletionAuditor(Audits,
+                    new AllowingDeletionSessionGate(),
+                    locks,
+                    new LiveDeletionAttempts(),
+                    new FrozenClock(TvNow),
+                    NullLogger<DeletionAuditor>.Instance));
     }
 
     /// <summary>One store for both libraries' automation policies: a 1,500-byte dry-run target, approved against v1.</summary>
