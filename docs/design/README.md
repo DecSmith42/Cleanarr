@@ -176,7 +176,10 @@ and 06 both follow this.
 11. 07 PRs 1-6, after 01 PR 3. Done: 07 PR 1, volume identity and the shared `StorageVolumeMeasurer`; 07 PR 2,
     storage layout configuration and startup validation, with volume mode withholding every preview; 07 PR 3, Radarr
     and Sonarr paths, allocation during movie and TV runs, and the `AddMultiVolumeStorage` migration (fingerprints,
-    allocations, and the volume measurement tables PR 4 writes). 08 PR 3 wires
+    allocations, and the volume measurement tables PR 4 writes); 07 PR 4, the measurement-set service with timeouts,
+    per-volume recommendations in both workflows (`PerVolume`), per-volume run records, the TV per-volume `Storage`
+    failures, and fixed text for the legacy movie `Storage` failure. Design 06 PR 3 applies the 06-D17 exclusion to
+    the TV volume branch and withholds its season preview in volume mode, because 07 PR 4 landed first. 08 PR 3 wires
     `IVolumeModeIndicator` to the registered `StorageLayout`.
 12. Done: 08 PR 2 (persistence, domain models, and the deletion review flow). 08 PR 3 (dry run).
 13. 08 PR 4 (execution) last, with X3-X6 in place. The TV reload fix (defect 5) has shipped.

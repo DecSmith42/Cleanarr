@@ -51,7 +51,7 @@ public sealed class HostStorageVolumeSourceTests
         var volumes = new RecordingVolumeSource(new HostStorageVolumeSource(true));
 
         // /etc lives on the root filesystem on a GitHub-hosted runner and in the .NET base images.
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var exception = await Assert.ThrowsAsync<StorageVolumeNotMountedException>(() =>
             new FileSystemStorageMeasurementProvider("/etc", volumes, new FrozenClock(DateTimeOffset.UnixEpoch))
                 .GetCurrentAsync());
 

@@ -17,8 +17,7 @@ public sealed class FileSystemStorageMeasurementProvider(string path, IStorageVo
 
         var measurement = _measurer.MeasureWithoutIdentity(path);
 
-        var space = measurement.Space ??
-                    throw new InvalidOperationException("The storage volume holding the configured path is not ready.");
+        var space = measurement.Space ?? throw new StorageVolumeNotReadyException();
 
         return Task.FromResult<StorageMeasurement?>(new()
         {

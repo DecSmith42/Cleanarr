@@ -42,6 +42,21 @@ public interface IRankingRunStore
         IReadOnlyList<RankingRunSourceFailure>? failures = null,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    ///     Completes a volume-mode run: the single storage and recommendation columns stay null, and one record per
+    ///     configured volume is saved with the failures in one save. The default implementation supports only an empty
+    ///     list, so a store that cannot save volume records never drops them silently.
+    /// </summary>
+    Task CompleteVolumeRunAsync(
+        Guid runId,
+        DateTimeOffset completedUtc,
+        IReadOnlyList<RankingRunSourceFailure> failures,
+        IReadOnlyList<RunVolumeMeasurement> volumeMeasurements,
+        CancellationToken cancellationToken = default) =>
+        volumeMeasurements.Count == 0
+            ? CompleteRunAsync(runId, completedUtc, null, null, null, null, null, failures, cancellationToken)
+            : throw new NotSupportedException("This run store cannot save volume measurements.");
+
     Task FailRunAsync(
         Guid runId,
         DateTimeOffset completedUtc,

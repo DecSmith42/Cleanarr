@@ -17,6 +17,22 @@ internal static class VolumeModeLayouts
             Mapping(StorageSource.Sonarr, "/remote/tv", "disk_b"),
         ]);
 
+    /// <summary>
+    ///     One volume per name, at <c>/media/&lt;name&gt;</c>, each the target of a Radarr mapping of
+    ///     <c>/remote/&lt;name&gt;</c>, with an optional measurement timeout.
+    /// </summary>
+    public static StorageLayout Named(TimeSpan? measurementTimeout, params string[] names) =>
+        new([.. names.Select(name => Volume(name, VolumePath(name)))],
+            [.. names.Select(name => Mapping(StorageSource.Radarr, $"/remote/{name}", name))],
+            measurementTimeout);
+
+    /// <summary>The placeholder path of a volume created by <see cref="Named" />.</summary>
+    public static string VolumePath(string name) => $"/media/{name}";
+
+    /// <summary>One volume, <c>disk_a</c>, that only Sonarr maps to.</summary>
+    public static StorageLayout SonarrOnly() =>
+        new([Volume("disk_a", "/media/disk_a")], [Mapping(StorageSource.Sonarr, "/remote/tv", "disk_a")]);
+
     public static StorageAllocation On(string volume) =>
         StorageAllocation.Allocated(StorageVolumeName.Create(volume));
 

@@ -99,17 +99,44 @@ public sealed class NullTvStorageMeasurementProvider : ITvStorageMeasurementProv
 
 public interface ITvStorageRecommendationWorkflow
 {
+    /// <summary>
+    ///     Recommends from <paramref name="snapshots" />. In volume mode there is no run context here, so every preview is
+    ///     withheld; callers that have the run use the other overload.
+    /// </summary>
     Task<TvStorageRecommendation> RecommendAsync(
         IReadOnlyList<TvRankingItem> snapshots,
         TvPolicySettings policy,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Recommends from <paramref name="snapshots" />, which all belong to the run described by
+    ///     <paramref name="run" />. Volume mode reads the run's fingerprint and allocations from it and plans per volume
+    ///     against <paramref name="measurements" />, or a new measurement set when it is null. The legacy layout ignores
+    ///     both and behaves as the other overload.
+    /// </summary>
+    Task<TvStorageRecommendation> RecommendAsync(
+        IReadOnlyList<TvRankingItem> snapshots,
+        TvPolicySettings policy,
+        TvStorageRunContext run,
+        StorageVolumeMeasurementSet? measurements,
+        CancellationToken cancellationToken = default);
 }
 
+/// <summary>
+///     Produces the TV storage preview. The legacy single-path branch is unchanged. In volume mode (a non-legacy
+///     <see cref="StorageLayout" />) it applies the same library-level checks, then plans per volume group with
+///     <see cref="MultiVolumeRecommendationPlanner" /> and <see cref="SeriesRecommendationSelector" />, each group against
+///     its own deficit. No Sonarr mapping, a missing run context, or a run with no or another layout fingerprint withholds
+///     every group. Design 06's changed-series exclusion (06-D17) and season preview do not exist yet: the PR that adds
+///     them applies the exclusion before grouping and withholds the season preview with
+///     <see cref="StorageVolumeMode.SeasonPreviewUnavailableReason" /> (design 06 section 9).
+/// </summary>
 public sealed class TvStorageRecommendationWorkflow(
     ITvStorageMeasurementProvider storage,
     ITvProtectionStore protections,
     IClock clock,
-    StorageLayout storageLayout
+    StorageLayout storageLayout,
+    IStorageVolumeMeasurementService volumeMeasurements
 ) : ITvStorageRecommendationWorkflow
 {
     /// <summary>A workflow for the legacy single-path layout.</summary>
@@ -118,15 +145,237 @@ public sealed class TvStorageRecommendationWorkflow(
         ITvProtectionStore protections,
         IClock clock) : this(storage, protections, clock, StorageLayout.Empty) { }
 
-    public async Task<TvStorageRecommendation> RecommendAsync(
+    /// <summary>A workflow whose volume mode, if any, can never measure: every volume reads as failed.</summary>
+    public TvStorageRecommendationWorkflow(
+        ITvStorageMeasurementProvider storage,
+        ITvProtectionStore protections,
+        IClock clock,
+        StorageLayout storageLayout) : this(storage,
+        protections,
+        clock,
+        storageLayout,
+        new UnconfiguredStorageVolumeMeasurementService(storageLayout)) { }
+
+    public Task<TvStorageRecommendation> RecommendAsync(
         IReadOnlyList<TvRankingItem> snapshots,
         TvPolicySettings policy,
+        CancellationToken cancellationToken = default) =>
+        storageLayout.IsLegacy
+            ? RecommendLegacyAsync(snapshots, policy, cancellationToken)
+            : Task.FromResult(Unavailable(StorageVolumeMode.TvRunContextMissingReason));
+
+    public Task<TvStorageRecommendation> RecommendAsync(
+        IReadOnlyList<TvRankingItem> snapshots,
+        TvPolicySettings policy,
+        TvStorageRunContext run,
+        StorageVolumeMeasurementSet? measurements,
         CancellationToken cancellationToken = default)
     {
-        // Fail closed: volume mode has no single figure to recommend against until per-volume recommendations exist.
-        if (!storageLayout.IsLegacy)
-            return Unavailable(StorageVolumeMode.RecommendationsUnavailableReason);
+        ArgumentNullException.ThrowIfNull(run);
 
+        return storageLayout.IsLegacy
+            ? RecommendLegacyAsync(snapshots, policy, cancellationToken)
+            : RecommendPerVolumeAsync(snapshots, policy, run, measurements, cancellationToken);
+    }
+
+    /// <summary>The count and stored bytes of a group's selection that are allocated to one member volume.</summary>
+    internal static (int Count, long Bytes) SelectedOn(
+        TvVolumeGroupRecommendation group,
+        StorageVolumeName volume,
+        IReadOnlyDictionary<int, StorageAllocation> allocations)
+    {
+        var items = group
+            .Items
+            .Where(item => allocations.GetValueOrDefault(item.SonarrId)?.Volume == volume)
+            .ToList();
+
+        return (items.Count,
+            items.Aggregate(0L, (sum, item) => StorageVolumeRunRecords.AddSaturating(sum, item.StoredBytes)));
+    }
+
+    /// <summary>The TV groups as plan entries, so the run records them the same way as movies.</summary>
+    internal static IReadOnlyList<VolumeGroupPlan<TvVolumeGroupRecommendation>>? ToPlan(
+        TvStorageRecommendation recommendation) =>
+        recommendation.IsPerVolume
+            ? [
+                .. recommendation.Volumes.Select(group => new VolumeGroupPlan<TvVolumeGroupRecommendation>
+                {
+                    GroupName = group.GroupName,
+                    Members = group.Members,
+                    Status = group.Status,
+                    FailureCategory = group.FailureCategory,
+                    FreeBytes = group.CurrentFreeBytes,
+                    TotalBytes = group.StorageTotalBytes,
+                    AsOfUtc = group.StorageAsOfUtc,
+                    Set = group.Status == StorageVolumeStatus.Available
+                        ? group
+                        : null,
+                    IdenticalFiguresWarning = group.IdenticalFiguresWarning,
+                }),
+            ]
+            : null;
+
+    private async Task<TvStorageRecommendation> RecommendPerVolumeAsync(
+        IReadOnlyList<TvRankingItem> snapshots,
+        TvPolicySettings policy,
+        TvStorageRunContext run,
+        StorageVolumeMeasurementSet? measurements,
+        CancellationToken cancellationToken)
+    {
+        var sonarrVolumes = storageLayout.VolumesFor(StorageSource.Sonarr);
+
+        if (sonarrVolumes.Count == 0)
+            return Unavailable(StorageVolumeMode.NoSonarrMappingsReason);
+
+        if (run.StorageLayoutFingerprint is null)
+            return Unavailable(StorageVolumeMode.RankingPredatesLayoutReason);
+
+        if (!string.Equals(run.StorageLayoutFingerprint, storageLayout.Fingerprint, StringComparison.Ordinal))
+            return Unavailable(StorageVolumeMode.LayoutChangedReason);
+
+        if (snapshots.Count == 0)
+            return PerVolume([], []);
+
+        var rules = await protections
+            .GetActiveAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        // Checked before measuring, so an outdated ranking never waits for every volume, and again after it, because
+        // the freshness thresholds move with the clock.
+        if (GetLibraryReason(snapshots, policy, rules, clock.UtcNow) is { } earlyReason)
+            return Unavailable(earlyReason);
+
+        var set = measurements ??
+                  await volumeMeasurements
+                      .MeasureAsync(cancellationToken)
+                      .ConfigureAwait(false);
+
+        // Read after measuring, so a measurement taken during this call is never future-dated against it.
+        var now = clock.UtcNow;
+
+        // Reloaded after measuring, which can take a while, so a protection saved meanwhile is never missed.
+        rules = await protections
+            .GetActiveAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (GetLibraryReason(snapshots, policy, rules, now) is { } reason)
+            return Unavailable(reason);
+
+        // Design 06's changed-series exclusion (06-D17) belongs here, before grouping: it only removes candidates.
+        var candidates = snapshots
+            .Where(s => !HasCurrentProtection(s, rules))
+            .ToList();
+
+        VolumePlan<TvRankingItem, TvVolumeGroupRecommendation> plan;
+
+        try
+        {
+            plan = MultiVolumeRecommendationPlanner.Plan(set,
+                sonarrVolumes,
+                candidates,
+                item => run.Allocations.GetValueOrDefault(item.SonarrId) ??
+                        StorageAllocation.NotAllocated(StorageAllocationCode.PathMissing),
+                item => item.CanRecommend,
+                policy.StorageMeasurementFreshnessThreshold,
+                now,
+                (items, group) => SelectGroup(items, group, policy));
+        }
+        catch (OverflowException)
+        {
+            return Unavailable("TV reclaimable size exceeds the supported numeric range.");
+        }
+
+        return PerVolume([
+                .. plan.Groups.Select(group => group.Set ??
+                                               new TvVolumeGroupRecommendation
+                                               {
+                                                   GroupName = group.GroupName,
+                                                   Members = group.Members,
+                                                   Status = group.Status,
+                                                   FailureCategory = group.FailureCategory,
+                                                   CurrentFreeBytes = group.FreeBytes,
+                                                   StorageTotalBytes = group.TotalBytes,
+                                                   StorageAsOfUtc = group.AsOfUtc,
+                                                   TargetFreeBytes = policy.FreeSpaceBufferBytes,
+                                                   IdenticalFiguresWarning = group.IdenticalFiguresWarning,
+                                               }),
+            ],
+            [.. plan.Unallocated.Select(item => new TvUnallocatedSeries(item.Item.SonarrId, item.Code))]);
+    }
+
+    /// <summary>The library-level checks of the volume branch, the same as the single-path preview's.</summary>
+    private static string? GetLibraryReason(
+        IReadOnlyList<TvRankingItem> snapshots,
+        TvPolicySettings policy,
+        IReadOnlyList<TvProtectionRule> rules,
+        DateTimeOffset now)
+    {
+        if (snapshots.Any(s => s.PolicyVersion != policy.PolicyVersion))
+            return "TV policy changed; refresh TV ranking before previewing recommendations.";
+
+        if (snapshots.Any(s => s.CanRecommend && !SourcesAreFresh(s, policy, now)))
+            return "TV ranking source data is stale or future-dated; refresh TV ranking.";
+
+        return rules.Any(r => r.UpdatedUtc > snapshots.Min(s => s.EvaluatedUtc))
+            ? "TV protections changed; refresh TV ranking before previewing recommendations."
+            : null;
+    }
+
+    private static TvVolumeGroupRecommendation SelectGroup(
+        IReadOnlyList<TvRankingItem> items,
+        StorageVolumeGroup group,
+        TvPolicySettings policy)
+    {
+        var deficit = Math.Max(0, policy.FreeSpaceBufferBytes - group.FreeBytes);
+
+        var selected = new SeriesRecommendationSelector()
+            .Select(items
+                    .Where(s => s.CanRecommend)
+                    .Select(s => new SeriesRecommendationCandidate(s.SonarrId,
+                        s.TotalScore!.Value,
+                        s.StoredBytes,
+                        s.IsEligible,
+                        s.IsProtected))
+                    .ToArray(),
+                deficit)
+            .Select(c => items.Single(s => s.SonarrId == c.SonarrId))
+            .ToArray();
+
+        var reclaimed = selected.Aggregate(0L, (sum, s) => checked(sum + s.StoredBytes));
+
+        return new()
+        {
+            GroupName = group.Name,
+            Members = group.Members,
+            Status = StorageVolumeStatus.Available,
+            CurrentFreeBytes = group.FreeBytes,
+            StorageTotalBytes = group.TotalBytes,
+            StorageAsOfUtc = group.AsOfUtc,
+            TargetFreeBytes = policy.FreeSpaceBufferBytes,
+            TotalReclaimedBytes = reclaimed,
+            TargetSatisfied = reclaimed >= deficit,
+            Items = selected,
+            IdenticalFiguresWarning = group.IdenticalFiguresWarning,
+        };
+    }
+
+    private static TvStorageRecommendation PerVolume(
+        IReadOnlyList<TvVolumeGroupRecommendation> volumes,
+        IReadOnlyList<TvUnallocatedSeries> unallocated) =>
+        new()
+        {
+            IsAvailable = false,
+            IsPerVolume = true,
+            UnavailableReason = StorageVolumeMode.TvShownPerVolumeReason,
+            Volumes = volumes,
+            Unallocated = unallocated,
+        };
+
+    private async Task<TvStorageRecommendation> RecommendLegacyAsync(
+        IReadOnlyList<TvRankingItem> snapshots,
+        TvPolicySettings policy,
+        CancellationToken cancellationToken)
+    {
         StorageMeasurement? measurement;
 
         try
@@ -246,7 +495,8 @@ public sealed class TvRankingQueryService(
     ITvStorageRecommendationWorkflow recommendations,
     IRankingScheduler scheduler,
     ISeerrRequestHistoryProvider requests,
-    ISeerrRequesterDirectory requesterDirectory
+    ISeerrRequesterDirectory requesterDirectory,
+    StorageLayout? storageLayout = null
 ) : ITvRankingQueryService
 {
     public Task<TvRankingOverview> GetOverviewAsync(CancellationToken cancellationToken = default) =>
@@ -303,10 +553,34 @@ public sealed class TvRankingQueryService(
                 {
                     UnavailableReason = "No completed TV ranking is available.",
                 }
-                : await recommendations
-                    .RecommendAsync(snapshots, policy, cancellationToken)
+                : await RecommendAsync(completed, snapshots, policy, cancellationToken)
                     .ConfigureAwait(false),
         };
+    }
+
+    // Volume mode reads the fingerprint and allocations of the run the snapshots belong to, never the latest run.
+    private async Task<TvStorageRecommendation> RecommendAsync(
+        RankingRunRecord completed,
+        IReadOnlyList<TvRankingItem> snapshots,
+        TvPolicySettings policy,
+        CancellationToken cancellationToken)
+    {
+        if (storageLayout is null || storageLayout.IsLegacy)
+            return await recommendations
+                .RecommendAsync(snapshots, policy, cancellationToken)
+                .ConfigureAwait(false);
+
+        var allocations = await rankings
+            .GetAllocationsAsync(completed.RunId, cancellationToken)
+            .ConfigureAwait(false);
+
+        return await recommendations
+            .RecommendAsync(snapshots,
+                policy,
+                new TvStorageRunContext(completed.StorageLayoutFingerprint, allocations),
+                null,
+                cancellationToken)
+            .ConfigureAwait(false);
     }
 
     public Task TriggerManualRunAsync(CancellationToken cancellationToken = default) =>
