@@ -155,14 +155,20 @@ internal sealed class DeletionReviewService(
         if (!movies.TryGetValue(entry.ManagerId, out var matches))
             return DeletionReviewHint.RecordNotFound;
 
-        // Two records with one ID is a response Cleanarr cannot interpret.
-        if (matches.Count != 1 || entry.TmdbId is not { } tmdbId)
+        // Two records with one ID is a response Cleanarr cannot interpret, and Radarr reports a missing TMDb ID as 0.
+        if (matches.Count != 1 || Known(entry.TmdbId) is not { } tmdbId || Known(matches[0].TmdbId) is not { } current)
             return DeletionReviewHint.CouldNotCheck;
 
-        return matches[0].TmdbId == tmdbId
+        return current == tmdbId
             ? DeletionReviewHint.RecordPresent
             : DeletionReviewHint.RecordChanged;
     }
+
+    /// <summary>A stable ID, or null when it is missing: Radarr and Sonarr report an unavailable ID as 0.</summary>
+    private static int? Known(int? id) =>
+        id is > 0
+            ? id
+            : null;
 
     private static DeletionReviewHint HintForSeries(
         DeletionAuditEntry entry,
@@ -174,21 +180,22 @@ internal sealed class DeletionReviewService(
         if (!series.TryGetValue(entry.ManagerId, out var matches))
             return DeletionReviewHint.RecordNotFound;
 
-        if (matches.Count != 1 || (entry.TvdbId is null && entry.TmdbId is null))
+        if (matches.Count != 1)
             return DeletionReviewHint.CouldNotCheck;
 
-        var current = matches[0];
+        // Only positive IDs on both sides are compared, as SeriesDeletionRevalidator does.
+        var (tvdb, tmdb) = (Known(entry.TvdbId), Known(entry.TmdbId));
+        var (currentTvdb, currentTmdb) = (Known(matches[0].TvdbId), Known(matches[0].TmdbId));
 
-        // A stable ID present on both sides that differs means other media. A side with no ID says nothing.
-        var tvdbDiffers = entry.TvdbId is { } tvdbId && current.TvdbId is { } currentTvdb && currentTvdb != tvdbId;
-        var tmdbDiffers = entry.TmdbId is { } tmdbId && current.TmdbId is { } currentTmdb && currentTmdb != tmdbId;
+        // A stable ID known on both sides that differs means other media. A side with no ID says nothing.
+        var tvdbDiffers = tvdb is not null && currentTvdb is not null && currentTvdb != tvdb;
+        var tmdbDiffers = tmdb is not null && currentTmdb is not null && currentTmdb != tmdb;
 
         if (tvdbDiffers || tmdbDiffers)
             return DeletionReviewHint.RecordChanged;
 
-        // With no recorded ID left to compare, Cleanarr cannot tell whether it is the same series.
-        var anyMatch = (entry.TvdbId is not null && current.TvdbId == entry.TvdbId) ||
-                       (entry.TmdbId is not null && current.TmdbId == entry.TmdbId);
+        // With no known ID left to compare, Cleanarr cannot tell whether it is the same series.
+        var anyMatch = (tvdb is not null && currentTvdb == tvdb) || (tmdb is not null && currentTmdb == tmdb);
 
         return anyMatch
             ? DeletionReviewHint.RecordPresent

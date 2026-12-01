@@ -371,6 +371,35 @@ public sealed class DeletionReviewServiceTests
     }
 
     [Fact]
+    public async Task GetHintsAsync_RadarrReportsNoTmdbId_CouldNotCheck()
+    {
+        // Radarr reports a missing TMDb ID as 0: that is unverifiable, not other media.
+        _radarr.Movies = [RadarrMovie(42, 0)];
+        var movie = Movie(DeletionAuditOutcome.Pending, true);
+
+        var hints = await Service().GetHintsAsync([movie]);
+
+        Assert.Equal(DeletionReviewHint.CouldNotCheck, hints[movie.Id]);
+    }
+
+    [Fact]
+    public async Task GetHintsAsync_SonarrReportsAZeroId_ComparesOnlyKnownIds()
+    {
+        _sonarr.Series = [SonarrSeries(7, 101, 0), SonarrSeries(9, 0, 0)];
+        var tmdbZero = Series(DeletionAuditOutcome.Pending, true);
+
+        var bothZero = Series(DeletionAuditOutcome.Pending, true) with
+        {
+            ManagerId = 9,
+        };
+
+        var hints = await Service().GetHintsAsync([tmdbZero, bothZero]);
+
+        Assert.Equal(DeletionReviewHint.RecordPresent, hints[tmdbZero.Id]);
+        Assert.Equal(DeletionReviewHint.CouldNotCheck, hints[bothZero.Id]);
+    }
+
+    [Fact]
     public async Task GetHintsAsync_EmptyList_MakesNoCalls()
     {
         Assert.Empty(await Service().GetHintsAsync([]));
