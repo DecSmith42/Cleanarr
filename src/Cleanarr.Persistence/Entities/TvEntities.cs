@@ -39,7 +39,43 @@ public sealed class TvPolicyEntity
 
     public long StorageImpactNormalizationCapBytes { get; set; }
 
+    /// <summary>Whether TV runs rank individual seasons. Rows stored before season ranking existed read false.</summary>
+    public bool EnableSeasonCandidates { get; set; }
+
+    /// <summary>
+    ///     Rows stored before season ranking existed read true. The non-zero season defaults are migration column
+    ///     defaults, never model defaults, so a stored false or zero always reads back as written.
+    /// </summary>
+    public bool ProtectSpecialsFromSeasonCleanup { get; set; } = true;
+
+    public int SeasonEpisodePlaysNormalizationCap { get; set; } = 10;
+
+    public int SeasonDistinctViewersNormalizationCap { get; set; } = 5;
+
+    public long SeasonStorageImpactNormalizationCapBytes { get; set; } = 20_000_000_000;
+
     public List<TvRuleWeightEntity> RuleWeights { get; set; } = [];
+
+    /// <summary>
+    ///     The stored season rule rows. A version stored before season ranking existed has none; the repository appends
+    ///     each missing season rule disabled when it loads the version, and never writes it back.
+    /// </summary>
+    public List<TvSeasonRuleWeightEntity> SeasonRuleWeights { get; set; } = [];
+}
+
+public sealed class TvSeasonRuleWeightEntity
+{
+    public int PolicyVersion { get; set; }
+
+    public string RuleId { get; set; } = string.Empty;
+
+    public string DisplayName { get; set; } = string.Empty;
+
+    public int Position { get; set; }
+
+    public double Weight { get; set; }
+
+    public bool IsEnabled { get; set; }
 }
 
 public sealed class TvRuleWeightEntity
@@ -105,6 +141,18 @@ public sealed class TvRunEntity
     ///     for runs made before fingerprints existed. A hash of configuration, never a path.
     /// </summary>
     public string? StorageLayoutFingerprint { get; set; }
+
+    /// <summary>
+    ///     Season diagnostic counts (design 06 section 14): aggregate counts and bytes only. All four are null when the
+    ///     run ranked no seasons.
+    /// </summary>
+    public int? DiagSeasonsNumberingOnly { get; set; }
+
+    public int? DiagSeasonsSharedFileOnly { get; set; }
+
+    public long? DiagBytesSingleSeasonOrDaily { get; set; }
+
+    public int? DiagSeasonsPlaysInOneEpisode { get; set; }
 
     public List<TvRunFailureEntity> Failures { get; set; } = [];
 
@@ -258,6 +306,128 @@ public sealed class TvSnapshotTimestampEntity
     public string Source { get; set; } = string.Empty;
 
     public DateTimeOffset AsOfUtc { get; set; }
+}
+
+/// <summary>
+///     One season row of a TV run, keyed by run, Sonarr series ID and season number, and owned by its series snapshot.
+///     No path, relative path or title is stored. Source timestamps are those of the series snapshot.
+/// </summary>
+public sealed class TvSeasonSnapshotEntity
+{
+    public Guid RunId { get; set; }
+
+    public int SonarrId { get; set; }
+
+    public int SeasonNumber { get; set; }
+
+    /// <summary>The series TVDb ID; null when the series has none.</summary>
+    public int? SeriesTvdbId { get; set; }
+
+    public int Position { get; set; }
+
+    public int StoredFileCount { get; set; }
+
+    public int StoredEpisodeCount { get; set; }
+
+    public long StoredBytes { get; set; }
+
+    public DateTimeOffset? LatestAiredUtc { get; set; }
+
+    public DateTimeOffset? LatestAddedUtc { get; set; }
+
+    public int? EpisodePlays { get; set; }
+
+    public int? DistinctViewers { get; set; }
+
+    public DateTimeOffset? LastWatchedUtc { get; set; }
+
+    public DateTimeOffset? WatchWindowStartUtc { get; set; }
+
+    public int PolicyVersion { get; set; }
+
+    public DateTimeOffset EvaluatedUtc { get; set; }
+
+    public bool IsEligible { get; set; }
+
+    public bool IsProtected { get; set; }
+
+    public double? TotalScore { get; set; }
+
+    public List<TvSeasonSnapshotFindingEntity> Findings { get; set; } = [];
+
+    public List<TvSeasonSnapshotContributionEntity> Contributions { get; set; } = [];
+
+    public List<TvSeasonSnapshotFileEntity> Files { get; set; } = [];
+
+    public List<TvSeasonSnapshotEpisodeEntity> Episodes { get; set; } = [];
+}
+
+public sealed class TvSeasonSnapshotFindingEntity
+{
+    public Guid RunId { get; set; }
+
+    public int SonarrId { get; set; }
+
+    public int SeasonNumber { get; set; }
+
+    public string Stage { get; set; } = string.Empty;
+
+    public int Position { get; set; }
+
+    public string Code { get; set; } = string.Empty;
+
+    public string Message { get; set; } = string.Empty;
+}
+
+public sealed class TvSeasonSnapshotContributionEntity
+{
+    public Guid RunId { get; set; }
+
+    public int SonarrId { get; set; }
+
+    public int SeasonNumber { get; set; }
+
+    public int Position { get; set; }
+
+    public string RuleId { get; set; } = string.Empty;
+
+    public string DisplayName { get; set; } = string.Empty;
+
+    public double NormalizedValue { get; set; }
+
+    public double Weight { get; set; }
+
+    public double WeightedValue { get; set; }
+
+    public string Explanation { get; set; } = string.Empty;
+}
+
+/// <summary>One episode file a season owns. No path is stored.</summary>
+public sealed class TvSeasonSnapshotFileEntity
+{
+    public Guid RunId { get; set; }
+
+    public int SonarrId { get; set; }
+
+    public int SeasonNumber { get; set; }
+
+    public int EpisodeFileId { get; set; }
+
+    public long SizeBytes { get; set; }
+}
+
+/// <summary>One episode of a season, with its file when it has one. No title is stored.</summary>
+public sealed class TvSeasonSnapshotEpisodeEntity
+{
+    public Guid RunId { get; set; }
+
+    public int SonarrId { get; set; }
+
+    public int SeasonNumber { get; set; }
+
+    public int EpisodeId { get; set; }
+
+    public int? EpisodeFileId { get; set; }
 }
 
 public sealed class TvIdentityMappingEntity
