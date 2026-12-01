@@ -435,7 +435,7 @@ public sealed class TvWorkflowTests
     }
 
     [Fact]
-    public async Task VolumeMode_WithholdsTheTvPreviewWithTheFixedReason()
+    public async Task VolumeMode_WithoutTheRunContext_WithholdsTheTvPreview()
     {
         var stores = new TvMemoryStores();
         var clock = new FrozenClock(TvTestData.Now);
@@ -457,7 +457,8 @@ public sealed class TvWorkflowTests
         var recommendation = await volumeMode.RecommendAsync([TvTestData.Item()], policy);
 
         Assert.False(recommendation.IsAvailable);
-        Assert.Equal("Per-volume storage recommendations are not available in this version.",
+        Assert.False(recommendation.IsPerVolume);
+        Assert.Equal("TV storage recommendations need the ranking run's storage allocations.",
             recommendation.UnavailableReason);
         Assert.Empty(recommendation.Items);
         Assert.Null(recommendation.CurrentFreeBytes);
@@ -617,7 +618,7 @@ public sealed class TvWorkflowTests
             },
             stores.Allocations[run.RunId]);
 
-        var failure = Assert.Single(run.Failures);
+        var failure = Assert.Single(run.Failures, failure => failure.Source != StorageSourceNames.Storage);
         Assert.Equal(StorageSourceNames.StorageAllocation, failure.Source);
         Assert.Equal(SourceFailureSeverity.Informational, failure.Severity);
         Assert.Equal("2 series could not be assigned to a storage volume.", failure.ErrorMessage);
@@ -659,7 +660,7 @@ public sealed class TvWorkflowTests
             .RunAsync();
 
         var run = Assert.Single(stores.Runs);
-        Assert.Empty(run.Failures);
+        Assert.DoesNotContain(run.Failures, failure => failure.Source != StorageSourceNames.Storage);
         Assert.Equal(VolumeModeLayouts.On("disk_b"), stores.Allocations[run.RunId][1]);
     }
 

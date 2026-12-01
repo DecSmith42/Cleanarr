@@ -135,6 +135,15 @@
                     </MudAlert>
 
                     break;
+                case StorageMeasurementStatus.PerVolume:
+                    @* Per-volume cards and their delete-through-rank controls are not built yet: no bulk delete here. *@
+                    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined"
+                              data-testid="ranking-recommendations-per-volume">
+                        Storage volumes are configured, so recommendations are calculated per volume. This page does not
+                        show per-volume recommendations yet.
+                    </MudAlert>
+
+                    break;
                 case StorageMeasurementStatus.Available:
                     var set = _overview.Recommendations.Recommendations!;
 

@@ -56,7 +56,7 @@ public sealed class StorageVolumeMeasurer(IStorageVolumeSource volumes, IClock c
               throw new InvalidOperationException("No mounted volume contains the configured storage path.");
 
         if (!volumes.MeasuresAnyDirectory && volumes.RefusesRootMount && IsRoot(target))
-            throw new InvalidOperationException("The configured storage path is not on a mounted volume.");
+            throw new StorageVolumeNotMountedException();
 
         var space = volumes.Measure(target);
 

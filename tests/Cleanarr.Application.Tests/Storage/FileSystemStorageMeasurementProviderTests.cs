@@ -168,7 +168,7 @@ public sealed class FileSystemStorageMeasurementProviderTests
             },
         };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateProvider("/data/movies", volumes)
+        await Assert.ThrowsAsync<StorageVolumeNotReadyException>(() => CreateProvider("/data/movies", volumes)
             .GetCurrentAsync());
     }
 
@@ -244,7 +244,7 @@ public sealed class FileSystemStorageMeasurementProviderTests
             },
         };
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var exception = await Assert.ThrowsAsync<StorageVolumeNotMountedException>(() =>
             CreateProvider("/app", volumes)
                 .GetCurrentAsync());
 
@@ -287,7 +287,7 @@ public sealed class FileSystemStorageMeasurementProviderTests
             },
         };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateProvider("/media", volumes)
+        await Assert.ThrowsAsync<StorageVolumeNotMountedException>(() => CreateProvider("/media", volumes)
             .GetCurrentAsync());
 
         Assert.Empty(volumes.MeasuredPaths);
@@ -309,7 +309,7 @@ public sealed class FileSystemStorageMeasurementProviderTests
             },
         };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateProvider("/media/movies/linked", volumes)
+        await Assert.ThrowsAsync<StorageVolumeNotMountedException>(() => CreateProvider("/media/movies/linked", volumes)
             .GetCurrentAsync());
 
         Assert.Empty(volumes.MeasuredPaths);
@@ -347,7 +347,7 @@ public sealed class FileSystemStorageMeasurementProviderTests
             },
         };
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var exception = await Assert.ThrowsAsync<StorageVolumeNotMountedException>(() =>
             new FileSystemTvStorageMeasurementProvider("/media/tv", volumes, new FrozenClock(Now))
                 .GetCurrentAsync());
 

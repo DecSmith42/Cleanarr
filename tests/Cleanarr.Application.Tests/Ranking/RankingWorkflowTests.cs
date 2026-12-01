@@ -54,7 +54,7 @@ public sealed class RankingWorkflowTests
             failure =>
             {
                 Assert.Equal(StorageSourceNames.Storage, failure.Source);
-                Assert.Equal("The volume is not ready.", failure.ErrorMessage);
+                Assert.Equal("The configured storage volume could not be measured.", failure.ErrorMessage);
                 Assert.Equal(Now, failure.OccurredUtc);
             });
     }
@@ -264,7 +264,7 @@ public sealed class RankingWorkflowTests
 
         await workflow.RunAsync();
 
-        Assert.Equal([TautulliFailure], runStore.Failures);
+        Assert.Equal([TautulliFailure], runStore.Failures.Where(failure => failure.Source != StorageSourceNames.Storage));
     }
 
     [Fact]
@@ -535,6 +535,8 @@ public sealed class RankingWorkflowTests
 
         public IReadOnlyList<RankingRunSourceFailure> Failures { get; private set; } = [];
 
+        public IReadOnlyList<RunVolumeMeasurement>? VolumeMeasurements { get; private set; }
+
         public bool StartCalled { get; private set; }
 
         public string? StartedFingerprint { get; private set; }
@@ -578,6 +580,17 @@ public sealed class RankingWorkflowTests
             Failures = failures ?? [];
 
             return Task.CompletedTask;
+        }
+
+        public async Task CompleteVolumeRunAsync(
+            Guid runId,
+            DateTimeOffset completedUtc,
+            IReadOnlyList<RankingRunSourceFailure> failures,
+            IReadOnlyList<RunVolumeMeasurement> volumeMeasurements,
+            CancellationToken cancellationToken = default)
+        {
+            await CompleteRunAsync(runId, completedUtc, null, null, null, null, null, failures, cancellationToken);
+            VolumeMeasurements = volumeMeasurements;
         }
 
         public Task FailRunAsync(

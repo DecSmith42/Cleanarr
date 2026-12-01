@@ -11,8 +11,11 @@ namespace Cleanarr.Application.Ranking;
 ///     run outright and persists no partial snapshots. In volume mode (a non-legacy <see cref="StorageLayout" />) the
 ///     run records the layout fingerprint when it starts, allocates each movie to a volume from Radarr's folder path,
 ///     and saves one allocation per snapshot with the snapshots. It never measures or selects against a single figure
-///     there, because an unallocated movie must never be counted; per-volume recommendations are not implemented, so
-///     the run stores no storage or recommendation totals.
+///     there, because an unallocated movie must never be counted. Instead it takes one measurement set, plans per-volume
+///     recommendations over the allocated movies, and stores one record per configured volume, plus one
+///     <see cref="StorageSourceNames.Storage" /> failure with fixed text for each volume that is not available; the single
+///     storage and recommendation columns stay null. A legacy measurement failure is recorded with fixed text chosen from
+///     its category, never the exception message, which could contain the configured path.
 /// </summary>
 public sealed class RankingWorkflow(
     IClock clock,
@@ -28,7 +31,8 @@ public sealed class RankingWorkflow(
     IRankingRunStore runStore,
     IRankingProgressReporter progress,
     ISeerrRequesterDirectory requesterDirectory,
-    StorageLayout storageLayout
+    StorageLayout storageLayout,
+    IStorageVolumeMeasurementService? volumeMeasurements = null
 ) : IRankingWorkflow
 {
     public async Task<IReadOnlyList<RankingSnapshot>> RunAsync(CancellationToken cancellationToken = default)
@@ -103,19 +107,30 @@ public sealed class RankingWorkflow(
 
             progress.Report(RankingProgressPhase.SavingResults);
 
-            RankingRunSourceFailure? storageFailure;
-            RecommendationTotals recommendation;
-
             if (storageLayout.IsLegacy)
             {
                 await snapshotStore
                     .SaveAsync(runId, snapshots, cancellationToken)
                     .ConfigureAwait(false);
 
-                recommendation = await BuildRecommendationAsync(snapshots, policy, asOfUtc, cancellationToken)
+                var recommendation = await BuildRecommendationAsync(snapshots, policy, asOfUtc, cancellationToken)
                     .ConfigureAwait(false);
 
-                storageFailure = recommendation.MeasurementFailure;
+                IReadOnlyList<RankingRunSourceFailure> failures = recommendation.MeasurementFailure is { } storageFailure
+                    ? [.. gathered.Failures, storageFailure]
+                    : gathered.Failures;
+
+                await runStore
+                    .CompleteRunAsync(runId,
+                        clock.UtcNow,
+                        recommendation.StorageFreeBytes,
+                        recommendation.StorageTotalBytes,
+                        recommendation.StorageAsOfUtc,
+                        recommendation.ItemCount,
+                        recommendation.TotalReclaimedBytes,
+                        failures,
+                        cancellationToken)
+                    .ConfigureAwait(false);
             }
             else
             {
@@ -126,30 +141,33 @@ public sealed class RankingWorkflow(
                     .ConfigureAwait(false);
 
                 // No single-figure measurement or selection in volume mode: it would count unallocated movies.
-                recommendation = RecommendationTotals.None;
-
-                storageFailure = StorageSourceNames.AllocationFailure(
+                var allocationFailure = StorageSourceNames.AllocationFailure(
                     allocations.Values.Count(allocation => allocation.Code != StorageAllocationCode.Allocated),
                     "movie",
                     "movies",
                     asOfUtc);
+
+                var (records, volumeFailures) = await BuildVolumeRecordsAsync(snapshots,
+                        allocations,
+                        policy,
+                        asOfUtc,
+                        activity,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+
+                IReadOnlyList<RankingRunSourceFailure> failures =
+                [
+                    .. gathered.Failures,
+                    .. allocationFailure is null
+                        ? Array.Empty<RankingRunSourceFailure>()
+                        : [allocationFailure],
+                    .. volumeFailures,
+                ];
+
+                await runStore
+                    .CompleteVolumeRunAsync(runId, clock.UtcNow, failures, records, cancellationToken)
+                    .ConfigureAwait(false);
             }
-
-            IReadOnlyList<RankingRunSourceFailure> failures = storageFailure is not null
-                ? [.. gathered.Failures, storageFailure]
-                : gathered.Failures;
-
-            await runStore
-                .CompleteRunAsync(runId,
-                    clock.UtcNow,
-                    recommendation.StorageFreeBytes,
-                    recommendation.StorageTotalBytes,
-                    recommendation.StorageAsOfUtc,
-                    recommendation.ItemCount,
-                    recommendation.TotalReclaimedBytes,
-                    failures,
-                    cancellationToken)
-                .ConfigureAwait(false);
 
             // Only a completed run replaces the requester names, so a failed run never shows mismatched ones.
             requesterDirectory.Replace(SeerrRequestLibrary.Movies,
@@ -253,6 +271,54 @@ public sealed class RankingWorkflow(
             candidate => (candidate.StorageLocation ?? ArrStorageLocation.Missing).Allocate(storageLayout,
                 StorageSource.Radarr));
 
+    /// <summary>
+    ///     Takes one measurement set and plans per-volume recommendations over the run's own snapshots, as the legacy
+    ///     branch selects over them. The clock is read again after measuring, so a measurement taken during the run is
+    ///     never future-dated against the run's start.
+    /// </summary>
+    private async Task<(IReadOnlyList<RunVolumeMeasurement> Records, IReadOnlyList<RankingRunSourceFailure> Failures)>
+        BuildVolumeRecordsAsync(
+            IReadOnlyList<RankingSnapshot> snapshots,
+            IReadOnlyDictionary<int, StorageAllocation> allocations,
+            ScoringPolicyContext policy,
+            DateTimeOffset asOfUtc,
+            Activity? activity,
+            CancellationToken cancellationToken)
+    {
+        var measurements = await (volumeMeasurements ?? new UnconfiguredStorageVolumeMeasurementService(storageLayout))
+            .MeasureAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var now = clock.UtcNow;
+        var radarrVolumes = storageLayout.VolumesFor(StorageSource.Radarr);
+
+        // With no Radarr mapping every group is withheld at library level, so nothing is planned.
+        var plan = radarrVolumes.Count == 0
+            ? null
+            : StorageRecommendationWorkflow.PlanMovies(storageLayout,
+                measurements,
+                snapshots,
+                allocations,
+                policy,
+                recommendationSelector,
+                now);
+
+        var result = StorageVolumeRunRecords.Build(measurements,
+            plan?.Groups,
+            radarrVolumes,
+            (set, volume) => StorageRecommendationWorkflow.SelectedOn(set, volume, allocations),
+            asOfUtc);
+
+        // Counts only: never a volume label, path, or title.
+        activity?.SetTag("cleanarr.storage.volume_count", measurements.Volumes.Count);
+        activity?.SetTag("cleanarr.storage.group_count", measurements.Groups.Count);
+        activity?.SetTag("cleanarr.storage.withheld_volume_count",
+            result.Records.Count(record => record.Status != StorageVolumeStatus.Available));
+        activity?.SetTag("cleanarr.storage.unallocated_count", plan?.Unallocated.Count ?? 0);
+
+        return result;
+    }
+
     private async Task<RecommendationTotals> BuildRecommendationAsync(
         IReadOnlyList<RankingSnapshot> snapshots,
         ScoringPolicyContext policy,
@@ -270,16 +336,14 @@ public sealed class RankingWorkflow(
         catch (Exception ex) when (StorageMeasurementFailure.IsMeasurementFailure(ex))
         {
             // The snapshots are already saved and stay valid; only the recommendation is withheld, and the failure
-            // is recorded on the run instead of failing it.
+            // is recorded on the run instead of failing it. The text is fixed, chosen from the failure's category:
+            // .NET can put the configured path in an exception message, so the message is never persisted.
             return new()
             {
                 MeasurementFailure = new()
                 {
                     Source = StorageSourceNames.Storage,
-                    ErrorMessage = ex.Message is { Length: > 0 } message
-                        ? message
-                        : ex.GetType()
-                            .Name,
+                    ErrorMessage = StorageVolumeFailures.LegacyMessage(StorageVolumeFailures.Categorize(ex)),
                     OccurredUtc = asOfUtc,
                 },
             };

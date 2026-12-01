@@ -106,9 +106,10 @@ public static class CleanarrStorageConfiguration
     /// <summary>
     ///     Validates the section and registers the <see cref="StorageLayout" /> singleton. A legacy layout registers
     ///     exactly what single-path configuration always has: one measurement provider per non-blank
-    ///     <c>Storage:Path</c> or <c>Storage:TvPath</c>. Volume mode registers no measurement provider, and both
-    ///     recommendation workflows withhold every preview until per-volume recommendations exist. Must run before
-    ///     <c>AddCleanarrApplication</c>, whose fallback registers a legacy layout.
+    ///     <c>Storage:Path</c> or <c>Storage:TvPath</c>. Volume mode registers no single-path provider; it registers the
+    ///     <see cref="IStorageVolumeMeasurementService" /> that measures every volume for the per-volume recommendations.
+    ///     Must run before <c>AddCleanarrApplication</c>, whose fallbacks register a legacy layout and a measurement
+    ///     service that fails closed.
     /// </summary>
     /// <returns>The startup warnings to log once the host is built, each naming keys only.</returns>
     public static IReadOnlyList<string> AddCleanarrStorage(this IServiceCollection services, IConfiguration configuration)
@@ -140,6 +141,8 @@ public static class CleanarrStorageConfiguration
                         provider.GetRequiredService<IStorageVolumeSource>(),
                         provider.GetRequiredService<IClock>()));
         }
+        else
+            services.AddSingleton<IStorageVolumeMeasurementService, StorageVolumeMeasurementService>();
 
         return StorageLayoutFactory.GetStartupWarnings(options, layout);
     }

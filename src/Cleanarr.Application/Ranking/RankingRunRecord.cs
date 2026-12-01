@@ -92,5 +92,43 @@ public sealed record RankingRunRecord
     /// </summary>
     public string? StorageLayoutFingerprint { get; init; }
 
+    /// <summary>
+    ///     One entry per configured volume for a run made in volume mode, ordered by volume name; empty for legacy-mode
+    ///     and pre-feature runs, whose single figures are in the storage columns above.
+    /// </summary>
+    public IReadOnlyList<RunVolumeMeasurement> VolumeMeasurements { get; init; } = [];
+
     public required IReadOnlyList<RankingRunSourceFailure> Failures { get; init; }
+}
+
+/// <summary>
+///     One configured volume as a volume-mode run saw it: its label, the group it formed, its status for the run's
+///     library, its figures, and how much of that library's selection is on it. It holds no path.
+/// </summary>
+public sealed record RunVolumeMeasurement
+{
+    public required StorageVolumeName VolumeName { get; init; }
+
+    /// <summary>The name of the volume group it formed, or null when it formed none because it was not available.</summary>
+    public string? GroupName { get; init; }
+
+    public required StorageVolumeStatus Status { get; init; }
+
+    /// <summary>Why it was withheld; null exactly when <see cref="Status" /> is available.</summary>
+    public StorageVolumeFailureCategory? FailureCategory { get; init; }
+
+    public long? FreeBytes { get; init; }
+
+    public long? TotalBytes { get; init; }
+
+    public DateTimeOffset? AsOfUtc { get; init; }
+
+    /// <summary>
+    ///     How many selected items are allocated to this volume; null when its group was not selected from. Members of
+    ///     one group each count their own items, so rows add up without double counting.
+    /// </summary>
+    public int? RecommendationItemCount { get; init; }
+
+    /// <summary>The reclaimable bytes of the selected items allocated to this volume; null like the count.</summary>
+    public long? RecommendationReclaimedBytes { get; init; }
 }

@@ -429,35 +429,6 @@ public sealed class StorageRecommendationWorkflowTests
     }
 
     [Fact]
-    public async Task RecommendAsync_InVolumeMode_IsUnavailableWithoutMeasuringOrSelecting()
-    {
-        var selector = new RecordingSelector();
-
-        // A fresh measurement and snapshots that would otherwise produce a set: volume mode must still withhold.
-        var workflow = new StorageRecommendationWorkflow(
-            new ThrowingMeasurementProvider(new InvalidOperationException("Volume mode must not measure.")),
-            new FakeSnapshotStoreThatThrowsIfCalled(),
-            new FakePolicyProvider(CreatePolicy()),
-            new FakeProtectionRuleStore([]),
-            selector,
-            new FrozenClock(Now),
-            VolumeLayout());
-
-        var latest = await workflow.RecommendAsync();
-        var given = await workflow.RecommendAsync([CreateSnapshot()]);
-
-        foreach (var outcome in new[] { latest, given })
-        {
-            Assert.Equal(StorageMeasurementStatus.Unavailable, outcome.MeasurementStatus);
-            Assert.Null(outcome.Recommendations);
-            Assert.Equal("Per-volume storage recommendations are not available in this version.",
-                outcome.WithheldReason);
-        }
-
-        Assert.Null(selector.ReceivedCandidates);
-    }
-
-    [Fact]
     public async Task RecommendAsync_WithAnExplicitLegacyLayout_BehavesAsBefore()
     {
         var selector = new RecordingSelector();
@@ -468,7 +439,9 @@ public sealed class StorageRecommendationWorkflowTests
             new FakeProtectionRuleStore([]),
             selector,
             new FrozenClock(Now),
-            StorageLayout.Empty);
+            StorageLayout.Empty,
+            new ThrowingRunStore(),
+            new ThrowingVolumeMeasurementService());
 
         var outcome = await workflow.RecommendAsync();
 
@@ -570,6 +543,51 @@ public sealed class StorageRecommendationWorkflowTests
             throw new NotSupportedException();
 
         public Task DeactivateAsync(Guid id, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>A run store that the legacy branch must never read.</summary>
+    private sealed class ThrowingRunStore : IRankingRunStore
+    {
+        public Task<Guid> StartRunAsync(
+            int policyVersion,
+            DateTimeOffset startedUtc,
+            string? storageLayoutFingerprint,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<string?> GetStorageLayoutFingerprintAsync(
+            Guid runId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task CompleteRunAsync(
+            Guid runId,
+            DateTimeOffset completedUtc,
+            long? storageFreeBytes,
+            long? storageTotalBytes,
+            DateTimeOffset? storageAsOfUtc,
+            int? recommendationItemCount,
+            long? recommendationTotalReclaimedBytes,
+            IReadOnlyList<RankingRunSourceFailure>? failures = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task FailRunAsync(
+            Guid runId,
+            DateTimeOffset completedUtc,
+            IReadOnlyList<RankingRunSourceFailure> failures,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RankingRunRecord?> GetLatestAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>A measurement service that the legacy branch must never call.</summary>
+    private sealed class ThrowingVolumeMeasurementService : IStorageVolumeMeasurementService
+    {
+        public Task<StorageVolumeMeasurementSet> MeasureAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
 

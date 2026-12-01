@@ -27,6 +27,9 @@ public static class ApplicationServiceCollectionExtensions
         services.TryAddSingleton<IClock, SystemClock>();
         // A host that registers no layout, such as a test host, is in legacy single-path mode.
         services.TryAddSingleton(StorageLayout.Empty);
+        // The host registers the real service in volume mode. This fallback fails closed: every volume reads as failed.
+        services.TryAddSingleton<IStorageVolumeMeasurementService>(static sp =>
+            new UnconfiguredStorageVolumeMeasurementService(sp.GetRequiredService<StorageLayout>()));
         services.TryAddSingleton<IRankingProgressReporter, RankingProgressTracker>();
         services.TryAddSingleton<ITvRankingProgressReporter, TvRankingProgressTracker>();
         services.TryAddSingleton<ITvStorageMeasurementProvider, NullTvStorageMeasurementProvider>();

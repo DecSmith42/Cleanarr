@@ -108,7 +108,7 @@ public sealed class StorageVolumeMeasurerTests
         volumes.Volumes["/"] = new(1, 2);
         volumes.Volumes["/media"] = new(10, 100);
 
-        var exception = Assert.Throws<InvalidOperationException>(() =>
+        var exception = Assert.Throws<StorageVolumeNotMountedException>(() =>
             new StorageVolumeMeasurer(volumes, new FrozenClock(Now)).Measure("/config"));
 
         Assert.Equal("The configured storage path is not on a mounted volume.", exception.Message);
