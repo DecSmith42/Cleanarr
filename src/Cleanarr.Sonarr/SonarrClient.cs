@@ -1,9 +1,13 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Cleanarr.Sonarr;
 
 public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
 {
+    internal const int QueuePageSize = 250;
+    internal const int MaxQueueRecords = 10_000;
+
     public async Task<IReadOnlyList<SonarrSeries>> GetSeriesAsync(CancellationToken cancellationToken = default)
     {
         var series = await GetAsync<List<SonarrSeries>>("api/v3/series", cancellationToken)
@@ -82,6 +86,85 @@ public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
         }
 
         return distinctFiles.Values.ToArray();
+    }
+
+    public async Task<SonarrMediaManagementSettings> GetMediaManagementSettingsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var config = await GetAsync<SonarrMediaManagementConfigResponse>("api/v3/config/mediamanagement",
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        // Sonarr deletes permanently when the recycle bin is null, empty, or whitespace. Reduce the path to that test
+        // here so it never leaves the client.
+        return new(config.AutoUnmonitorPreviouslyDownloadedEpisodes, !string.IsNullOrWhiteSpace(config.RecycleBin));
+    }
+
+    public async Task<IReadOnlyList<SonarrQueueItem>> GetQueueForSeriesAsync(
+        int seriesId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(seriesId);
+
+        var seriesIdText = seriesId.ToString(CultureInfo.InvariantCulture);
+        var seen = new HashSet<int>();
+        var items = new List<SonarrQueueItem>();
+        int? totalRecords = null;
+        var page = 1;
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Sort by a key that does not change while downloads progress, so pages stay stable. Sonarr versions without
+            // the seriesIds filter return the whole queue, which the series check below narrows.
+            var path = string.Concat("api/v3/queue?page=",
+                page.ToString(CultureInfo.InvariantCulture),
+                "&pageSize=",
+                QueuePageSize.ToString(CultureInfo.InvariantCulture),
+                "&sortKey=added&sortDirection=ascending&includeUnknownSeriesItems=false",
+                "&includeSeries=false&includeEpisode=false&seriesIds=",
+                seriesIdText);
+
+            var response = await GetAsync<SonarrQueuePage>(path, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (response.Records is null ||
+                response.Page != page ||
+                response.TotalRecords < 0 ||
+                response.TotalRecords > MaxQueueRecords ||
+                response.Records.Count > QueuePageSize ||
+                (totalRecords.HasValue && totalRecords != response.TotalRecords))
+                throw new InvalidDataException("Sonarr returned an incomplete or changing download queue.");
+
+            totalRecords = response.TotalRecords;
+
+            foreach (var record in response.Records)
+            {
+                if (record is null ||
+                    !seen.Add(record.Id) ||
+                    record.SeriesId <= 0 ||
+                    record.EpisodeId <= 0 ||
+                    record.SeasonNumber < 0)
+                    throw new InvalidDataException("Sonarr returned an invalid or changing download queue item.");
+
+                if (record.SeriesId == seriesId)
+                    items.Add(new(record.Id, seriesId, record.EpisodeId, record.SeasonNumber));
+            }
+
+            if (seen.Count >= totalRecords)
+                break;
+
+            if (response.Records.Count == 0)
+                throw new InvalidDataException("Sonarr download queue was truncated.");
+
+            page = checked(page + 1);
+        }
+
+        if (seen.Count != totalRecords)
+            throw new InvalidDataException("Sonarr download queue was truncated or changed during paging.");
+
+        return items;
     }
 
     public async Task DeleteSeriesAsync(int seriesId, CancellationToken cancellationToken = default)

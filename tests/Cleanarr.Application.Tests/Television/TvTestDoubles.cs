@@ -208,6 +208,12 @@ internal sealed class TvTautulliClient : ITautulliClient
             ? Task.FromResult(Rows)
             : Task.FromException<IReadOnlyList<TautulliEpisodeHistoryRecord>>(Failure);
 
+    public Task<IReadOnlyList<TautulliChildMetadata>> GetChildrenMetadataAsync(
+        int ratingKey,
+        TautulliChildrenParent parent,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Children metadata is not used by this fake yet.");
+
     public Task<TautulliShowMetadata> GetShowMetadataAsync(int ratingKey, CancellationToken cancellationToken = default)
     {
         MetadataCalls++;
@@ -265,6 +271,15 @@ internal sealed class TvSonarrClient : ISonarrClient
         int seriesId,
         CancellationToken cancellationToken = default) =>
         Task.FromResult(Files);
+
+    public Task<SonarrMediaManagementSettings> GetMediaManagementSettingsAsync(
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Media-management settings are not used by this fake yet.");
+
+    public Task<IReadOnlyList<SonarrQueueItem>> GetQueueForSeriesAsync(
+        int seriesId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("The download queue is not used by this fake yet.");
 
     public Task DeleteSeriesAsync(int seriesId, CancellationToken cancellationToken = default)
     {

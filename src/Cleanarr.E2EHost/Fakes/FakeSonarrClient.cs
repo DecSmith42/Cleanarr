@@ -49,6 +49,15 @@ public sealed class FakeSonarrClient(
             .ToArray();
     }
 
+    public Task<SonarrMediaManagementSettings> GetMediaManagementSettingsAsync(
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Media-management settings are not used by this fake yet.");
+
+    public Task<IReadOnlyList<SonarrQueueItem>> GetQueueForSeriesAsync(
+        int seriesId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("The download queue is not used by this fake yet.");
+
     public Task DeleteSeriesAsync(int seriesId, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

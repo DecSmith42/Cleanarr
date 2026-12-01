@@ -414,6 +414,18 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
 - Radarr and Sonarr use authenticated `api/v3/system/status` probes. Plex `identity` is public and confirms reachability,
   not credential validity.
 - Keep status response models strict enough to reject missing required fields rather than accepting default JSON values.
+- Season source data (design 06 PR 1) is read but not used yet: `SonarrSeries.SeriesType`,
+  `SonarrEpisodeFile.SeasonNumber`, `ISonarrClient.GetMediaManagementSettingsAsync` and `GetQueueForSeriesAsync`, the
+  Tautulli history fields `ParentRatingKey`, `ParentMediaIndex` and `MediaIndex`, and
+  `ITautulliClient.GetChildrenMetadataAsync`. `SonarrClient` reduces Sonarr's recycle-bin path to
+  `RecycleBinConfigured` straight away; the path never leaves the client, and `SonarrMediaManagementSettings` must
+  never gain a string member (a test enforces it). The queue read pages until it has every item and fails on any change
+  while paging. Released Sonarr reports one queue item per episode, with its episode and season; its development branch
+  reports one item per download with neither, so a caller must treat a queued season number, or an item with neither
+  value, as queued too. History season and episode indexes read a missing, empty, negative, or unparsable value as
+  null. Children metadata skips at most one show entry with no rating key and no type (Plex's "All episodes") and
+  rejects any other unverifiable child, including an empty list. The E2E and test fakes throw
+  `NotSupportedException` for the new methods.
 - `/status` must continue checking Radarr, Sonarr, Plex, and Tautulli independently, and Seerr when it is configured;
   an unconfigured Seerr shows "Not configured" and is never called.
 - Seerr is the only optional client. Its rules:

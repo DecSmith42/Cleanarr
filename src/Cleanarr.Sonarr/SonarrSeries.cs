@@ -19,6 +19,12 @@ public sealed class SonarrSeries
 
     public bool? Monitored { get; init; }
 
+    /// <summary>
+    ///     Sonarr's series type as sent (<c>standard</c>, <c>daily</c>, or <c>anime</c>), or null when the response omits
+    ///     it. It is not validated here.
+    /// </summary>
+    public string? SeriesType { get; init; }
+
     public DateTimeOffset? Added { get; init; }
 
     [JsonRequired]
