@@ -34,8 +34,8 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 - Preview the smallest ranked candidate set needed to restore a configured free-space buffer.
 - Explicitly delete one selected movie record and its files through Radarr after confirming the destructive action.
 - Explicitly delete one selected whole-series record and all its episode files through Sonarr after confirmation.
-- Record every confirmed deletion attempt, including refused ones, in a persisted audit trail and review it on the
-  read-only deletion history page.
+- Record every confirmed deletion attempt, including refused ones, in a persisted audit trail shown on the deletion
+  history page, and record your review of any attempt whose outcome is unknown or may have been applied.
 - Check Radarr, Sonarr, Plex, and Tautulli independently on the service-status page, and Seerr when it is configured.
 - Rank each Sonarr series as one candidate, including all its locally stored seasons, episodes, and specials.
 - Aggregate episode plays and distinct viewers across a show, with series-level TMDb ratings, creators, cast, and companies.
@@ -56,7 +56,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 | `/ranking/movies/settings` | Movie scoring weights, grace periods, storage policy, and protection rules |
 | `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, preview recommendations, and confirmed Sonarr deletion |
 | `/ranking/tv/settings` | Independent TV scoring policy, normalization caps, and protection rules |
-| `/deletions` | Read-only audit trail of the most recent movie and series deletion attempts |
+| `/deletions` | Audit trail of the most recent movie and series deletion attempts, and a Needs review section for attempts whose outcome is unknown |
 | `/login` | Single-admin sign-in; the only page, with the error page, that opens without a session |
 
 Existing `/ranking` and `/ranking/settings` links remain aliases for the movie pages.
@@ -105,6 +105,19 @@ more conservative stable-ID correlation described above.
   category). Raw error text, URLs, and keys are never stored. The audit entry is saved before the delete request is
   sent; if it cannot be saved, the deletion is blocked. If the result of a sent request cannot be recorded, the entry
   stays pending, meaning the item may have been deleted.
+- Attempts whose outcome Cleanarr cannot know appear in a **Needs review** section at the top of `/deletions`, and a
+  banner on every page links to it while any remain:
+  - **Pending:** the delete request was sent, or about to be sent, and its result was never recorded, for example
+    because Cleanarr stopped or the database write failed. A delete that is still in progress is not listed.
+  - **Failed after sending:** the request was sent and then failed or timed out, so Radarr or Sonarr may still have
+    applied it.
+
+  Each entry says whether Radarr or Sonarr still has the record ("could not check" when it cannot be read). Check
+  Radarr or Sonarr yourself, then choose **Confirm deleted**, **Confirm partly deleted** or **Confirm not deleted**. A
+  review is added beside the audit entry, which keeps the outcome Cleanarr recorded. It retries nothing, and the
+  section lists every unresolved attempt however old, even ones beyond the 200 rows the history table shows.
+- **Upgrade note:** pending and failed-after-sending attempts recorded by earlier versions appear in Needs review, and
+  raise the banner, straight after upgrading. Review each one once.
 - Protecting a movie, or a person in a role, removes affected movies from the current recommendations immediately.
   Movie recommendations are withheld until ranking runs again when the scoring policy changed, the ranking is older
   than the data-freshness threshold or future-dated, or a company or Radarr-tag rule was added or updated after the

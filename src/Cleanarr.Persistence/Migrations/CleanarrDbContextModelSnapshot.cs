@@ -15,12 +15,220 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201000715_AddMultiVolumeStorage";
+    public override string LastMigrationId => "20261201122041_AddAutomatedCleanup";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
         modelBuilder.HasAnnotation("ProductVersion", "11.0.0");
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationControlEventEntity", b =>
+            {
+                b.Property<long>("Sequence")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTimeOffset>("ChangedUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Paused")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Sequence");
+
+                b.ToTable("AutomationControlEvents");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunEntity", b =>
+            {
+                b.Property<long>("Sequence")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("AutomationPolicyVersion")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTimeOffset?>("CompletedUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("EndFreeBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("ExpectedBytesDeleted")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("Id")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("ItemsDeleted")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ItemsPlanned")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Library")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("MaxBytesPerRun")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("MaxItemsPerRun")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Mode")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("RankingPolicyVersion")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid?>("RankingRunId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SkipDetail")
+                    .HasMaxLength(500)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SkipReason")
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("StartFreeBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTimeOffset?>("StartMeasuredUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("StartTotalBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("StartedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("StopReason")
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("TargetFreeBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Trigger")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Warnings")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Sequence");
+
+                b.HasIndex("Status");
+
+                b.HasIndex("Library", "Mode", "StartedUtc");
+
+                b.ToTable("AutomationRuns");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunItemEntity", b =>
+            {
+                b.Property<Guid>("RunId")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("Position")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("CumulativeExpectedBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid?>("DeletionAuditId")
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("ExpectedBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("FreeBytesAfter")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ManagerId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("MediaKind")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Outcome")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("ProjectedFreeBytesAfter")
+                    .HasColumnType("INTEGER");
+
+                b.Property<double>("RankingScore")
+                    .HasColumnType("REAL");
+
+                b.Property<DateTimeOffset>("RecordedUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Title")
+                    .HasMaxLength(500)
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("TmdbId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("TvdbId")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("RunId", "Position");
+
+                b.ToTable("AutomationRunItems");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunItemReasonEntity", b =>
+            {
+                b.Property<Guid>("RunId")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("Position")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Index")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Reason")
+                    .IsRequired()
+                    .HasMaxLength(2000)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("RunId", "Position", "Index");
+
+                b.ToTable("AutomationRunItemReasons");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunReviewEntity", b =>
+            {
+                b.Property<Guid>("RunId")
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTimeOffset>("AcknowledgedUtc")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("RunId");
+
+                b.ToTable("AutomationRunReviews");
+            });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditContributionEntity", b =>
             {
@@ -62,6 +270,12 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<long>("AttemptedUtc")
                     .HasColumnType("INTEGER");
+
+                b.Property<int?>("AutomationPolicyVersion")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid?>("AutomationRunId")
+                    .HasColumnType("TEXT");
 
                 b.Property<DateTimeOffset?>("CompletedUtc")
                     .HasColumnType("TEXT");
@@ -120,6 +334,12 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("AttemptedUtc");
 
+                b.HasIndex("MediaKind", "TmdbId");
+
+                b.HasIndex("MediaKind", "TvdbId");
+
+                b.HasIndex("Outcome", "DeleteRequestSent", "MediaKind");
+
                 b.ToTable("DeletionAudits");
             });
 
@@ -139,6 +359,25 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("AuditId", "Position");
 
                 b.ToTable("DeletionAuditReasons");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditReviewEntity", b =>
+            {
+                b.Property<Guid>("AuditId")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Resolution")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTimeOffset>("ReviewedUtc")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("AuditId");
+
+                b.ToTable("DeletionAuditReviews");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.EligibilityFindingEntity", b =>
@@ -165,6 +404,40 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("SnapshotId");
 
                 b.ToTable("RankingSnapshotEligibilityFindings");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.MovieAutomationPolicyEntity", b =>
+            {
+                b.Property<int>("Version")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ApprovedRankingPolicyVersion")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTimeOffset>("CreatedUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("MaxBytesPerRun")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("MaxItemsPerRun")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("MinimumGapTicks")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Mode")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("TargetFreeBytes")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Version");
+
+                b.ToTable("MovieAutomationPolicies");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.MovieIdentityMappingEntity", b =>
@@ -720,6 +993,40 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("TmdbMovieId", "Position");
 
                 b.ToTable("TmdbMovieProductionCompanies");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.TvAutomationPolicyEntity", b =>
+            {
+                b.Property<int>("Version")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ApprovedRankingPolicyVersion")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTimeOffset>("CreatedUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("MaxBytesPerRun")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("MaxItemsPerRun")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("MinimumGapTicks")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Mode")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("TargetFreeBytes")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Version");
+
+                b.ToTable("TvAutomationPolicies");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.TvIdentityMappingEntity", b =>
@@ -1315,6 +1622,35 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("TvSnapshotSourceTimestamps");
             });
 
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunItemEntity", b =>
+            {
+                b.HasOne("Cleanarr.Persistence.Entities.AutomationRunEntity", null)
+                    .WithMany()
+                    .HasForeignKey("RunId")
+                    .HasPrincipalKey("Id")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunItemReasonEntity", b =>
+            {
+                b.HasOne("Cleanarr.Persistence.Entities.AutomationRunItemEntity", null)
+                    .WithMany("Reasons")
+                    .HasForeignKey("RunId", "Position")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunReviewEntity", b =>
+            {
+                b.HasOne("Cleanarr.Persistence.Entities.AutomationRunEntity", null)
+                    .WithOne()
+                    .HasForeignKey("Cleanarr.Persistence.Entities.AutomationRunReviewEntity", "RunId")
+                    .HasPrincipalKey("Cleanarr.Persistence.Entities.AutomationRunEntity", "Id")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditContributionEntity", b =>
             {
                 b.HasOne("Cleanarr.Persistence.Entities.DeletionAuditEntity", null)
@@ -1557,6 +1893,11 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("RunId", "SonarrId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.AutomationRunItemEntity", b =>
+            {
+                b.Navigation("Reasons");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditEntity", b =>

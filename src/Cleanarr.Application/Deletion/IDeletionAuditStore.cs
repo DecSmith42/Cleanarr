@@ -26,4 +26,34 @@ public interface IDeletionAuditStore : IDeletionAuditHistory
         DeletionFailureCategory? failureCategory,
         DateTimeOffset completedUtc,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Returns every entry, of any age and with no row limit, whose outcome
+    ///     <see cref="DeletionAttemptResolution.MayNeedReview" /> and that has no review, oldest first, limited to
+    ///     <paramref name="kinds" /> when given. It does not know which attempts are live in this process: callers drop
+    ///     Pending entries held by a live attempt (<see cref="IDeletionReviewService" /> does).
+    /// </summary>
+    Task<IReadOnlyList<DeletionAuditEntry>> GetUnresolvedSentAttemptsAsync(
+        IReadOnlySet<DeletionMediaKind>? kinds,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     True when an entry of <paramref name="kind" /> with the given stable identity was deleted: its outcome is
+    ///     Deleted, or its review is <see cref="DeletionAuditResolution.ConfirmedDeleted" />. An identity matches on
+    ///     TMDb ID or TVDb ID; a null ID matches nothing.
+    /// </summary>
+    Task<bool> HasDeletedIdentityAsync(
+        DeletionMediaKind kind,
+        int? tmdbId,
+        int? tvdbId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Appends a review. Throws <see cref="DeletionReviewRejectedException" /> when the entry does not exist, its
+    ///     outcome needs no review, or it already has one. The check and the insert are one transaction.
+    /// </summary>
+    Task AddReviewAsync(DeletionAuditReview review, CancellationToken cancellationToken = default);
 }
+
+/// <summary>A review that cannot be recorded. The message is fixed text and names no media.</summary>
+public sealed class DeletionReviewRejectedException(string message) : InvalidOperationException(message);

@@ -9,6 +9,7 @@
 <MudDialogProvider/>
 <MudSnackbarProvider/>
 
+<CascadingValue Value="_needsReviewRefresh" IsFixed="true">
 <MudLayout>
     <MudAppBar Elevation="0" Class="cleanarr-appbar">
         <MudIconButton Icon="@Icons.Material.Filled.Menu"
@@ -60,10 +61,18 @@
 
     <MudMainContent Class="cleanarr-main">
         <MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="cleanarr-content py-8 px-4">
+            @* Only a signed-in circuit reads the audit trail. A session that ends mid-circuit keeps this layout on
+               screen until the redirect, so the gate is the authentication state, not the layout. *@
+            <AuthorizeView>
+                <Authorized>
+                    <NeedsReviewBanner/>
+                </Authorized>
+            </AuthorizeView>
             @Body
         </MudContainer>
     </MudMainContent>
 </MudLayout>
+</CascadingValue>
 
 <div id="blazor-error-ui" data-nosnippet>
     An unhandled error has occurred.
@@ -73,6 +82,7 @@
 
 @code
 {
+    private readonly NeedsReviewRefresh _needsReviewRefresh = new();
     private bool _drawerOpen = true;
     private bool _isDarkMode;
     private bool _darkModeObserved;

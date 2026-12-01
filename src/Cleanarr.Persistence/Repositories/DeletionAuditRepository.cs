@@ -31,6 +31,8 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
             RankingPolicyVersion = entry.Ranking?.PolicyVersion,
             RankingTotalScore = entry.Ranking?.TotalScore,
             RevalidationPolicyVersion = entry.RevalidationPolicyVersion,
+            AutomationRunId = entry.AutomationRunId,
+            AutomationPolicyVersion = entry.AutomationPolicyVersion,
             Outcome = entry.Outcome.ToString(),
             DeleteRequestSent = entry.DeleteRequestSent,
             FailureCategory = entry.FailureCategory?.ToString(),
@@ -117,8 +119,168 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
+        return await ToEntriesAsync(db, entities, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<DeletionAuditEntry>> GetUnresolvedSentAttemptsAsync(
+        IReadOnlySet<DeletionMediaKind>? kinds,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var kindNames = kinds?
+            .Select(kind => kind.ToString())
+            .ToList();
+
+        var entities = await MayNeedReview(db)
+            .Where(a => kindNames == null || kindNames.Contains(a.MediaKind))
+            .Where(a => !db
+                .Set<DeletionAuditReviewEntity>()
+                .Any(r => r.AuditId == a.Id))
+            .AsNoTracking()
+            .AsSplitQuery()
+            .Include(a => a.RefusalReasons)
+            .Include(a => a.Contributions)
+            .OrderBy(a => a.AttemptedUtc)
+            .ThenBy(a => a.Sequence)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return await ToEntriesAsync(db, entities, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<bool> HasDeletedIdentityAsync(
+        DeletionMediaKind kind,
+        int? tmdbId,
+        int? tvdbId,
+        CancellationToken cancellationToken = default)
+    {
+        if (tmdbId is null && tvdbId is null)
+            return false;
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var kindName = kind.ToString();
+        var deleted = nameof(DeletionAuditOutcome.Deleted);
+        var confirmedDeleted = nameof(DeletionAuditResolution.ConfirmedDeleted);
+
+        return await db
+            .Set<DeletionAuditEntity>()
+            .Where(a => a.MediaKind == kindName)
+            .Where(a => (tmdbId != null && a.TmdbId == tmdbId) || (tvdbId != null && a.TvdbId == tvdbId))
+            .Where(a => a.Outcome == deleted ||
+                        db
+                            .Set<DeletionAuditReviewEntity>()
+                            .Any(r => r.AuditId == a.Id && r.Resolution == confirmedDeleted))
+            .AnyAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task AddReviewAsync(DeletionAuditReview review, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(review);
+
+        if (!Enum.IsDefined(review.Resolution))
+            throw new ArgumentOutOfRangeException(nameof(review), review.Resolution, "Unknown review resolution.");
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        // One transaction for the check and the insert, so a review can only land on an entry that needed one.
+        await using var transaction = await db
+            .Database
+            .BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var needsReview = await MayNeedReview(db)
+            .AnyAsync(a => a.Id == review.AuditId, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!needsReview)
+            throw new DeletionReviewRejectedException(
+                "This deletion attempt does not exist or its outcome needs no review.");
+
+        var reviewed = await db
+            .Set<DeletionAuditReviewEntity>()
+            .AnyAsync(r => r.AuditId == review.AuditId, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (reviewed)
+            throw new DeletionReviewRejectedException("This deletion attempt has already been reviewed.");
+
+        db.Add(new DeletionAuditReviewEntity
+        {
+            AuditId = review.AuditId,
+            ReviewedUtc = review.ReviewedUtc,
+            Resolution = review.Resolution.ToString(),
+        });
+
+        try
+        {
+            await db
+                .SaveChangesAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (DbUpdateException exception) when (SqliteErrors.IsConstraintViolation(exception))
+        {
+            // The primary key allows one review per entry; a concurrent review got there first.
+            throw new DeletionReviewRejectedException("This deletion attempt has already been reviewed.");
+        }
+
+        await transaction
+            .CommitAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    ///     The SQL form of <see cref="DeletionAttemptResolution.MayNeedReview" />: Pending, or Failed with the DELETE
+    ///     sent. Keep the two in step.
+    /// </summary>
+    private static IQueryable<DeletionAuditEntity> MayNeedReview(CleanarrDbContext db)
+    {
+        var pending = nameof(DeletionAuditOutcome.Pending);
+        var failed = nameof(DeletionAuditOutcome.Failed);
+
+        return db
+            .Set<DeletionAuditEntity>()
+            .Where(a => a.Outcome == pending || (a.Outcome == failed && a.DeleteRequestSent));
+    }
+
+    private static async Task<IReadOnlyList<DeletionAuditEntry>> ToEntriesAsync(
+        CleanarrDbContext db,
+        List<DeletionAuditEntity> entities,
+        CancellationToken cancellationToken)
+    {
+        if (entities.Count == 0)
+            return [];
+
+        var ids = entities
+            .Select(a => a.Id)
+            .ToList();
+
+        var reviews = await db
+            .Set<DeletionAuditReviewEntity>()
+            .AsNoTracking()
+            .Where(r => ids.Contains(r.AuditId))
+            .ToDictionaryAsync(r => r.AuditId, cancellationToken)
+            .ConfigureAwait(false);
+
         return entities
-            .Select(ToEntry)
+            .Select(entity => ToEntry(entity) with
+            {
+                Review = reviews.TryGetValue(entity.Id, out var review)
+                    ? new DeletionAuditReview(review.AuditId,
+                        Enum.Parse<DeletionAuditResolution>(review.Resolution),
+                        review.ReviewedUtc)
+                    : null,
+            })
             .ToList();
     }
 
@@ -152,6 +314,8 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
                 }
                 : null,
             RevalidationPolicyVersion = entity.RevalidationPolicyVersion,
+            AutomationRunId = entity.AutomationRunId,
+            AutomationPolicyVersion = entity.AutomationPolicyVersion,
             Outcome = Enum.Parse<DeletionAuditOutcome>(entity.Outcome),
             DeleteRequestSent = entity.DeleteRequestSent,
             FailureCategory = entity.FailureCategory is null

@@ -55,6 +55,8 @@ public static class ApplicationServiceCollectionExtensions
             sp.GetRequiredService<IClock>(),
             sp.GetRequiredService<ILogger<DeletionAuditor>>()));
         services.AddScoped<ISonarrSeriesManagementService, SonarrSeriesManagementService>();
+        // The only reader of the unresolved-attempt set: it drops Pending entries held by a live attempt.
+        services.AddScoped<IDeletionReviewService, DeletionReviewService>();
 
         AddScoringRules(services);
         services.TryAddSingleton<IScoreAggregator, ScoreAggregator>();
