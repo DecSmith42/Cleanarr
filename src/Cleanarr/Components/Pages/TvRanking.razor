@@ -933,7 +933,7 @@
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            Snackbar.Add($"The deletion was recorded, but the recommendations could not be refreshed: {ex.Message}",
+            Snackbar.Add($"The recommendations could not be refreshed after the delete attempt: {ex.Message}",
                 Severity.Warning);
         }
     }
