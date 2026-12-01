@@ -145,26 +145,8 @@ public sealed class AutomationRunRepository(IDbContextFactory<CleanarrDbContext>
             .BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        var counted = new[]
-        {
-            nameof(AutomationItemOutcome.Deleted),
-            nameof(AutomationItemOutcome.WouldDelete),
-        };
-
-        var deletedBytes = await db
-            .Set<AutomationRunItemEntity>()
-            .Where(i => i.RunId == runId && counted.Contains(i.Outcome))
-            .Select(i => i.ExpectedBytes)
-            .ToListAsync(cancellationToken)
+        var (itemsDeleted, expectedBytesDeleted) = await CountDeletedAsync(db, runId, cancellationToken)
             .ConfigureAwait(false);
-
-        var itemsDeleted = deletedBytes.Count;
-
-        // Saturating, like the planner, so a corrupt row cannot wrap the total negative.
-        var expectedBytesDeleted = deletedBytes.Aggregate(0L,
-            (sum, bytes) => bytes > long.MaxValue - sum
-                ? long.MaxValue
-                : sum + Math.Max(0, bytes));
 
         var statusName = status.ToString();
         var stopName = stopReason?.ToString();
@@ -200,14 +182,73 @@ public sealed class AutomationRunRepository(IDbContextFactory<CleanarrDbContext>
 
         var interrupted = nameof(AutomationRunStatus.Interrupted);
 
-        return await db
+        // One transaction, so each interrupted run's totals match the items it recorded before the process stopped.
+        await using var transaction = await db
+            .Database
+            .BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var runIds = await db
             .Set<AutomationRunEntity>()
             .Where(r => r.Status == Running)
-            .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(r => r.Status, interrupted)
-                    .SetProperty(r => r.CompletedUtc, utc),
-                cancellationToken)
+            .Select(r => r.Id)
+            .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
+
+        var swept = 0;
+
+        foreach (var runId in runIds)
+        {
+            var (itemsDeleted, expectedBytesDeleted) = await CountDeletedAsync(db, runId, cancellationToken)
+                .ConfigureAwait(false);
+
+            swept += await db
+                .Set<AutomationRunEntity>()
+                .Where(r => r.Id == runId && r.Status == Running)
+                .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(r => r.Status, interrupted)
+                        .SetProperty(r => r.CompletedUtc, utc)
+                        .SetProperty(r => r.ItemsDeleted, itemsDeleted)
+                        .SetProperty(r => r.ExpectedBytesDeleted, expectedBytesDeleted),
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        await transaction
+            .CommitAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return swept;
+    }
+
+    /// <summary>
+    ///     Counts a run's Deleted (execute) or WouldDelete (dry run) items and their expected bytes. The byte sum
+    ///     saturates, like the planner's, so a corrupt row cannot wrap the total negative.
+    /// </summary>
+    private static async Task<(int Items, long ExpectedBytes)> CountDeletedAsync(
+        CleanarrDbContext db,
+        Guid runId,
+        CancellationToken cancellationToken)
+    {
+        var counted = new[]
+        {
+            nameof(AutomationItemOutcome.Deleted),
+            nameof(AutomationItemOutcome.WouldDelete),
+        };
+
+        var deletedBytes = await db
+            .Set<AutomationRunItemEntity>()
+            .Where(i => i.RunId == runId && counted.Contains(i.Outcome))
+            .Select(i => i.ExpectedBytes)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var expectedBytes = deletedBytes.Aggregate(0L,
+            (sum, bytes) => bytes > long.MaxValue - sum
+                ? long.MaxValue
+                : sum + Math.Max(0, bytes));
+
+        return (deletedBytes.Count, expectedBytes);
     }
 
     public async Task<DateTimeOffset?> GetLastStartAsync(

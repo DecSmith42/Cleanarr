@@ -201,6 +201,22 @@ public sealed class AutomationRunRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task MarkInterruptedAsync_CountsTheItemsTheRunRecordedBeforeItStopped()
+    {
+        var id = await Repository.StartRunAsync(Start());
+        await Repository.AddItemAsync(id, Item(0, AutomationItemOutcome.WouldDelete, 10));
+        await Repository.AddItemAsync(id, Item(1, AutomationItemOutcome.WouldRefuse, 20));
+        await Repository.AddItemAsync(id, Item(2, AutomationItemOutcome.WouldDelete, 30));
+
+        Assert.Equal(1, await Repository.MarkInterruptedAsync(Now.AddHours(1)));
+
+        var run = (await Repository.GetAsync(id))!.Run;
+        Assert.Equal(AutomationRunStatus.Interrupted, run.Status);
+        Assert.Equal(2, run.ItemsDeleted);
+        Assert.Equal(40, run.ExpectedBytesDeleted);
+    }
+
+    [Fact]
     public async Task RecordSkippedAsync_SavesAFinalSkippedRowWithReasonAndDetail()
     {
         var start = Start() with

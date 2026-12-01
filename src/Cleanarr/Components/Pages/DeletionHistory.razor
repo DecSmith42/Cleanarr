@@ -27,7 +27,7 @@
                    Color="Color.Primary"
                    StartIcon="@Icons.Material.Filled.Refresh"
                    Disabled="_loading"
-                   OnClick="@RefreshAsync">
+                   OnClick="@RefreshAllAsync">
             Refresh
         </MudButton>
     </div>
@@ -220,6 +220,18 @@
         {
             // Scrolling is a convenience only.
         }
+    }
+
+    /// <summary>
+    ///     The Refresh button: reloads the page and the layout banner, which another tab's review or a new unresolved
+    ///     attempt may have changed.
+    /// </summary>
+    private async Task RefreshAllAsync()
+    {
+        await RefreshAsync();
+
+        if (NeedsReviewRefresh is not null)
+            await NeedsReviewRefresh.RequestAsync();
     }
 
     private async Task RefreshAsync()

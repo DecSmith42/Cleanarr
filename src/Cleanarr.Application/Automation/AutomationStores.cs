@@ -233,7 +233,10 @@ public interface IAutomationRunStore
         string? skipDetail = null,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Startup sweep: every Running row becomes Interrupted. Returns how many rows changed.</summary>
+    /// <summary>
+    ///     Startup sweep: every Running row becomes Interrupted, with its totals counted from the items it recorded, as
+    ///     <see cref="CompleteRunAsync" /> counts them. Returns how many rows changed.
+    /// </summary>
     Task<int> MarkInterruptedAsync(DateTimeOffset utc, CancellationToken cancellationToken = default);
 
     /// <summary>

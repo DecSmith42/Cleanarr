@@ -23,6 +23,39 @@ public sealed class IsolatedDeletionReviewTests(IsolatedHostFixture fixture) : E
     private const int MovieId = 100_002;
     private const int MissingSeriesId = 990_001;
 
+    [Fact]
+    public Task NeedsReview_RefreshButtonAlsoRefreshesTheBanner() =>
+        RunWithHostAsync(Viewport.Desktop,
+            AppRoutes.DeletionHistory,
+            _ => Task.CompletedTask,
+            async (session, host) =>
+            {
+                var page = session.Page;
+
+                await Expect(page.GetByTestId("deletion-audit-table"))
+                    .ToBeVisibleAsync();
+
+                await Expect(Banner(page))
+                    .ToHaveCountAsync(0);
+
+                // Another tab, or an attempt elsewhere, leaves an unresolved entry while this page is open.
+                await SeedPendingMovieAsync(host);
+
+                await page
+                    .GetByRole(AriaRole.Button,
+                        new()
+                        {
+                            Name = "Refresh",
+                        })
+                    .ClickAsync();
+
+                await Expect(page.GetByTestId("needs-review-entry"))
+                    .ToHaveCountAsync(1);
+
+                await Expect(Banner(page))
+                    .ToContainTextAsync("1 deletion attempt needs review.");
+            });
+
     [Theory]
     [InlineData(Viewport.Desktop)]
     [InlineData(Viewport.Mobile)]
