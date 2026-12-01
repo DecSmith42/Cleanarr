@@ -244,7 +244,9 @@ public sealed class TvRankingQueryService(
     ITvRankingStore rankings,
     ITvPolicyStore policies,
     ITvStorageRecommendationWorkflow recommendations,
-    IRankingScheduler scheduler
+    IRankingScheduler scheduler,
+    ISeerrRequestHistoryProvider requests,
+    ISeerrRequesterDirectory requesterDirectory
 ) : ITvRankingQueryService
 {
     public Task<TvRankingOverview> GetOverviewAsync(CancellationToken cancellationToken = default) =>
@@ -279,11 +281,23 @@ public sealed class TvRankingQueryService(
             .GetCurrentAsync(cancellationToken)
             .ConfigureAwait(false);
 
+        var requesters = new Dictionary<int, SeerrRequestDisplay>();
+
+        if (completed is not null)
+            foreach (var snapshot in snapshots)
+                if (requesterDirectory.Find(SeerrRequestLibrary.Tv, completed.RunId, snapshot.SonarrId) is { } entry)
+                    requesters[snapshot.SonarrId] = entry;
+
         return new()
         {
             LatestRun = latest,
             SnapshotRun = completed,
             Snapshots = snapshots,
+            ShowSeerrRequests = requests.IsConfigured ||
+                                snapshots.Any(snapshot => snapshot.SeerrRequestCount is not null) ||
+                                completed?.Failures.Any(failure => failure.Source == SeerrRequestFailures.Source) ==
+                                true,
+            Requesters = requesters,
             Recommendations = completed is null
                 ? new()
                 {

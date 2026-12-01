@@ -19,28 +19,15 @@ Every roadmap item must keep these existing guarantees:
 
 ## Near term: data
 
-### 3. Seerr request history
+### 3. Seerr request history: what remains
 
-**Today:** the read-only `Cleanarr.Seerr` client and its `/status` card exist. Nothing reads request history yet.
+**Today:** stage 1 has shipped. The read-only Seerr client, its `/status` card, request protection for movies and
+whole series, and the requester and request date in ranking details are described in [`README.md`](README.md) and
+[`AGENTS.md`](AGENTS.md).
 
-**Interim, no new code:** enable request tagging in Seerr, which adds the requester as a Radarr or Sonarr tag, and
-protect requested items with the existing Radarr-tag and Sonarr-tag rules. Build the integration only if tags are not
-enough.
-
-**Planned, in stages:**
-
-1. **Client, request protection, and requester context.**
-   - A `Cleanarr.Seerr` client that follows the integration rules: typed options and `HttpClient`, base-URL
-     normalization, simulated-HTTP tests, and no dependency on the web application or other clients.
-   - Request history mapped to application-owned models and correlated through stable TMDb or TVDb identities.
-   - A protection rule for items requested within a configurable window, independent for movies and TV.
-   - Requester and request date shown in ranking details.
-   - A `/status` card.
-   - An unavailable Seerr is a source failure, never a removed protection. While a Seerr rule is enabled and Seerr is
-     unreachable, deletions are refused because the veto cannot be verified.
-2. **Requester watch signal (later).** A scored signal for items the requester never watched, which needs per-user
-   matching of Seerr and Tautulli through the Plex account. This adds per-user activity data and is deferred until
-   stage 1 is stable.
+**Planned (later):** a requester watch signal, a scored signal for items the requester never watched. It needs per-user
+matching of Seerr and Tautulli through the Plex account, adds per-user activity data, and waits until request
+protection has been in use for a while.
 
 **Not yet decided:** clearing the Seerr media record after a deletion, so that the item can be requested again. It is
 a second write to an external service and would have to be audited through `DeletionAuditor`. Season-level request

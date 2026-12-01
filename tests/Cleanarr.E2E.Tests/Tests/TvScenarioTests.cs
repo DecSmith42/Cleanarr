@@ -87,6 +87,9 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
                 await Expect(details)
                     .ToContainTextAsync("Whole-series storage impact");
 
+                await Expect(details.GetByTestId("seerr-request-details"))
+                    .ToHaveTextAsync(new Regex(@"^Last requested \S+ by Synthetic Requester B; 1 request\.$"));
+
                 var baseline = table
                     .Locator("tr")
                     .Filter(new()
@@ -306,6 +309,15 @@ public sealed class TvIntegrationErrorsScenarioTests(IntegrationErrorsScenarioFi
                          })
                     await Expect(seerr)
                         .ToContainTextAsync(series);
+
+                await page
+                    .Locator("[aria-controls=\"tv-series-details-100001\"]")
+                    .ClickAsync();
+
+                await Expect(page
+                        .Locator("#tv-series-details-100001")
+                        .GetByTestId("seerr-request-details"))
+                    .ToHaveTextAsync("Request history unavailable for this ranking.");
             });
 }
 

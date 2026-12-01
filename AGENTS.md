@@ -13,8 +13,8 @@ files from the ranking pages, and records every deletion attempt in a persisted 
 Every route except a short anonymous allowlist requires one configured admin, through a cookie session. There are no
 other users, roles, or stores of users.
 
-Per-season/per-episode deletion, Sonarr import-list protection, Seerr requester context (Seerr request protection is
-implemented; requester names are not shown yet), and automated cleanup execution are not implemented.
+Per-season/per-episode deletion, Sonarr import-list protection, the Seerr requester watch signal, clearing Seerr records
+after a deletion, and automated cleanup execution are not implemented.
 `deploy/compose/` is a supported sample Compose deployment for a LAN host. Keep user-facing claims and tests explicit about that boundary.
 
 ## Repository layout
@@ -50,8 +50,10 @@ implemented; requester names are not shown yet), and automated cleanup execution
 `Cleanarr.Seerr` is a read-only client for Seerr's status and request history. It is optional. Request protection is
 implemented: each library's versioned policy carries a flag (off by default) and a window (90 days by default), both
 editable on the settings pages, and ranking and deletion revalidation read Seerr through
-`ISeerrRequestHistoryProvider`. Requester context in ranking details (names are held in memory by
-`ISeerrRequesterDirectory` but not displayed), the requester watch signal (stage 2), and clearing Seerr records after a
+`ISeerrRequestHistoryProvider`. The ranking details show each item's request date, count and requester through the
+shared `SeerrRequestDetails` component, whose text comes from `SeerrRequestDescription`. The ranking query services
+look requesters up in `ISeerrRequesterDirectory` for the snapshot run only, and show the block only when Seerr is
+configured or that run read or tried to read it. The requester watch signal (stage 2) and clearing Seerr records after a
 deletion are not implemented.
 
 ## Implemented application surfaces
@@ -87,7 +89,10 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   SQLite. Snapshots may hold a Seerr request count, the latest request date, and the latest requester's opaque Seerr
   user ID (owner decision). They never hold a requester name or email, and `EntitySafetyTests` allows exactly that one
   ID property on each snapshot entity. Requester display names live only in the in-memory `ISeerrRequesterDirectory`,
-  replaced when a run completes and empty after a restart.
+  replaced when a run completes and empty after a restart. They appear only in the ranking details: never in the table
+  columns, the delete confirmation, `/deletions`, findings or refusal reasons. A blank or email-shaped name shows as
+  "Seerr user #id", and with no directory entry for the shown run the details say the requester is shown after the next
+  ranking run.
 - Every run source failure has an X3 severity (`SourceFailureSeverity`, persisted on `RankingRunSourceFailureEntity` and
   `TvRunFailureEntity`). `Blocking` means the source's data was needed and is missing, stale, truncated or unverifiable
   for a rule or recommendation in use; `Informational` means nothing in the run's active policy depended on it, or each
