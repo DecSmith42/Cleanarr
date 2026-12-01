@@ -8,6 +8,7 @@
 @inject ISonarrSeriesManagementService SonarrSeriesManagement
 @inject IJSRuntime JavaScript
 @inject ISnackbar Snackbar
+@inject Cleanarr.Domain.Storage.StorageLayout StorageLayout
 
 <PageTitle>TV ranking</PageTitle>
 
@@ -122,7 +123,7 @@
                     @_overview.Recommendations.UnavailableReason
                 </MudAlert>
 
-                @if (!_overview.Recommendations.IsPerVolume)
+                @if (StorageLayout.IsLegacy)
                 {
                     <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
                         TV storage is measured using <code>Storage:TvPath</code>. TV ranking does not require a storage
