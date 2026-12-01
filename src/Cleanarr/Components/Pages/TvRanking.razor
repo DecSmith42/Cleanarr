@@ -904,10 +904,36 @@
             RemoveSeries(item.SonarrId);
             Snackbar.Add($"{label} and its files were deleted from Sonarr.", Severity.Success);
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
         catch (Exception ex)
         {
             Snackbar.Add($"Unable to delete {label}: {ex.Message}", Severity.Error);
+
+            return;
+        }
+
+        await ReloadAfterDeletionAsync();
+    }
+
+    /// <summary>
+    ///     Reloads the overview after a deletion, so both previews, including the season preview's counts, bytes and
+    ///     ranks, are recalculated without the deleted series. A failed reload is reported apart from the deletion, which
+    ///     has already happened; the deleted rows stay removed either way.
+    /// </summary>
+    private async Task ReloadAfterDeletionAsync()
+    {
+        try
+        {
+            await LoadOverviewAsync();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"The deletion was recorded, but the recommendations could not be refreshed: {ex.Message}",
+                Severity.Warning);
         }
     }
 
@@ -986,6 +1012,9 @@
             failures.Count == 0
                 ? Severity.Success
                 : Severity.Error);
+
+        if (deleted.Count > 0 && !_lifetime.IsCancellationRequested)
+            await ReloadAfterDeletionAsync();
     }
 
     /// <summary>Names the bulk-deletion targets so a rank shift after the reload cannot go unnoticed.</summary>
@@ -1012,6 +1041,7 @@
 
         _expanded.Remove(sonarrId);
         _ranks.Remove(sonarrId);
+        _seasonRanks.Remove(sonarrId);
     }
 
     public void Dispose()

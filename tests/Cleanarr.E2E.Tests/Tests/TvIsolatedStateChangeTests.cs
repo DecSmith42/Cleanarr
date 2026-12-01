@@ -800,6 +800,69 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
             });
 
     /// <summary>
+    ///     After a whole-series deletion the page reloads, so the season preview no longer counts the deleted series'
+    ///     seasons and matches what the service now recommends.
+    /// </summary>
+    [Fact]
+    public Task TvSeriesDeletion_RecalculatesTheSeasonPreviewWithoutTheDeletedSeries() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                page.Dialog += async (_, dialog) => await dialog.AcceptAsync();
+
+                int target;
+
+                await using (var scope = host.Services.CreateAsyncScope())
+                {
+                    var before = await scope
+                        .ServiceProvider
+                        .GetRequiredService<ITvRankingQueryService>()
+                        .GetOverviewAsync();
+
+                    Assert.True(before.SeasonRecommendations.IsAvailable, before.SeasonRecommendations.UnavailableReason);
+                    target = before.SeasonRecommendations.Items[0].SonarrId;
+                }
+
+                var row = page
+                    .GetByTestId("tv-ranking-snapshot-table")
+                    .Locator("tr")
+                    .Filter(new()
+                    {
+                        Has = page.Locator($"[aria-controls=\"tv-series-details-{target}\"]"),
+                    });
+
+                await row
+                    .GetByTestId("delete-ranking-series")
+                    .ClickAsync();
+
+                await Expect(row)
+                    .ToHaveCountAsync(0);
+
+                TvSeasonStorageRecommendation after;
+
+                await using (var scope = host.Services.CreateAsyncScope())
+                {
+                    after = (await scope
+                            .ServiceProvider
+                            .GetRequiredService<ITvRankingQueryService>()
+                            .GetOverviewAsync(new HashSet<int> { target }))
+                        .SeasonRecommendations;
+                }
+
+                Assert.DoesNotContain(after.Items, season => season.SonarrId == target);
+
+                await page
+                    .GetByTestId("tv-preview-toggle-seasons")
+                    .ClickAsync();
+
+                await Expect(page.GetByTestId("tv-season-recommendation-count"))
+                    .ToContainTextAsync($"{after.Items.Count} selected season(s).");
+            });
+
+    /// <summary>
     ///     Design 06 section 6.3: "Protect season" saves a Season rule for that season only, and a rule saved after the
     ///     ranking withholds both previews until TV ranking runs again.
     /// </summary>
