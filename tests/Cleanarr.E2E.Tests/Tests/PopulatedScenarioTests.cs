@@ -346,6 +346,40 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                     .ToHaveCountAsync(0);
             });
 
+    /// <summary>
+    ///     The details show each movie's Seerr requests from the latest run: the synthetic requester by name, the
+    ///     email-shaped requester by Seerr user ID only, and an explicit "No Seerr requests." for an unrequested movie.
+    /// </summary>
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task Ranking_ShowsSeerrRequesterContext(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var page = session.Page;
+
+                var recent = await Ui.ExpandRankingRowAsync(page, 100_001);
+
+                await Expect(recent.GetByTestId("seerr-request-details"))
+                    .ToHaveTextAsync(new Regex(@"^Last requested \S+ by Synthetic Requester A; 1 request\.$"));
+
+                var emailShaped = await Ui.ExpandRankingRowAsync(page, 100_002);
+
+                await Expect(emailShaped.GetByTestId("seerr-request-details"))
+                    .ToHaveTextAsync(new Regex(@"^Last requested \S+ by Seerr user #7003; 1 request\.$"));
+
+                await Expect(emailShaped)
+                    .Not
+                    .ToContainTextAsync("@");
+
+                var unrequested = await Ui.ExpandRankingRowAsync(page, 100_003);
+
+                await Expect(unrequested.GetByTestId("seerr-request-details"))
+                    .ToHaveTextAsync("No Seerr requests.");
+            });
+
     [Theory]
     [InlineData(Viewport.Desktop)]
     [InlineData(Viewport.Mobile)]

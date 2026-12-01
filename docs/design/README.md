@@ -168,13 +168,15 @@ and 06 both follow this.
    01 PR 3, container root-mount guard.
 7. Done: 01 PR 4 Compose sample (ships item 1). The sample still loads a local `BuildDocker` archive: the GHCR publish
    step from the item 1 owner decision is not built yet. Done: 02 PR 3 proxy docs (ships item 2).
-8. 03 PRs 1-4 (Seerr). Done: 03 PR 1, the `Cleanarr.Seerr` client and `/status` card; 03 PR 2, the domain models, policy fields and persistence; 03 PR 3, gathering, deletion revalidation, the settings toggles and the X3 severity column. 04 PRs 1-3 are dropped while item 4 is closed (see Owner decisions); if they return, they run
+8. 03 PRs 1-4 (Seerr). Done: 03 PR 1, the `Cleanarr.Seerr` client and `/status` card; 03 PR 2, the domain models, policy fields and persistence; 03 PR 3, gathering, deletion revalidation, the settings toggles and the X3 severity column; 03 PR 4, requester context in ranking details and the docs (ships item 3 stage 1). 04 PRs 1-3 are dropped while item 4 is closed (see Owner decisions); if they return, they run
    in parallel with 03, and the second to merge rebases its TV policy migration and, if the other added it, drops its
    own X3 severity migration. The severity column covers both `RankingRunSourceFailureEntity` and `TvRunFailureEntity`.
 9. 05 PR 0 coverage gate (owner), then 05 PRs 1-3.
 10. 06 PRs 1-5, then optional 6a-c.
 11. 07 PRs 1-6, after 01 PR 3. Done: 07 PR 1, volume identity and the shared `StorageVolumeMeasurer`; 07 PR 2,
-    storage layout configuration and startup validation, with volume mode withholding every preview. 08 PR 3 wires
+    storage layout configuration and startup validation, with volume mode withholding every preview; 07 PR 3, Radarr
+    and Sonarr paths, allocation during movie and TV runs, and the `AddMultiVolumeStorage` migration (fingerprints,
+    allocations, and the volume measurement tables PR 4 writes). 08 PR 3 wires
     `IVolumeModeIndicator` to the registered `StorageLayout`.
 12. 08 PR 2 (persistence and review), 08 PR 3 (dry run).
 13. 08 PR 4 (execution) last, with X3-X6 in place. The TV reload fix (defect 5) has shipped.

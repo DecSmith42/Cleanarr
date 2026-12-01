@@ -393,6 +393,13 @@
                                     }
                                 }
 
+                                @if (_overview!.ShowSeerrRequests)
+                                {
+                                    <SeerrRequestDetails RequestCount="@context.Snapshot.Requests?.RequestCount"
+                                                         LatestRequestedUtc="@context.Snapshot.Requests?.LatestRequestedUtc"
+                                                         Requester="@_overview.Requesters.GetValueOrDefault(context.Snapshot.Movie.TmdbId)"/>
+                                }
+
                                 @if (context.Snapshot.Eligibility.Findings.Count > 0)
                                 {
                                     <MudText Typo="Typo.subtitle2" Class="mt-2">Eligibility</MudText>

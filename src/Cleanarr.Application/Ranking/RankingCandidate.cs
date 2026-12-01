@@ -24,4 +24,10 @@ public sealed record RankingCandidate
     ///     it. User activity data: never log it or put it in a message.
     /// </summary>
     public SeerrRequester? LatestRequester { get; init; }
+
+    /// <summary>
+    ///     Where Radarr reports the movie's files, kept beside the input so scoring never sees a path. Used only to
+    ///     allocate the movie to a storage volume in volume mode; null allocates as <c>storage-path-missing</c>.
+    /// </summary>
+    public ArrStorageLocation? StorageLocation { get; init; }
 }

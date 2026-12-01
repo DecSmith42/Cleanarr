@@ -12,7 +12,9 @@ using Cleanarr.Domain.Protection;
 using Cleanarr.Domain.Ranking;
 using Cleanarr.Domain.Recommendations;
 using Cleanarr.Domain.Scoring;
+using Cleanarr.Domain.Storage;
 using Cleanarr.Domain.Time;
+using static Cleanarr.Application.Tests.Storage.VolumeModeLayouts;
 
 namespace Cleanarr.Application.Tests.Ranking;
 
@@ -51,7 +53,7 @@ public sealed class RankingWorkflowTests
             failure => Assert.Same(TautulliFailure, failure),
             failure =>
             {
-                Assert.Equal(RankingInputGatherer.SourceNames.Storage, failure.Source);
+                Assert.Equal(StorageSourceNames.Storage, failure.Source);
                 Assert.Equal("The volume is not ready.", failure.ErrorMessage);
                 Assert.Equal(Now, failure.OccurredUtc);
             });
@@ -85,7 +87,7 @@ public sealed class RankingWorkflowTests
             failure => Assert.Same(TautulliFailure, failure),
             failure =>
             {
-                Assert.Equal(RankingInputGatherer.SourceNames.Storage, failure.Source);
+                Assert.Equal(StorageSourceNames.Storage, failure.Source);
                 Assert.Equal("The configured storage path is not on a mounted volume.", failure.ErrorMessage);
             });
     }
@@ -185,7 +187,144 @@ public sealed class RankingWorkflowTests
         Assert.NotNull(directory.Find(SeerrRequestLibrary.Movies, previousRun, 603));
     }
 
-    private static RankingCandidate Candidate(int tmdbId, RequestHistorySummary? requests, SeerrRequester? requester)
+    [Fact]
+    public async Task RunAsync_InVolumeMode_PersistsOneAllocationPerSnapshotAndTheFingerprint()
+    {
+        var layout = TwoVolumes();
+        var snapshotStore = new RecordingSnapshotStore();
+        var runStore = new RecordingRunStore();
+
+        var workflow = CreateWorkflow(new FakeMeasurementProvider(null),
+            snapshotStore,
+            runStore,
+            new FakeInputGatherer([
+                Candidate(701, null, null, new("/remote/movies/Sample Film A (2001)", ["/remote/movies/Sample Film A (2001)/a.mkv"])),
+                Candidate(702, null, null, new("/remote/movies-uhd/Sample Film B (2002)", [null])),
+                Candidate(703, null, null, new("/remote/elsewhere/Sample Film C (2003)", [])),
+                Candidate(704, null, null, null),
+                Candidate(705, null, null, new("relative/Sample Film E", [])),
+                Candidate(706, null, null, new("/remote/movies/Sample Film F (2006)", ["/remote/movies-uhd/f.mkv"])),
+            ]),
+            layout: layout);
+
+        await workflow.RunAsync();
+
+        Assert.NotNull(runStore.StartedFingerprint);
+        Assert.Equal(layout.Fingerprint, runStore.StartedFingerprint);
+
+        Assert.Equal(new Dictionary<int, StorageAllocation>
+            {
+                [701] = On("disk_a"),
+                [702] = On("disk_b"),
+                [703] = Not(StorageAllocationCode.Unmapped),
+                [704] = Not(StorageAllocationCode.PathMissing),
+                [705] = Not(StorageAllocationCode.PathInvalid),
+                [706] = Not(StorageAllocationCode.Inconsistent),
+            },
+            snapshotStore.Allocations);
+
+        Assert.Equal(snapshotStore.Snapshots.Select(s => s.Movie.TmdbId).Order(), snapshotStore.Allocations!.Keys.Order());
+
+        var allocationFailure = Assert.Single(runStore.Failures, f => f.Source == StorageSourceNames.StorageAllocation);
+        Assert.Equal(SourceFailureSeverity.Informational, allocationFailure.Severity);
+        Assert.Equal("4 movies could not be assigned to a storage volume.", allocationFailure.ErrorMessage);
+        Assert.Equal(Now, allocationFailure.OccurredUtc);
+
+        Assert.DoesNotContain(runStore.Failures,
+            f => f.ErrorMessage.Contains('/') || f.ErrorMessage.Contains("Sample Film", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RunAsync_InVolumeMode_WithOneUnallocatedMovie_UsesTheSingularMessage()
+    {
+        var runStore = new RecordingRunStore();
+
+        var workflow = CreateWorkflow(new FakeMeasurementProvider(null),
+            new RecordingSnapshotStore(),
+            runStore,
+            new FakeInputGatherer([Candidate(701, null, null)]),
+            layout: TwoVolumes());
+
+        await workflow.RunAsync();
+
+        Assert.Equal("1 movie could not be assigned to a storage volume.",
+            Assert.Single(runStore.Failures, f => f.Source == StorageSourceNames.StorageAllocation).ErrorMessage);
+    }
+
+    [Fact]
+    public async Task RunAsync_InVolumeMode_WhenEveryMovieIsAllocated_RecordsNoAllocationFailure()
+    {
+        var runStore = new RecordingRunStore();
+
+        var workflow = CreateWorkflow(new FakeMeasurementProvider(null),
+            new RecordingSnapshotStore(),
+            runStore,
+            new FakeInputGatherer([Candidate(701, null, null, new("/remote/movies/a", []))]),
+            layout: TwoVolumes());
+
+        await workflow.RunAsync();
+
+        Assert.Equal([TautulliFailure], runStore.Failures);
+    }
+
+    [Fact]
+    public async Task RunAsync_InVolumeMode_NeverMeasuresOrSelects_SoAnUnallocatedMovieIsNeverRecommended()
+    {
+        var runStore = new RecordingRunStore();
+
+        var provider = new CountingMeasurementProvider(new()
+        {
+            FreeBytes = 0,
+            TotalBytes = 1_000,
+            AsOfUtc = Now,
+        });
+
+        var workflow = CreateWorkflow(provider,
+            new RecordingSnapshotStore(),
+            runStore,
+            new FakeInputGatherer([Candidate(701, null, null, null, 900)]),
+            layout: TwoVolumes(),
+            selector: new ThrowingSelector());
+
+        await workflow.RunAsync();
+
+        Assert.Equal(0, provider.Calls);
+        Assert.True(runStore.CompleteRunCalled);
+        Assert.Null(runStore.StorageFreeBytes);
+        Assert.Null(runStore.StorageTotalBytes);
+        Assert.Null(runStore.RecommendationItemCount);
+        Assert.Null(runStore.RecommendationTotalReclaimedBytes);
+
+        Assert.Contains(runStore.Failures,
+            f => f is { Source: StorageSourceNames.StorageAllocation, Severity: SourceFailureSeverity.Informational });
+    }
+
+    [Fact]
+    public async Task RunAsync_InLegacyMode_StoresNoFingerprintAndNoAllocations()
+    {
+        var snapshotStore = new RecordingSnapshotStore();
+        var runStore = new RecordingRunStore();
+
+        var workflow = CreateWorkflow(new FakeMeasurementProvider(null),
+            snapshotStore,
+            runStore,
+            new FakeInputGatherer([Candidate(701, null, null, new("/remote/movies/a", []))]));
+
+        await workflow.RunAsync();
+
+        Assert.True(runStore.StartCalled);
+        Assert.Null(runStore.StartedFingerprint);
+        Assert.True(snapshotStore.Saved);
+        Assert.Null(snapshotStore.Allocations);
+        Assert.DoesNotContain(runStore.Failures, f => f.Source == StorageSourceNames.StorageAllocation);
+    }
+
+    private static RankingCandidate Candidate(
+        int tmdbId,
+        RequestHistorySummary? requests,
+        SeerrRequester? requester,
+        ArrStorageLocation? location = null,
+        long? fileSizeBytes = null)
     {
         var identity = new MovieIdentity
         {
@@ -210,12 +349,14 @@ public sealed class RankingWorkflowTests
                 Release = new(),
                 File = new()
                 {
-                    HasFile = false,
+                    HasFile = fileSizeBytes is not null,
+                    FileSizeBytes = fileSizeBytes,
                 },
                 Requests = requests,
             },
             SourceDataTimestamps = new Dictionary<string, DateTimeOffset?>(),
             LatestRequester = requester,
+            StorageLocation = location,
         };
     }
 
@@ -224,7 +365,9 @@ public sealed class RankingWorkflowTests
         IRankingSnapshotStore snapshotStore,
         IRankingRunStore runStore,
         IRankingInputGatherer? gatherer = null,
-        ISeerrRequesterDirectory? directory = null) =>
+        ISeerrRequesterDirectory? directory = null,
+        StorageLayout? layout = null,
+        IStorageRecommendationSelector? selector = null) =>
         new(new FrozenClock(Now),
             new FakePolicyStore(),
             new FakeProtectionRuleStore(),
@@ -233,11 +376,12 @@ public sealed class RankingWorkflowTests
             new MovieProtectionEvaluator(new ProtectionEvaluator()),
             new ScoreAggregator([]),
             measurementProvider,
-            new StorageRecommendationSelector(),
+            selector ?? new StorageRecommendationSelector(),
             snapshotStore,
             runStore,
             new RankingProgressTracker(),
-            directory ?? new SeerrRequesterDirectory());
+            directory ?? new SeerrRequesterDirectory(),
+            layout ?? StorageLayout.Empty);
 
     private sealed class FakePolicyStore : IScoringPolicyStore
     {
@@ -299,6 +443,28 @@ public sealed class RankingWorkflowTests
             Task.FromResult(measurement);
     }
 
+    private sealed class CountingMeasurementProvider(StorageMeasurement measurement) : IStorageMeasurementProvider
+    {
+        public int Calls { get; private set; }
+
+        public Task<StorageMeasurement?> GetCurrentAsync(CancellationToken cancellationToken = default)
+        {
+            Calls++;
+
+            return Task.FromResult<StorageMeasurement?>(measurement);
+        }
+    }
+
+    private sealed class ThrowingSelector : IStorageRecommendationSelector
+    {
+        public StorageRecommendationSet Select(
+            IReadOnlyList<RankingSnapshot> snapshots,
+            long currentFreeBytes,
+            long freeSpaceBufferBytes,
+            DateTimeOffset asOfUtc) =>
+            throw new InvalidOperationException("The selector must not run in volume mode.");
+    }
+
     private sealed class ThrowingMeasurementProvider(Exception exception) : IStorageMeasurementProvider
     {
         public Task<StorageMeasurement?> GetCurrentAsync(CancellationToken cancellationToken = default) =>
@@ -311,6 +477,8 @@ public sealed class RankingWorkflowTests
 
         public IReadOnlyList<RankingSnapshot> Snapshots { get; private set; } = [];
 
+        public IReadOnlyDictionary<int, StorageAllocation>? Allocations { get; private set; }
+
         public Task SaveAsync(
             Guid runId,
             IReadOnlyList<RankingSnapshot> snapshots,
@@ -321,6 +489,24 @@ public sealed class RankingWorkflowTests
 
             return Task.CompletedTask;
         }
+
+        public Task SaveAsync(
+            Guid runId,
+            IReadOnlyList<RankingSnapshot> snapshots,
+            IReadOnlyDictionary<int, StorageAllocation> allocations,
+            CancellationToken cancellationToken = default)
+        {
+            Saved = true;
+            Snapshots = snapshots;
+            Allocations = allocations;
+
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyDictionary<int, StorageAllocation>> GetAllocationsAsync(
+            Guid runId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
 
         public Task<IReadOnlyList<RankingSnapshot>> GetLatestAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
@@ -349,11 +535,26 @@ public sealed class RankingWorkflowTests
 
         public IReadOnlyList<RankingRunSourceFailure> Failures { get; private set; } = [];
 
+        public bool StartCalled { get; private set; }
+
+        public string? StartedFingerprint { get; private set; }
+
         public Task<Guid> StartRunAsync(
             int policyVersion,
             DateTimeOffset startedUtc,
+            string? storageLayoutFingerprint,
+            CancellationToken cancellationToken = default)
+        {
+            StartCalled = true;
+            StartedFingerprint = storageLayoutFingerprint;
+
+            return Task.FromResult(Guid.NewGuid());
+        }
+
+        public Task<string?> GetStorageLayoutFingerprintAsync(
+            Guid runId,
             CancellationToken cancellationToken = default) =>
-            Task.FromResult(Guid.NewGuid());
+            throw new NotSupportedException();
 
         public Task CompleteRunAsync(
             Guid runId,

@@ -329,6 +329,13 @@
                                         TV policy v@(context.PolicyVersion).
                                     </MudText>
 
+                                    @if (_overview!.ShowSeerrRequests)
+                                    {
+                                        <SeerrRequestDetails RequestCount="@context.SeerrRequestCount"
+                                                             LatestRequestedUtc="@context.SeerrLatestRequestedUtc"
+                                                             Requester="@_overview.Requesters.GetValueOrDefault(context.SonarrId)"/>
+                                    }
+
                                     @foreach (var finding in context
                                                       .EligibilityFindings
                                                       .Concat(context.ProtectionFindings)

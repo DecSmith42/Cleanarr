@@ -6,9 +6,16 @@ namespace Cleanarr.Persistence.Repositories;
 /// </summary>
 public sealed class RankingRunRepository(CleanarrDbContext db) : IRankingRunStore
 {
+    public Task<Guid> StartRunAsync(
+        int policyVersion,
+        DateTimeOffset startedUtc,
+        CancellationToken cancellationToken = default) =>
+        StartRunAsync(policyVersion, startedUtc, null, cancellationToken);
+
     public async Task<Guid> StartRunAsync(
         int policyVersion,
         DateTimeOffset startedUtc,
+        string? storageLayoutFingerprint,
         CancellationToken cancellationToken = default)
     {
         var entity = new RankingRunEntity
@@ -17,6 +24,7 @@ public sealed class RankingRunRepository(CleanarrDbContext db) : IRankingRunStor
             StartedUtc = startedUtc,
             Status = RankingRunStatus.Running.ToString(),
             PolicyVersion = policyVersion,
+            StorageLayoutFingerprint = storageLayoutFingerprint,
         };
 
         db.RankingRuns.Add(entity);
@@ -125,6 +133,15 @@ public sealed class RankingRunRepository(CleanarrDbContext db) : IRankingRunStor
             : ToRecord(entity);
     }
 
+    public Task<string?> GetStorageLayoutFingerprintAsync(
+        Guid runId,
+        CancellationToken cancellationToken = default) =>
+        db
+            .RankingRuns
+            .Where(r => r.Id == runId)
+            .Select(r => r.StorageLayoutFingerprint)
+            .SingleOrDefaultAsync(cancellationToken);
+
     private async Task<RankingRunEntity> GetRequiredAsync(Guid runId, CancellationToken cancellationToken)
     {
         var entity = await db
@@ -148,6 +165,7 @@ public sealed class RankingRunRepository(CleanarrDbContext db) : IRankingRunStor
             StorageAsOfUtc = entity.StorageAsOfUtc,
             RecommendationItemCount = entity.RecommendationItemCount,
             RecommendationTotalReclaimedBytes = entity.RecommendationTotalReclaimedBytes,
+            StorageLayoutFingerprint = entity.StorageLayoutFingerprint,
             Failures = entity
                 .Failures
                 .Select(f => new RankingRunSourceFailure

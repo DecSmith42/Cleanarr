@@ -100,6 +100,12 @@ public sealed class TvRunEntity
 
     public long? RecommendationTotalReclaimedBytes { get; set; }
 
+    /// <summary>
+    ///     The storage layout fingerprint the run ranked under, written when it starts. Null for legacy-mode runs and
+    ///     for runs made before fingerprints existed. A hash of configuration, never a path.
+    /// </summary>
+    public string? StorageLayoutFingerprint { get; set; }
+
     public List<TvRunFailureEntity> Failures { get; set; } = [];
 
     public List<TvSnapshotEntity> Snapshots { get; set; } = [];

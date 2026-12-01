@@ -54,6 +54,10 @@ public sealed class SonarrInventoryTests
         Assert.Equal(400, file.Size);
         Assert.Equal(DateTimeOffset.Parse("2021-03-01T00:00:00Z"), file.DateAdded);
 
+        // Absent paths parse as null: a storage allocation finding later, never an incomplete inventory.
+        Assert.Null(series.Path);
+        Assert.Null(file.Path);
+
         Assert.All(handler.Requests,
             request =>
             {
@@ -66,6 +70,45 @@ public sealed class SonarrInventoryTests
             request => Assert.Equal("7",
                 request
                     .Query()["seriesId"]));
+    }
+
+    [Fact]
+    public async Task Inventory_ParsesTheSeriesFolderAndEpisodeFilePaths()
+    {
+        var handler = new SnapshotHttpMessageHandler((request, _) =>
+        {
+            var json = request
+                    .Uri
+                    .AbsolutePath
+                    .Split('/')[^1] switch
+                {
+                    "series" => """
+                                [{"id":7,"title":"Synthetic show","status":"ended","tags":[],
+                                  "path":"/remote/tv/Synthetic show","rootFolderPath":"/remote/tv/"}]
+                                """,
+                    "episodefile" => """
+                                     [{"id":9,"seriesId":7,"size":400,"relativePath":"Season 1/s01e01.mkv",
+                                       "path":"/remote/tv/Synthetic show/Season 1/s01e01.mkv"}]
+                                     """,
+                    _ => throw new InvalidOperationException(),
+                };
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            });
+        });
+
+        await using var provider = CreateProvider(handler);
+        var client = provider.GetRequiredService<ISonarrClient>();
+
+        Assert.Equal("/remote/tv/Synthetic show", Assert.Single(await client.GetSeriesAsync()).Path);
+
+        var file = Assert.Single(await client.GetEpisodeFilesAsync(7));
+        Assert.Equal("/remote/tv/Synthetic show/Season 1/s01e01.mkv", file.Path);
+
+        // The record prints identifiers only, so formatting a file never leaks its path.
+        Assert.DoesNotContain("/remote", file.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -137,6 +180,33 @@ public sealed class SonarrInventoryTests
         await Assert.ThrowsAsync<InvalidDataException>(() => provider
             .GetRequiredService<ISonarrClient>()
             .GetEpisodeFilesAsync(7));
+    }
+
+    [Fact]
+    public async Task MalformedResponses_NeverPutAPathInTheThrownMessage()
+    {
+        await using var seriesProvider = CreateProvider(SnapshotHttpMessageHandler.Returning(
+            """[{"title":"Show","status":"ended","tags":[],"path":"/remote/tv/Sentinel Series"}]"""));
+
+        var seriesError = await Assert.ThrowsAsync<InvalidDataException>(() => seriesProvider
+            .GetRequiredService<ISonarrClient>()
+            .GetSeriesAsync());
+
+        await using var filesProvider = CreateProvider(SnapshotHttpMessageHandler.Returning(
+            """
+            [{"id":9,"seriesId":7,"size":1,"path":"/remote/tv/Sentinel Series/a.mkv"},
+             {"id":9,"seriesId":7,"size":1,"path":"/remote/tv/Sentinel Series/b.mkv"}]
+            """));
+
+        var filesError = await Assert.ThrowsAsync<InvalidDataException>(() => filesProvider
+            .GetRequiredService<ISonarrClient>()
+            .GetEpisodeFilesAsync(7));
+
+        foreach (var error in new Exception[] { seriesError, filesError })
+        {
+            Assert.DoesNotContain("/remote", error.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("Sentinel", error.ToString(), StringComparison.Ordinal);
+        }
     }
 
     [Fact]

@@ -102,6 +102,10 @@ public sealed class ProtectedIncompleteScenarioTests(ProtectedIncompleteScenario
 
                 await Expect(details)
                     .ToContainTextAsync("Eligibility");
+
+                // Seerr is not configured and the movie request rule is off, so there is no requests block.
+                await Expect(details.GetByTestId("seerr-request-details"))
+                    .ToHaveCountAsync(0);
             });
 
     private static int StatusRank(string status) =>

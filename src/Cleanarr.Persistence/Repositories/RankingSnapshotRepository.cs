@@ -1,3 +1,5 @@
+using Cleanarr.Domain.Storage;
+
 namespace Cleanarr.Persistence.Repositories;
 
 /// <summary>
@@ -8,13 +10,80 @@ namespace Cleanarr.Persistence.Repositories;
 /// </summary>
 public sealed class RankingSnapshotRepository(CleanarrDbContext db) : IRankingSnapshotStore
 {
-    public async Task SaveAsync(
+    public Task SaveAsync(
         Guid runId,
         IReadOnlyList<RankingSnapshot> snapshots,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(snapshots);
 
+        return SaveCoreAsync(runId, snapshots, null, cancellationToken);
+    }
+
+    public Task SaveAsync(
+        Guid runId,
+        IReadOnlyList<RankingSnapshot> snapshots,
+        IReadOnlyDictionary<int, StorageAllocation> allocations,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshots);
+        ArgumentNullException.ThrowIfNull(allocations);
+
+        var tmdbIds = snapshots
+            .Select(s => s.Movie.TmdbId)
+            .ToHashSet();
+
+        if (tmdbIds.Count != snapshots.Count)
+            throw new ArgumentException("A run with storage allocations can hold only one snapshot per movie.",
+                nameof(snapshots));
+
+        StorageAllocationCodes.EnsureMatches(allocations, tmdbIds, nameof(allocations));
+
+        return SaveCoreAsync(runId, snapshots, allocations, cancellationToken);
+    }
+
+    public async Task<IReadOnlyDictionary<int, StorageAllocation>> GetAllocationsAsync(
+        Guid runId,
+        CancellationToken cancellationToken = default)
+    {
+        // As for TV, only a completed run's allocations are read; a run that failed after saving has none to offer.
+        if (!await db
+                .RankingRuns
+                .AnyAsync(r => r.Id == runId && r.Status == nameof(RankingRunStatus.Completed), cancellationToken)
+                .ConfigureAwait(false))
+            return new Dictionary<int, StorageAllocation>();
+
+        var rows = await db
+            .RankingSnapshots
+            .Where(s => s.RunId == runId)
+            .Join(db.Set<RankingSnapshotStorageAllocationEntity>(),
+                s => s.Id,
+                a => a.SnapshotId,
+                (s, a) => new
+                {
+                    s.TmdbId,
+                    a.Code,
+                    a.VolumeName,
+                })
+            .AsNoTracking()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        // A movie that appears twice in one run cannot be allocated unambiguously, so both rows read as unallocated.
+        return rows
+            .GroupBy(r => r.TmdbId)
+            .ToDictionary(g => g.Key,
+                g => g.Count() == 1
+                    ? StorageAllocationCodes.Read(g.Single().Code, g.Single().VolumeName)
+                    : StorageAllocationCodes.Unreadable);
+    }
+
+    private async Task SaveCoreAsync(
+        Guid runId,
+        IReadOnlyList<RankingSnapshot> snapshots,
+        IReadOnlyDictionary<int, StorageAllocation>? allocations,
+        CancellationToken cancellationToken)
+    {
         await using var transaction = await db
             .Database
             .BeginTransactionAsync(cancellationToken)
@@ -62,6 +131,12 @@ public sealed class RankingSnapshotRepository(CleanarrDbContext db) : IRankingSn
                     .ConfigureAwait(false);
 
                 await db
+                    .Set<RankingSnapshotStorageAllocationEntity>()
+                    .Where(a => existingSnapshotIds.Contains(a.SnapshotId))
+                    .ExecuteDeleteAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
+                await db
                     .RankingSnapshots
                     .Where(s => s.RunId == runId)
                     .ExecuteDeleteAsync(cancellationToken)
@@ -73,6 +148,21 @@ public sealed class RankingSnapshotRepository(CleanarrDbContext db) : IRankingSn
                 .ToList();
 
             db.RankingSnapshots.AddRange(entities);
+
+            if (allocations is not null)
+                db
+                    .Set<RankingSnapshotStorageAllocationEntity>()
+                    .AddRange(entities.Select(entity =>
+                    {
+                        var (code, volumeName) = StorageAllocationCodes.ToStored(allocations[entity.TmdbId]);
+
+                        return new RankingSnapshotStorageAllocationEntity
+                        {
+                            SnapshotId = entity.Id,
+                            Code = code,
+                            VolumeName = volumeName,
+                        };
+                    }));
 
             await db
                 .SaveChangesAsync(cancellationToken)

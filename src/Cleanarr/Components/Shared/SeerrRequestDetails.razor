@@ -1,0 +1,26 @@
+@using Cleanarr.Application.Requests
+@* The "Seerr requests" block in the ranking details (design 03 §6.5). The requester name is display-only. *@
+<MudText Typo="Typo.subtitle2" Class="mt-2">Seerr requests</MudText>
+<MudText Typo="Typo.body2" data-testid="seerr-request-details">
+    @SeerrRequestDescription.Describe(RequestCount,
+        LatestRequestedUtc,
+        Requester,
+        value => value.ToLocalTime()
+            .ToString("d"))
+</MudText>
+
+@code {
+
+    /// <summary>The snapshot's counted requests; null when history was unavailable.</summary>
+    [Parameter]
+    public int? RequestCount { get; set; }
+
+    /// <summary>The snapshot's latest counted request time.</summary>
+    [Parameter]
+    public DateTimeOffset? LatestRequestedUtc { get; set; }
+
+    /// <summary>The in-memory directory entry for this item in the run being shown, or null.</summary>
+    [Parameter]
+    public SeerrRequestDisplay? Requester { get; set; }
+
+}

@@ -18,4 +18,11 @@ public sealed record SonarrEpisodeFile
     ///     display and cross-checks: a file's seasons come from the episodes that reference it, never from this value.
     /// </summary>
     public int? SeasonNumber { get; init; }
+
+    /// <summary>The file path as Sonarr sees it, built from the series folder. Optional, and never logged.</summary>
+    public string? Path { get; init; }
+
+    /// <summary>Prints identifiers only, never <see cref="Path" />, so formatting a file cannot leak a path.</summary>
+    public override string ToString() =>
+        $"{nameof(SonarrEpisodeFile)} {{ Id = {Id}, SeriesId = {SeriesId}, SeasonNumber = {SeasonNumber} }}";
 }

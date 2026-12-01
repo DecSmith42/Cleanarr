@@ -27,6 +27,12 @@ public sealed class SonarrSeries
 
     public DateTimeOffset? Added { get; init; }
 
+    /// <summary>
+    ///     The series folder as Sonarr sees it. Optional, so a missing path is a storage allocation finding rather than a
+    ///     parse failure. Never log it.
+    /// </summary>
+    public string? Path { get; init; }
+
     [JsonRequired]
     public IReadOnlyList<int> Tags { get; init; } = [];
 

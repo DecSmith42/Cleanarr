@@ -8,11 +8,28 @@ namespace Cleanarr.Application.Ranking;
 /// </summary>
 public interface IRankingRunStore
 {
-    /// <summary>Records a new run as started and returns its assigned run ID.</summary>
+    /// <summary>Records a new legacy-mode run as started, with no storage layout fingerprint, and returns its ID.</summary>
     Task<Guid> StartRunAsync(
         int policyVersion,
         DateTimeOffset startedUtc,
+        CancellationToken cancellationToken = default) =>
+        StartRunAsync(policyVersion, startedUtc, null, cancellationToken);
+
+    /// <summary>
+    ///     Records a new run as started with the storage layout fingerprint it ranks under (null in legacy mode) and
+    ///     returns its assigned run ID.
+    /// </summary>
+    Task<Guid> StartRunAsync(
+        int policyVersion,
+        DateTimeOffset startedUtc,
+        string? storageLayoutFingerprint,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Returns the storage layout fingerprint recorded on <paramref name="runId" />, or null for a legacy-mode run, a
+    ///     run made before fingerprints existed, or an unknown run. Callers pass the run ID of the snapshots they use.
+    /// </summary>
+    Task<string?> GetStorageLayoutFingerprintAsync(Guid runId, CancellationToken cancellationToken = default);
 
     Task CompleteRunAsync(
         Guid runId,

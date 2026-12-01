@@ -222,6 +222,19 @@ public sealed record TvRankingOverview
     {
         UnavailableReason = "TV storage has not been measured.",
     };
+
+    /// <summary>
+    ///     Whether the details show the "Seerr requests" block: Seerr is configured, or the snapshot run read or tried
+    ///     to read it. False when Seerr is unconfigured and the run never needed it.
+    /// </summary>
+    public bool ShowSeerrRequests { get; init; }
+
+    /// <summary>
+    ///     The in-memory requester entries for the snapshot run, keyed by Sonarr series ID. Empty after a restart until
+    ///     the next run completes. Requester names are user activity data and are never persisted or logged.
+    /// </summary>
+    public IReadOnlyDictionary<int, SeerrRequestDisplay> Requesters { get; init; } =
+        new Dictionary<int, SeerrRequestDisplay>();
 }
 
 public interface ITvRankingQueryService
@@ -306,11 +319,33 @@ public interface ITvProtectionStore
 
 public interface ITvRankingStore
 {
+    /// <summary>Records a new run as started, including its storage layout fingerprint (null in legacy mode).</summary>
     Task StartRunAsync(RankingRunRecord run, CancellationToken cancellationToken = default);
 
+    /// <summary>Completes a legacy-mode run with its snapshots and no storage allocations.</summary>
     Task CompleteRunAsync(
         RankingRunRecord run,
         IReadOnlyList<TvRankingItem> snapshots,
+        CancellationToken cancellationToken = default) =>
+        CompleteRunAsync(run, snapshots, null, cancellationToken);
+
+    /// <summary>
+    ///     Completes a run with its snapshots and, in volume mode, their storage allocations keyed by Sonarr ID, in one
+    ///     transaction. Non-null allocations must name exactly the saved snapshots, one each.
+    /// </summary>
+    Task CompleteRunAsync(
+        RankingRunRecord run,
+        IReadOnlyList<TvRankingItem> snapshots,
+        IReadOnlyDictionary<int, StorageAllocation>? allocations,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Returns the storage allocations of a completed run's snapshots, keyed by Sonarr ID; empty for a legacy-mode
+    ///     or pre-feature run, or a run that is not completed. A row that cannot be read back exactly is unallocated, and a
+    ///     snapshot missing from the result must be treated as <c>storage-path-missing</c>, never as allocated.
+    /// </summary>
+    Task<IReadOnlyDictionary<int, StorageAllocation>> GetAllocationsAsync(
+        Guid runId,
         CancellationToken cancellationToken = default);
 
     Task FailRunAsync(RankingRunRecord run, CancellationToken cancellationToken = default);
