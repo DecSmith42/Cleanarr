@@ -11,18 +11,33 @@ public sealed class TvPolicyRepository(IDbContextFactory<CleanarrDbContext> fact
             .CreateDbContextAsync(cancellationToken)
             .ConfigureAwait(false);
 
+        // The weights are loaded by the version found here, never by re-running "the latest version": a version saved
+        // between the queries must not leave this one with no season rows, which would load as every rule disabled.
         var entity = await db
             .Set<TvPolicyEntity>()
             .AsNoTracking()
-            .AsSplitQuery()
-            .Include(p => p.RuleWeights)
-            .Include(p => p.SeasonRuleWeights)
             .OrderByDescending(p => p.Version)
             .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
 
         if (entity is not null)
+        {
+            entity.RuleWeights = await db
+                .Set<TvRuleWeightEntity>()
+                .AsNoTracking()
+                .Where(w => w.PolicyVersion == entity.Version)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            entity.SeasonRuleWeights = await db
+                .Set<TvSeasonRuleWeightEntity>()
+                .AsNoTracking()
+                .Where(w => w.PolicyVersion == entity.Version)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+
             return ToSettings(entity);
+        }
 
         return await SaveNewVersionAsync(new(), cancellationToken)
             .ConfigureAwait(false);

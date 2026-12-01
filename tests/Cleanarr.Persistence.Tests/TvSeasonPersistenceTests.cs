@@ -1,7 +1,9 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
 using Cleanarr.Application.Television;
 using Cleanarr.Domain.Television;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 
@@ -584,6 +586,103 @@ public sealed class TvSeasonPersistenceTests : IDisposable
             Files = [new(firstFile, 1_000_000_000), new(firstFile + 1, 2_000_000_000)],
             Episodes = [new(firstEpisode, firstFile), new(firstEpisode + 1, firstFile), new(firstEpisode + 2, null)],
         };
+    }
+
+    [Fact]
+    public async Task VersionSavedWhileLoading_DoesNotStripTheLoadedVersionsRuleRows()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var interceptor = new InsertNewerVersionAfterPolicyRead();
+
+        var options = new DbContextOptionsBuilder<CleanarrDbContext>()
+            .UseSqlite(connection)
+            .AddInterceptors(interceptor)
+            .Options;
+
+        await using (var db = new CleanarrDbContext(options))
+            await db.Database.MigrateAsync();
+
+        var factory = new TestFactory(() => new(options));
+        var saved = await new TvPolicyRepository(factory, _clock).GetCurrentAsync();
+        Assert.All(saved.Season.RuleSettings, r => Assert.True(r.IsEnabled));
+
+        // A newer version is committed right after the repository reads which version is current.
+        interceptor.Armed = true;
+        var policy = await new TvPolicyRepository(factory, _clock).GetCurrentAsync();
+
+        Assert.True(interceptor.Inserted);
+        Assert.Equal(saved.PolicyVersion, policy.PolicyVersion);
+        Assert.Equal(SeriesRuleIds.All, policy.RuleSettings.Select(r => r.RuleId));
+        Assert.Equal(SeasonRuleIds.All, policy.Season.RuleSettings.Select(r => r.RuleId));
+        Assert.All(policy.Season.RuleSettings, r => Assert.True(r.IsEnabled));
+    }
+
+    /// <summary>
+    ///     Once armed, inserts a copy of the newest policy version, with its rule rows disabled, just before the first
+    ///     query that reads <c>TvRuleWeights</c> runs, after the current version has been read.
+    /// </summary>
+    private sealed class InsertNewerVersionAfterPolicyRead : DbCommandInterceptor
+    {
+        public bool Armed { get; set; }
+
+        public bool Inserted { get; private set; }
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result)
+        {
+            Insert(command);
+
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            Insert(command);
+
+            return ValueTask.FromResult(result);
+        }
+
+        private void Insert(DbCommand command)
+        {
+            if (!Armed || Inserted || !command.CommandText.Contains("\"TvRuleWeights\"", StringComparison.Ordinal))
+                return;
+
+            Inserted = true;
+            var connection = command.Connection!;
+            List<string> columns = [];
+
+            using (var info = connection.CreateCommand())
+            {
+                info.CommandText = "SELECT name FROM pragma_table_info('TvPolicies') WHERE name <> 'Version'";
+                using var reader = info.ExecuteReader();
+
+                while (reader.Read())
+                    columns.Add($"\"{reader.GetString(0)}\"");
+            }
+
+            var list = string.Join(", ", columns);
+
+            using var insert = connection.CreateCommand();
+
+            insert.CommandText =
+                $"INSERT INTO TvPolicies ({list}) SELECT {list} FROM TvPolicies ORDER BY Version DESC LIMIT 1; " +
+                "INSERT INTO TvRuleWeights (PolicyVersion, RuleId, DisplayName, Position, Weight, IsEnabled) " +
+                "SELECT (SELECT MAX(Version) FROM TvPolicies), RuleId, DisplayName, Position, Weight, 0 " +
+                "FROM TvRuleWeights " +
+                "WHERE PolicyVersion = (SELECT MAX(Version) FROM TvPolicies) - 1; " +
+                "INSERT INTO TvSeasonRuleWeights (PolicyVersion, RuleId, DisplayName, Position, Weight, IsEnabled) " +
+                "SELECT (SELECT MAX(Version) FROM TvPolicies), RuleId, DisplayName, Position, Weight, 0 " +
+                "FROM TvSeasonRuleWeights WHERE PolicyVersion = (SELECT MAX(Version) FROM TvPolicies) - 1;";
+
+            insert.ExecuteNonQuery();
+        }
     }
 
     private static string SqliteText(DateTimeOffset value) =>
