@@ -1,6 +1,6 @@
 # Design: Automated cleanup execution
 
-Status: proposed, not implemented. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 8,
+Status: PR 1 and PR 2 shipped; PRs 3 and 4 are not implemented. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 8,
 "Automated cleanup execution". It is the last and highest-risk roadmap item: it lets Cleanarr send Radarr and Sonarr
 DELETE requests without an admin confirming each one.
 
@@ -234,7 +234,7 @@ enum AutomationMode { Off, DryRun, Execute }
 
 sealed record AutomationLimits
     int  MaxItemsPerRun      1..20                    (default 1)
-    long MaxBytesPerRun      > 0, <= 50 TiB
+    long? MaxBytesPerRun     > 0, <= 50 TiB           (no default: null only while Mode is Off, required otherwise)
     TimeSpan MinimumGapBetweenRuns   >= 6 h, <= 30 d  (default 24 h)
     Validate()
 // The target is not a limit with a default. It lives on the policy as long? TargetFreeBytes (§6.2), must be
@@ -313,10 +313,14 @@ interface IAutomationRunStore
     Task<Guid> StartRunAsync(AutomationRunStart start, ct)          // write-ahead Running row
     Task AddItemAsync(Guid runId, AutomationRunItemRecord item, ct)
     Task CompleteRunAsync(Guid runId, AutomationRunStatus, AutomationStopReason?, AutomationSkipReason?,
-                          long? endFreeBytes, DateTimeOffset utc, ct)   // conditional UPDATE, Running -> final, once
-    Task RecordSkippedAsync(AutomationRunStart start, AutomationSkipReason reason, ct)
+                          long? endFreeBytes, DateTimeOffset utc, ct)   // conditional UPDATE, Running -> final, once;
+                                                                        // ItemsDeleted and ExpectedBytesDeleted are
+                                                                        // counted from the Deleted or WouldDelete item
+                                                                        // rows in the same transaction
+    Task RecordSkippedAsync(AutomationRunStart start, AutomationSkipReason reason, string? skipDetail, ct)
     Task<int> MarkInterruptedAsync(DateTimeOffset utc, ct)          // startup: every Running row -> Interrupted
-    Task<DateTimeOffset?> GetLastStartAsync(AutomationLibrary, AutomationMode, ct)   // cool-down
+    Task<DateTimeOffset?> GetLastStartAsync(AutomationLibrary, AutomationMode, ct)   // cool-down: every status but
+                                                                                    // Skipped, Running included
     Task<IReadOnlyList<AutomationRunRecord>> GetUnacknowledgedBlockingRunsAsync(AutomationLibrary, ct)
         // execute runs with no AutomationRunReviews row whose status is Interrupted, Failed or Running, or Stopped
         // with a reason for which AutomationStopRules.Latches is true (D17). Runs are serialized by the scheduler
@@ -436,7 +440,7 @@ depends on those values (X8).
 
 | Table | Columns | Notes |
 |---|---|---|
-| `MovieAutomationPolicies` | `Version` (PK, identity), `CreatedUtc`, `Mode`, `MaxItemsPerRun`, `MaxBytesPerRun`, `TargetFreeBytes` (nullable), `MinimumGapTicks`, `ApprovedRankingPolicyVersion` | Insert only. A missing row reads as a lazily created default (`Off`, limits at their defaults, no target), the way `ScoringPolicyRepository` creates its default. |
+| `MovieAutomationPolicies` | `Version` (PK, identity), `CreatedUtc`, `Mode`, `MaxItemsPerRun`, `MaxBytesPerRun` (nullable: no default, required unless `Off`), `TargetFreeBytes` (nullable), `MinimumGapTicks`, `ApprovedRankingPolicyVersion` | Insert only. A missing row reads as a lazily created default (`Off`, limits at their defaults, no byte limit, no target, approved ranking version 0), the way `ScoringPolicyRepository` creates its default. |
 | `TvAutomationPolicies` | same columns | Separate table and version sequence. `ApprovedRankingPolicyVersion` refers to `TvPolicies.Version`. |
 | `AutomationControlEvents` | `Sequence` (PK), `Paused`, `ChangedUtc` | Insert only. Current state is the latest row. No rows means not paused. |
 | `AutomationRuns` | `Sequence` (PK), `Id` (alternate key), `Library`, `Mode`, `Trigger`, `Status`, `StopReason`, `SkipReason`, `SkipDetail` (500, nullable: the preview workflow's withheld reason, which is a code-authored constant and never source text), `Warnings`, `AutomationPolicyVersion`, `RankingRunId`, `RankingPolicyVersion`, `MaxItemsPerRun`, `MaxBytesPerRun`, `TargetFreeBytes`, `StartedUtc`, `CompletedUtc`, `StartFreeBytes`, `StartTotalBytes`, `StartMeasuredUtc`, `EndFreeBytes`, `ItemsPlanned`, `ItemsDeleted`, `ExpectedBytesDeleted` | Index on (`Library`, `Mode`, `StartedUtc`) for cool-down. The only update is `Running` to a final status, once, as a conditional `UPDATE` (the pattern from `DeletionAuditRepository.cs:83-95`), plus the startup `Interrupted` sweep. Limits are copied so history shows what applied. |
@@ -1263,6 +1267,25 @@ deletion PRs (X1, X5). It adds no automation.
 a pure move (reviewed as such). The only manual-path change is the same-target wait and `Busy` refusal.
 
 ### PR 2: Persistence, domain models, and pending review
+
+**Shipped.** As built:
+
+- `MaxBytesPerRun` has no default (O6), so it is nullable on the policy and run tables, null only while the mode is
+  `Off`, and required by validation otherwise, like `TargetFreeBytes`. A non-`Off` policy also needs an approved
+  ranking policy version; the default `Off` version stores 0.
+- With no settings service yet, `AutomationPolicySettings.Validate` (run by both policy stores on save) refuses
+  `Execute`. PR 4 moves that refusal to the master switch.
+- `IMovieAutomationPolicyStore`, `ITvAutomationPolicyStore`, `IAutomationControlStore` and `IAutomationRunStore`
+  are implemented and registered. The runner, lease, `IAutomationRunControl`, `IAutomationMasterSwitch`,
+  `IVolumeModeIndicator`, and the settings and query services belong to PRs 3 and 4 and do not exist yet.
+- `GetLastStartAsync` counts a `Running` row as well as the §9.3 statuses, so a run left `Running` by a failed write
+  never shortens the gap.
+- The unresolved set is read only through `IDeletionReviewService` (application layer), which filters the store's
+  raw rows against `ILiveDeletionAttempts` and also supplies the §11.3 hints. Design 06 PR 4 has not landed, so there
+  is no `Season` kind, `Incomplete` outcome or `IDeletionAuditHistory.GetSentSinceAsync` yet: 06 PR 4 reconciles,
+  extending `DeletionAttemptResolution.MayNeedReview`, its SQL twin in `DeletionAuditRepository`, and
+  `DeletionAttemptResolution.KindsFor`, and adds the `Season` unresolved-query tests.
+- The X3 severity column had already shipped (03 PR 3), and item 4 is closed, so the migration adds neither.
 
 - Add the domain `Automation` types (§6.1) and the application contracts and stores (§6.2), with no runner yet.
 - Add the `AddAutomatedCleanup` migration (§6.3), including the X3 severity column if it has not shipped yet, and the
