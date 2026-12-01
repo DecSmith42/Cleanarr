@@ -31,6 +31,52 @@ internal static class TvTestData
             Watch = new(0, 0, null, Now.AddDays(-365), Now),
         };
 
+    /// <summary>A domain TV policy with season candidates on and every other value at its default.</summary>
+    public static SeriesPolicy SeasonsOn => new()
+    {
+        Season = new()
+        {
+            EnableSeasonCandidates = true,
+        },
+    };
+
+    /// <summary>The (season, episode) pairs of <see cref="SeasonInput" />, every one with a file.</summary>
+    public static (int Season, int Episode)[] SeasonEpisodes => [(1, 1), (1, 2), (2, 1), (2, 2)];
+
+    /// <summary>
+    ///     A series that can have season candidates: two seasons of two episodes, one owned file each (1000 bytes in
+    ///     season 1, 2000 in season 2), all aired and imported a year ago.
+    /// </summary>
+    public static SeriesScoringInput SeasonInput(int id = 1, string? seriesType = "standard") =>
+        Input(id) with
+        {
+            SeriesType = seriesType,
+            Episodes =
+            [
+                new(1, 1, 1, Now.AddYears(-1), 10),
+                new(2, 1, 2, Now.AddYears(-1), 11),
+                new(3, 2, 1, Now.AddYears(-1), 12),
+                new(4, 2, 2, Now.AddYears(-1), 13),
+            ],
+            Files =
+            [
+                new(10, 1000, Now.AddYears(-1), 1),
+                new(11, 1000, Now.AddYears(-1), 1),
+                new(12, 2000, Now.AddYears(-1), 2),
+                new(13, 2000, Now.AddYears(-1), 2),
+            ],
+        };
+
+    /// <summary>A history row with Plex season and episode numbers.</summary>
+    public static TautulliEpisodeHistoryRecord SeasonRow(
+        long id,
+        int? season,
+        int? episode,
+        int key = 50,
+        int user = 1,
+        int daysAgo = 1) =>
+        Row(id, key, user, daysAgo, season: season, episode: episode);
+
     public static TvRankingItem Item(int id = 1) =>
         TvMapping.ToItem(new SeriesEvaluator().Evaluate(Input(id), new(), [], Now));
 
@@ -40,9 +86,13 @@ internal static class TvTestData
         int user = 1,
         int daysAgo = 1,
         string? guid = null,
-        string? grandparentTitle = null) =>
+        string? grandparentTitle = null,
+        int? season = null,
+        int? episode = null) =>
         new()
         {
+            ParentMediaIndex = season,
+            MediaIndex = episode,
             RowId = id,
             GrandparentRatingKey = key,
             UserId = user,
@@ -79,6 +129,9 @@ internal sealed class TvMemoryStores : ITvPolicyStore,
     public Dictionary<Guid, IReadOnlyList<TvRankingItem>> Snapshots { get; } = [];
 
     public Dictionary<Guid, IReadOnlyDictionary<int, StorageAllocation>> Allocations { get; } = [];
+
+    /// <summary>The season rows each completed run was saved with, in the order the workflow passed them.</summary>
+    public Dictionary<Guid, IReadOnlyList<TvSeasonRankingItem>> Seasons { get; } = [];
 
     public Dictionary<int, CachedTvMetadata> Metadata { get; } = [];
 
@@ -160,6 +213,7 @@ internal sealed class TvMemoryStores : ITvPolicyStore,
         RankingRunRecord run,
         IReadOnlyList<TvRankingItem> snapshots,
         IReadOnlyDictionary<int, StorageAllocation>? allocations,
+        IReadOnlyList<TvSeasonRankingItem> seasons,
         CancellationToken cancellationToken = default)
     {
         Runs[Runs.FindIndex(r => r.RunId == run.RunId)] = run;
@@ -168,8 +222,27 @@ internal sealed class TvMemoryStores : ITvPolicyStore,
         if (allocations is not null)
             Allocations[run.RunId] = allocations;
 
+        if (seasons.Count != 0)
+            Seasons[run.RunId] = seasons;
+
         return Task.CompletedTask;
     }
+
+    public Task<IReadOnlyList<TvSeasonRankingItem>> GetSeasonSnapshotsAsync(
+        Guid runId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Seasons.TryGetValue(runId, out var seasons)
+            ? seasons
+            : []);
+
+    public Task<TvSeasonRankingItem?> GetSeasonSnapshotAsync(
+        Guid runId,
+        int sonarrId,
+        int seasonNumber,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Seasons.TryGetValue(runId, out var seasons)
+            ? seasons.SingleOrDefault(s => s.SonarrId == sonarrId && s.SeasonNumber == seasonNumber)
+            : null);
 
     public Task<IReadOnlyDictionary<int, StorageAllocation>> GetAllocationsAsync(
         Guid runId,
@@ -215,6 +288,42 @@ internal sealed class TvTautulliClient : ITautulliClient
 
     public int MetadataCalls { get; private set; }
 
+    /// <summary>Children of a show (its seasons) or of a season (its episodes), keyed by the parent rating key.</summary>
+    public Dictionary<(int RatingKey, TautulliChildrenParent Parent), IReadOnlyList<TautulliChildMetadata>> Children
+    {
+        get;
+    } = [];
+
+    /// <summary>When set, every children-metadata call fails with it.</summary>
+    public Exception? ChildrenFailure { get; set; }
+
+    public int ChildrenCalls { get; private set; }
+
+    /// <summary>
+    ///     Adds a Plex show whose seasons and episodes are the given (season, episode) pairs, with synthetic rating keys
+    ///     derived from the show key.
+    /// </summary>
+    public void AddShowChildren(int showKey, params (int Season, int Episode)[] episodes)
+    {
+        List<TautulliChildMetadata> seasons = [];
+
+        foreach (var season in episodes
+                     .Select(e => e.Season)
+                     .Distinct()
+                     .Order())
+        {
+            var seasonKey = showKey * 1000 + season + 1;
+            seasons.Add(new(seasonKey, showKey, season, null));
+
+            Children[(seasonKey, TautulliChildrenParent.Season)] = episodes
+                .Where(e => e.Season == season)
+                .Select(e => new TautulliChildMetadata(seasonKey * 1000 + e.Episode, seasonKey, e.Episode, season))
+                .ToArray();
+        }
+
+        Children[(showKey, TautulliChildrenParent.Show)] = seasons;
+    }
+
     public Task<IReadOnlyList<TautulliEpisodeHistoryRecord>> GetEpisodeHistoryAsync(
         DateTimeOffset since,
         CancellationToken cancellationToken = default) =>
@@ -225,8 +334,18 @@ internal sealed class TvTautulliClient : ITautulliClient
     public Task<IReadOnlyList<TautulliChildMetadata>> GetChildrenMetadataAsync(
         int ratingKey,
         TautulliChildrenParent parent,
-        CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException("Children metadata is not used by this fake yet.");
+        CancellationToken cancellationToken = default)
+    {
+        ChildrenCalls++;
+
+        if (ChildrenFailure is not null)
+            return Task.FromException<IReadOnlyList<TautulliChildMetadata>>(ChildrenFailure);
+
+        return Children.TryGetValue((ratingKey, parent), out var children)
+            ? Task.FromResult(children)
+            : Task.FromException<IReadOnlyList<TautulliChildMetadata>>(
+                new InvalidDataException("Synthetic children metadata is unavailable."));
+    }
 
     public Task<TautulliShowMetadata> GetShowMetadataAsync(int ratingKey, CancellationToken cancellationToken = default)
     {
