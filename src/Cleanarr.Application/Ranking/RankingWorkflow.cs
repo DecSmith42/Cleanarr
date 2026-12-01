@@ -8,7 +8,11 @@ namespace Cleanarr.Application.Ranking;
 ///     measurement. Every step is pinned to a single <see cref="IClock.UtcNow" /> reading so the run is
 ///     reproducible. Independent integration and storage-measurement failures are recorded on the run without
 ///     ever being converted into permission to clean up an affected movie; a missing Radarr inventory fails the
-///     run outright and persists no partial snapshots.
+///     run outright and persists no partial snapshots. In volume mode (a non-legacy <see cref="StorageLayout" />) the
+///     run records the layout fingerprint when it starts, allocates each movie to a volume from Radarr's folder path,
+///     and saves one allocation per snapshot with the snapshots. It never measures or selects against a single figure
+///     there, because an unallocated movie must never be counted; per-volume recommendations are not implemented, so
+///     the run stores no storage or recommendation totals.
 /// </summary>
 public sealed class RankingWorkflow(
     IClock clock,
@@ -23,7 +27,8 @@ public sealed class RankingWorkflow(
     IRankingSnapshotStore snapshotStore,
     IRankingRunStore runStore,
     IRankingProgressReporter progress,
-    ISeerrRequesterDirectory requesterDirectory
+    ISeerrRequesterDirectory requesterDirectory,
+    StorageLayout storageLayout
 ) : IRankingWorkflow
 {
     public async Task<IReadOnlyList<RankingSnapshot>> RunAsync(CancellationToken cancellationToken = default)
@@ -59,7 +64,7 @@ public sealed class RankingWorkflow(
         var protectionPolicy = ProtectionPolicyFactory.FromRules(protectionRules);
 
         var runId = await runStore
-            .StartRunAsync(policy.PolicyVersion, asOfUtc, cancellationToken)
+            .StartRunAsync(policy.PolicyVersion, asOfUtc, storageLayout.Fingerprint, cancellationToken)
             .ConfigureAwait(false);
 
         try
@@ -98,14 +103,39 @@ public sealed class RankingWorkflow(
 
             progress.Report(RankingProgressPhase.SavingResults);
 
-            await snapshotStore
-                .SaveAsync(runId, snapshots, cancellationToken)
-                .ConfigureAwait(false);
+            RankingRunSourceFailure? storageFailure;
+            RecommendationTotals recommendation;
 
-            var recommendation = await BuildRecommendationAsync(snapshots, policy, asOfUtc, cancellationToken)
-                .ConfigureAwait(false);
+            if (storageLayout.IsLegacy)
+            {
+                await snapshotStore
+                    .SaveAsync(runId, snapshots, cancellationToken)
+                    .ConfigureAwait(false);
 
-            IReadOnlyList<RankingRunSourceFailure> failures = recommendation.MeasurementFailure is { } storageFailure
+                recommendation = await BuildRecommendationAsync(snapshots, policy, asOfUtc, cancellationToken)
+                    .ConfigureAwait(false);
+
+                storageFailure = recommendation.MeasurementFailure;
+            }
+            else
+            {
+                var allocations = Allocate(gathered.Candidates);
+
+                await snapshotStore
+                    .SaveAsync(runId, snapshots, allocations, cancellationToken)
+                    .ConfigureAwait(false);
+
+                // No single-figure measurement or selection in volume mode: it would count unallocated movies.
+                recommendation = RecommendationTotals.None;
+
+                storageFailure = StorageSourceNames.AllocationFailure(
+                    allocations.Values.Count(allocation => allocation.Code != StorageAllocationCode.Allocated),
+                    "movie",
+                    "movies",
+                    asOfUtc);
+            }
+
+            IReadOnlyList<RankingRunSourceFailure> failures = storageFailure is not null
                 ? [.. gathered.Failures, storageFailure]
                 : gathered.Failures;
 
@@ -214,6 +244,15 @@ public sealed class RankingWorkflow(
         };
     }
 
+    /// <summary>
+    ///     Allocates each movie from the folder Radarr reports, keyed by TMDb ID. A candidate with no location is
+    ///     <c>storage-path-missing</c>. The gatherer yields one candidate per TMDb ID, in snapshot order.
+    /// </summary>
+    private Dictionary<int, StorageAllocation> Allocate(IReadOnlyList<RankingCandidate> candidates) =>
+        candidates.ToDictionary(candidate => candidate.Input!.Identity.TmdbId,
+            candidate => (candidate.StorageLocation ?? ArrStorageLocation.Missing).Allocate(storageLayout,
+                StorageSource.Radarr));
+
     private async Task<RecommendationTotals> BuildRecommendationAsync(
         IReadOnlyList<RankingSnapshot> snapshots,
         ScoringPolicyContext policy,
@@ -236,7 +275,7 @@ public sealed class RankingWorkflow(
             {
                 MeasurementFailure = new()
                 {
-                    Source = RankingInputGatherer.SourceNames.Storage,
+                    Source = StorageSourceNames.Storage,
                     ErrorMessage = ex.Message is { Length: > 0 } message
                         ? message
                         : ex.GetType()

@@ -589,6 +589,18 @@ public sealed class StorageRecommendationWorkflowTests
     {
         public Task SaveAsync(
             Guid runId,
+            IReadOnlyList<RankingSnapshot> snapshots,
+            IReadOnlyDictionary<int, StorageAllocation> allocations,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyDictionary<int, StorageAllocation>> GetAllocationsAsync(
+            Guid runId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task SaveAsync(
+            Guid runId,
             IReadOnlyList<RankingSnapshot> snapshots2,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
@@ -604,6 +616,18 @@ public sealed class StorageRecommendationWorkflowTests
 
     private sealed class FakeSnapshotStoreThatThrowsIfCalled : IRankingSnapshotStore
     {
+        public Task SaveAsync(
+            Guid runId,
+            IReadOnlyList<RankingSnapshot> snapshots,
+            IReadOnlyDictionary<int, StorageAllocation> allocations,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyDictionary<int, StorageAllocation>> GetAllocationsAsync(
+            Guid runId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task SaveAsync(
             Guid runId,
             IReadOnlyList<RankingSnapshot> snapshots,

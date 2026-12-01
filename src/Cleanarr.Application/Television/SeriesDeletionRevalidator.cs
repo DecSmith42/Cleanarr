@@ -156,7 +156,8 @@ internal sealed class SeriesDeletionRevalidator(
 
         var now = clock.UtcNow;
 
-        var input = await inventory
+        // Revalidation never reads the storage location: deletion does not depend on volume allocation.
+        var (input, _) = await inventory
             .GetInputAsync(series, now, cancellationToken)
             .ConfigureAwait(false);
 

@@ -1,3 +1,4 @@
+using Cleanarr.Domain.Storage;
 using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Television;
 using Cleanarr.Domain.Television;
@@ -76,6 +77,8 @@ internal sealed class TvMemoryStores : ITvPolicyStore,
     public List<RankingRunRecord> Runs { get; } = [];
 
     public Dictionary<Guid, IReadOnlyList<TvRankingItem>> Snapshots { get; } = [];
+
+    public Dictionary<Guid, IReadOnlyDictionary<int, StorageAllocation>> Allocations { get; } = [];
 
     public Dictionary<int, CachedTvMetadata> Metadata { get; } = [];
 
@@ -156,13 +159,24 @@ internal sealed class TvMemoryStores : ITvPolicyStore,
     public Task CompleteRunAsync(
         RankingRunRecord run,
         IReadOnlyList<TvRankingItem> snapshots,
+        IReadOnlyDictionary<int, StorageAllocation>? allocations,
         CancellationToken cancellationToken = default)
     {
         Runs[Runs.FindIndex(r => r.RunId == run.RunId)] = run;
         Snapshots[run.RunId] = snapshots;
 
+        if (allocations is not null)
+            Allocations[run.RunId] = allocations;
+
         return Task.CompletedTask;
     }
+
+    public Task<IReadOnlyDictionary<int, StorageAllocation>> GetAllocationsAsync(
+        Guid runId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Allocations.TryGetValue(runId, out var allocations)
+            ? allocations
+            : new Dictionary<int, StorageAllocation>());
 
     public Task FailRunAsync(RankingRunRecord run, CancellationToken cancellationToken = default)
     {

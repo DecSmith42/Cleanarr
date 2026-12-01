@@ -1,3 +1,4 @@
+using Cleanarr.Domain.Storage;
 using Cleanarr.Seerr;
 using Cleanarr.Seerr.Models;
 using Cleanarr.Application.Tests.Requests;
@@ -851,6 +852,18 @@ public sealed class RadarrMovieManagementServiceTests
 
     private sealed class FakeSnapshotStore(IReadOnlyDictionary<int, RankingSnapshot> snapshots) : IRankingSnapshotStore
     {
+        public Task SaveAsync(
+            Guid runId,
+            IReadOnlyList<RankingSnapshot> snapshots,
+            IReadOnlyDictionary<int, StorageAllocation> allocations,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyDictionary<int, StorageAllocation>> GetAllocationsAsync(
+            Guid runId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task SaveAsync(
             Guid runId,
             IReadOnlyList<RankingSnapshot> snapshotsToSave,

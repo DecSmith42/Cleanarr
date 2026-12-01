@@ -2,6 +2,12 @@ using Cleanarr.Domain.Television;
 
 namespace Cleanarr.Application.Television;
 
+/// <summary>
+///     Runs one whole-series TV ranking. In volume mode (a non-legacy <see cref="StorageLayout" />) the run records the
+///     layout fingerprint when it starts, allocates each series to a volume from Sonarr's series folder, with its episode
+///     file paths as a consistency check, and saves one allocation per snapshot with the snapshots. Any unallocated
+///     series adds one <c>Informational</c> <see cref="StorageSourceNames.StorageAllocation" /> failure.
+/// </summary>
 public sealed class TvRankingWorkflow(
     ITvPolicyStore policies,
     ITvProtectionStore protections,
@@ -10,9 +16,29 @@ public sealed class TvRankingWorkflow(
     ITvRankingProgressReporter progress,
     IClock clock,
     ITvStorageRecommendationWorkflow recommendations,
-    ISeerrRequesterDirectory requesterDirectory
+    ISeerrRequesterDirectory requesterDirectory,
+    StorageLayout storageLayout
 ) : ITvRankingWorkflow
 {
+    /// <summary>A workflow for the legacy single-path layout.</summary>
+    public TvRankingWorkflow(
+        ITvPolicyStore policies,
+        ITvProtectionStore protections,
+        ITvRankingInputGatherer gatherer,
+        ITvRankingStore store,
+        ITvRankingProgressReporter progress,
+        IClock clock,
+        ITvStorageRecommendationWorkflow recommendations,
+        ISeerrRequesterDirectory requesterDirectory) : this(policies,
+        protections,
+        gatherer,
+        store,
+        progress,
+        clock,
+        recommendations,
+        requesterDirectory,
+        StorageLayout.Empty) { }
+
     public async Task RunAsync(CancellationToken cancellationToken = default)
     {
         var now = clock.UtcNow;
@@ -38,6 +64,7 @@ public sealed class TvRankingWorkflow(
                 StartedUtc = now,
                 PolicyVersion = policy.PolicyVersion,
                 Status = RankingRunStatus.Running,
+                StorageLayoutFingerprint = storageLayout.Fingerprint,
                 Failures = [],
             };
 
@@ -93,6 +120,27 @@ public sealed class TvRankingWorkflow(
 
             phase = "Storage";
 
+            IReadOnlyDictionary<int, StorageAllocation>? allocations = null;
+
+            if (!storageLayout.IsLegacy)
+            {
+                allocations = snapshots.ToDictionary(item => item.SonarrId,
+                    item => gathered
+                        .StorageLocations
+                        .GetValueOrDefault(item.SonarrId, ArrStorageLocation.Missing)
+                        .Allocate(storageLayout, StorageSource.Sonarr));
+
+                if (StorageSourceNames.AllocationFailure(
+                        allocations.Values.Count(allocation => allocation.Code != StorageAllocationCode.Allocated),
+                        "series",
+                        "series",
+                        now) is { } allocationFailure)
+                    run = run with
+                    {
+                        Failures = [.. run.Failures, allocationFailure],
+                    };
+            }
+
             var preview = await recommendations
                 .RecommendAsync(snapshots, settings, cancellationToken)
                 .ConfigureAwait(false);
@@ -123,6 +171,7 @@ public sealed class TvRankingWorkflow(
                         .OrderByDescending(s => s.TotalScore)
                         .ThenBy(s => s.SonarrId)
                         .ToArray(),
+                    allocations,
                     cancellationToken)
                 .ConfigureAwait(false);
 

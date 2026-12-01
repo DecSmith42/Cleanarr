@@ -54,6 +54,10 @@ public sealed class SonarrInventoryTests
         Assert.Equal(400, file.Size);
         Assert.Equal(DateTimeOffset.Parse("2021-03-01T00:00:00Z"), file.DateAdded);
 
+        // Absent paths parse as null: a storage allocation finding later, never an incomplete inventory.
+        Assert.Null(series.Path);
+        Assert.Null(file.Path);
+
         Assert.All(handler.Requests,
             request =>
             {
@@ -66,6 +70,42 @@ public sealed class SonarrInventoryTests
             request => Assert.Equal("7",
                 request
                     .Query()["seriesId"]));
+    }
+
+    [Fact]
+    public async Task Inventory_ParsesTheSeriesFolderAndEpisodeFilePaths()
+    {
+        var handler = new SnapshotHttpMessageHandler((request, _) =>
+        {
+            var json = request
+                    .Uri
+                    .AbsolutePath
+                    .Split('/')[^1] switch
+                {
+                    "series" => """
+                                [{"id":7,"title":"Synthetic show","status":"ended","tags":[],
+                                  "path":"/remote/tv/Synthetic show","rootFolderPath":"/remote/tv/"}]
+                                """,
+                    "episodefile" => """
+                                     [{"id":9,"seriesId":7,"size":400,"relativePath":"Season 1/s01e01.mkv",
+                                       "path":"/remote/tv/Synthetic show/Season 1/s01e01.mkv"}]
+                                     """,
+                    _ => throw new InvalidOperationException(),
+                };
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            });
+        });
+
+        await using var provider = CreateProvider(handler);
+        var client = provider.GetRequiredService<ISonarrClient>();
+
+        Assert.Equal("/remote/tv/Synthetic show", Assert.Single(await client.GetSeriesAsync()).Path);
+
+        Assert.Equal("/remote/tv/Synthetic show/Season 1/s01e01.mkv",
+            Assert.Single(await client.GetEpisodeFilesAsync(7)).Path);
     }
 
     [Theory]

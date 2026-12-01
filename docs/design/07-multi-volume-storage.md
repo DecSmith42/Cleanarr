@@ -1,6 +1,8 @@
 # Design: Free-space planning across several volumes (roadmap item 7)
 
-Status: proposed. Nothing in this document is implemented yet. It plans the work for
+Status: in progress. PRs 1-3 (section 15) are implemented: volume identity and the shared measurer, the storage layout
+configuration, and allocation with its persistence. Volume mode still withholds every preview. The rest is planned. It
+plans the work for
 [`ROADMAP.md`](../../ROADMAP.md) item 7, "Free-space planning across several volumes", and must be read with the safety
 rules in [`AGENTS.md`](../../AGENTS.md). It interacts with the Compose design in
 [`01-compose-deployment.md`](01-compose-deployment.md) (section 3.9) and with designs 06 and 08 (section 3.10). It
@@ -214,18 +216,25 @@ They do not reach it.
   `src/Cleanarr.Application/Television/SonarrInventoryProvider.cs:72-111` deduplicates episode files and maps them to
   `SeriesFile(FileId, SizeBytes, AddedUtc)` (`src/Cleanarr.Domain/Television/SeriesModels.cs:38`).
 
-Verified in upstream source (Sonarr `Sonarr.Api.V3/EpisodeFiles/EpisodeFileResource.cs` and Radarr
-`Radarr.Api.V3/MovieFiles/MovieFileResource.cs`, `develop` branches):
+PR 3 makes `Cleanarr.Sonarr` deserialize the series and episode-file `path`, and maps both clients' paths to
+`ArrStorageLocation` (section 8.2). Verified in upstream source (`develop` branches, read for PR 3; not yet confirmed by
+a recorded response from a real server):
 
-- Sonarr's episode-file resource has `path` and `relativePath`. `path` is `Path.Combine(series.Path, relativePath)`.
-  Every episode file is therefore reported under the series folder, unless `relativePath` is rooted, in which case
-  `Path.Combine` returns `relativePath` unchanged.
-- Radarr's full `MovieFileResource` mapping sets `path` to `Path.Combine(movie.Path, relativePath)`. A second, private
-  overload leaves `path` null. So the embedded `movieFile.path` on `GET api/v3/movie` may be null. This is assumed, and
-  is to be confirmed by a recorded response before PR 3 merges.
+- Sonarr's episode-file resource (`Sonarr.Api.V3/EpisodeFiles/EpisodeFileResource.cs`) has `path` and `relativePath`.
+  Its only mapping sets `path` to `Path.Combine(series.Path, relativePath)`, and `GET api/v3/episodefile?seriesId=`
+  uses it. Every episode file is therefore reported under the series folder, unless `relativePath` is rooted, in which
+  case `Path.Combine` returns `relativePath` unchanged.
+- Sonarr's `GET api/v3/series` (`Sonarr.Api.V3/Series/SeriesController.cs`) returns `path`, copied from the series,
+  and `rootFolderPath`, which the controller derives from `path` through the root folder service.
+- Radarr's `MovieFileResource` (`Radarr.Api.V3/MovieFiles/MovieFileResource.cs`) has a public mapping that sets `path`
+  to `Path.Combine(movie.Path, relativePath)` and a private one that leaves it null. `MovieResource`'s mapping builds
+  the embedded `movieFile` through the public one, and `MovieController`'s list endpoint changes nothing after it, so
+  `movieFile.path` is set whenever Radarr loads the movie file. That contradicts the earlier assumption that it may be
+  null. Cleanarr still tolerates a null `movieFile.path`, as section 7 requires, because whether every movie's file is
+  loaded for the list was not confirmed from source.
 
-Assumed, to be confirmed by a recorded response before PR 3 merges: Sonarr's `GET api/v3/series` returns `path` and
-`rootFolderPath` on each series.
+All three still need a recorded response from a real Radarr and Sonarr v3 server. The integration tests use synthetic
+responses with and without each path.
 
 Consequence for D4: the movie or series folder decides the volume. A file path, when reported, must agree with the
 folder, otherwise the item is `storage-path-inconsistent`. A folder that contains a symbolic link or a mount point into
@@ -279,8 +288,8 @@ Nothing stores a path or volume.
 07 lands after design 06 and before design 08's execution (README "Merged sequence"). It relies on:
 
 - **X3 source-failure severity.** Every failure 07 records carries a severity (sections 8.3 and 8.7). 07 uses the
-  `RankingRunSourceFailure` severity field from X3. Whichever PR lands first adds the field, with existing rows
-  migrating as `Blocking`. If none has when 07 PR 3 is implemented, PR 3 adds it.
+  severity field from X3, which 03 PR 3 added to both `RankingRunSourceFailureEntity` and `TvRunFailureEntity`, with
+  existing rows migrated as `Blocking`. 07 PR 3 reuses it and adds no severity column.
 - **Design 06 season preview (06 section 9).** It is withheld in volume mode for v1 (section 8.6). Legacy mode and
   single-row season deletion are unaffected, because neither depends on a per-volume preview.
 - **The 06-D17 changed-series exclusion.** It applies in 07's per-volume TV branch, per group (sections 8.6 and
@@ -698,8 +707,11 @@ Scoring never sees a path.
 - `RankingRunStore.StartRunAsync` records the layout fingerprint. A legacy layout stores null.
 - `TvRankingWorkflow` does the same before `CompleteRunAsync` (line 107), which gains an allocations parameter.
 - If any allocation is not `Allocated`, the run gets one source failure, `Source = "StorageAllocation"`, with the fixed
-  message "{n} movies could not be assigned to a storage volume." (TV: "{n} series ..."). It carries no paths or
-  titles. Its severity is `Informational` (X3), because each such item already has an explicit allocation finding,
+  message "{n} movies could not be assigned to a storage volume." ("1 movie ..." for one; TV: "{n} series ..."). It
+  carries no paths or titles.
+- In volume mode, PR 3's `RankingWorkflow` skips the single-figure measurement and selection entirely, because they
+  would count every snapshot, including unallocated ones. It passes null for the legacy storage and recommendation
+  columns until PR 4 adds per-volume run records. Its severity is `Informational` (X3), because each such item already has an explicit allocation finding,
   persisted per snapshot, and invariant 2 excludes it from every group. The run still completes, as with other source
   failures (open decision 9).
 - Severity never grants anything. It is read only by run-health consumers (run warnings, and design 08's
@@ -826,7 +838,7 @@ One migration, `AddMultiVolumeStorage`. Every change is additive. Existing rows 
 | New `RankingRunVolumeMeasurements` | `Id`, `RunId` FK (cascade), `VolumeName`, `GroupName`, `Status INT`, `FailureCategory INT NULL`, `FreeBytes`, `TotalBytes`, `AsOfUtc` (all nullable), `RecommendationItemCount INT NULL`, `RecommendationReclaimedBytes INTEGER NULL` | Unique `(RunId, VolumeName)` |
 | New `TvRunVolumeMeasurements` | Same shape, FK to the TV run | Separate table. TV never reuses a movie table |
 | New `RankingSnapshotStorageAllocations` | `SnapshotId` PK and FK (cascade), `Code INT`, `VolumeName TEXT NULL` | One row per snapshot in volume mode. Bytes come from `ReclaimableBytes`, because an item has one volume |
-| New `TvSnapshotStorageAllocations` | `SnapshotId` PK and FK, `Code INT`, `VolumeName TEXT NULL` | Same, for TV snapshots |
+| New `TvSnapshotStorageAllocations` | `RunId` and `SonarrId`, together the PK and the FK (cascade), `Code INT`, `VolumeName TEXT NULL` | Same, for TV snapshots. TV snapshots have no single ID: they are keyed by run and Sonarr ID |
 
 What old runs show:
 
@@ -836,6 +848,16 @@ What old runs show:
 | Volume | Pre-feature or legacy (fingerprint null) | `RankingOutdated`: "The latest ranking predates the current storage volume configuration." Ranking rows still display |
 | Volume | Volume, different fingerprint | `RankingOutdated`: "The storage volume configuration changed after the latest ranking." |
 | Volume | Volume, same fingerprint | Per-volume previews |
+
+As shipped in PR 3:
+
+- The migration creates every table and column above, so multi-volume storage needs one migration. PR 3 writes the
+  fingerprints and allocations; nothing writes the two volume measurement tables until PR 4. `GroupName` is nullable,
+  for a volume that forms no group.
+- `Code` holds fixed stored values (1 for allocated, 2-5 for the four findings), independent of enum ordinals and never
+  zero. A row that cannot be read back exactly (an unknown code, an allocated code without a valid volume name, or a
+  finding code with a volume name) reads as `PathMissing`, so a garbled row is never counted on a volume.
+- Both saves refuse an allocation set that does not name exactly the saved snapshots, one each.
 
 Repositories:
 
@@ -1199,7 +1221,9 @@ accepted but undocumented. PR 5 updates the AGENTS.md text that its own changes 
   `StorageSourceNames`, into which the existing `RankingInputGatherer.SourceNames.Storage` constant moves
   (section 8.3). If no earlier PR has added X3's severity field, this PR adds it, with existing rows migrating as
   `Blocking` (section 3.10).
-- Confirm the assumed API fields of section 3.6 with recorded responses.
+- Confirm the assumed API fields of section 3.6 with recorded responses. Shipped: confirmed from upstream source only
+  (section 3.6); recorded responses from real servers are still needed.
+- The migration also creates the volume measurement tables of section 9, which PR 4 writes.
 - Acceptance:
   - volume-mode runs persist one allocation per snapshot and a fingerprint;
   - the `StorageAllocation` failure is `Informational`, and an unallocated item is never selectable;

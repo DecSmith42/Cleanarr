@@ -306,11 +306,32 @@ public interface ITvProtectionStore
 
 public interface ITvRankingStore
 {
+    /// <summary>Records a new run as started, including its storage layout fingerprint (null in legacy mode).</summary>
     Task StartRunAsync(RankingRunRecord run, CancellationToken cancellationToken = default);
 
+    /// <summary>Completes a legacy-mode run with its snapshots and no storage allocations.</summary>
     Task CompleteRunAsync(
         RankingRunRecord run,
         IReadOnlyList<TvRankingItem> snapshots,
+        CancellationToken cancellationToken = default) =>
+        CompleteRunAsync(run, snapshots, null, cancellationToken);
+
+    /// <summary>
+    ///     Completes a run with its snapshots and, in volume mode, their storage allocations keyed by Sonarr ID, in one
+    ///     transaction. Non-null allocations must name exactly the saved snapshots, one each.
+    /// </summary>
+    Task CompleteRunAsync(
+        RankingRunRecord run,
+        IReadOnlyList<TvRankingItem> snapshots,
+        IReadOnlyDictionary<int, StorageAllocation>? allocations,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Returns the storage allocations of a completed run's snapshots, keyed by Sonarr ID; empty for a legacy-mode
+    ///     or pre-feature run, or a run that is not completed. A row that cannot be read back exactly is unallocated.
+    /// </summary>
+    Task<IReadOnlyDictionary<int, StorageAllocation>> GetAllocationsAsync(
+        Guid runId,
         CancellationToken cancellationToken = default);
 
     Task FailRunAsync(RankingRunRecord run, CancellationToken cancellationToken = default);

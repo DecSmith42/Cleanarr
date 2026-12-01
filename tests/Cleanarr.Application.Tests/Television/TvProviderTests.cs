@@ -360,7 +360,7 @@ public sealed class TvProviderTests
             ],
         };
 
-        var input = await new SonarrInventoryProvider(client).GetInputAsync(series, TvTestData.Now);
+        var input = (await new SonarrInventoryProvider(client).GetInputAsync(series, TvTestData.Now)).Input;
         Assert.True(input.InventoryComplete);
         Assert.Equal(100, input.StoredBytes);
         Assert.Equal(2, input.StoredEpisodeCount);
@@ -375,7 +375,7 @@ public sealed class TvProviderTests
             },
         ];
 
-        var incomplete = await new SonarrInventoryProvider(client).GetInputAsync(series, TvTestData.Now);
+        var incomplete = (await new SonarrInventoryProvider(client).GetInputAsync(series, TvTestData.Now)).Input;
         Assert.False(incomplete.InventoryComplete);
         Assert.NotEmpty(incomplete.SourceFindings);
     }
@@ -458,7 +458,7 @@ public sealed class TvProviderTests
             },
         };
 
-        var input = await new SonarrInventoryProvider(new TvSonarrClient()).GetInputAsync(series, TvTestData.Now);
+        var input = (await new SonarrInventoryProvider(new TvSonarrClient()).GetInputAsync(series, TvTestData.Now)).Input;
         Assert.False(input.InventoryComplete);
         Assert.NotEmpty(input.SourceFindings);
         Assert.Equal(0, input.StoredBytes);

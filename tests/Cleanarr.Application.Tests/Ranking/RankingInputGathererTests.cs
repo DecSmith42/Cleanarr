@@ -477,6 +477,37 @@ public sealed class RankingInputGathererTests
             ProtectRecentlyRequestedMovies = true,
         };
 
+    [Fact]
+    public async Task GatherAsync_KeepsRadarrsFolderAndFilePathBesideTheInputForStorageAllocation()
+    {
+        var movie = Movie(1, 101);
+
+        var withLocation = new RadarrMovie
+        {
+            Id = movie.Id,
+            Title = movie.Title,
+            Year = movie.Year,
+            TmdbId = movie.TmdbId,
+            Added = movie.Added,
+            Path = "/remote/movies/Sample Film A (2020)",
+            HasFile = true,
+            MovieFile = new()
+            {
+                Size = 10,
+                DateAdded = movie.Added,
+                Path = "/remote/movies/Sample Film A (2020)/a.mkv",
+            },
+        };
+
+        var result = await CreateGatherer([withLocation], new FakeSeerrRequestHistoryProvider())
+            .GatherAsync(Policy(), WatchAsOfUtc);
+
+        var location = Assert.Single(result.Candidates).StorageLocation;
+        Assert.NotNull(location);
+        Assert.Equal("/remote/movies/Sample Film A (2020)", location.FolderPath);
+        Assert.Equal(["/remote/movies/Sample Film A (2020)/a.mkv"], location.FilePaths);
+    }
+
     private static RankingInputGatherer CreateGatherer(
         IReadOnlyList<RadarrMovie> movies,
         FakeSeerrRequestHistoryProvider seerr) =>

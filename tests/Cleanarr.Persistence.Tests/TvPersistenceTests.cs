@@ -524,16 +524,11 @@ public sealed class TvPersistenceTests : IDisposable
             var runId = Guid.NewGuid();
             var snapshotId = Guid.NewGuid();
 
-            db.RankingRuns.Add(new()
-            {
-                Id = runId,
-                StartedUtc = Now,
-                CompletedUtc = Now,
-                Status = "Completed",
-                PolicyVersion = 1,
-            });
-
-            await db.SaveChangesAsync();
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO RankingRuns (Id, StartedUtc, CompletedUtc, Status, PolicyVersion) " +
+                "VALUES ({0}, {1}, {1}, 'Completed', 1)",
+                SqliteText(runId),
+                SqliteText(Now));
 
             await db.Database.ExecuteSqlRawAsync(
                 "INSERT INTO RankingRunSourceFailures (Id, RunId, Source, ErrorMessage, OccurredUtc) " +
@@ -843,7 +838,8 @@ public sealed class TvPersistenceTests : IDisposable
         {
             command.CommandText =
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'Tv%' " +
-                "AND name NOT LIKE 'DeletionAudit%' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__EF%'";
+                "AND name NOT LIKE 'DeletionAudit%' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__EF%' " +
+                "AND name NOT LIKE '%StorageAllocations' AND name NOT LIKE '%VolumeMeasurements'";
 
             await using var reader = await command.ExecuteReaderAsync();
 

@@ -57,6 +57,7 @@ public sealed class CleanarrDbContext(DbContextOptions<CleanarrDbContext> option
         modelBuilder.ApplyConfiguration(new SnapshotSourceTimestampEntityConfiguration());
         modelBuilder.ApplyConfiguration(new ScoreContributionEntityConfiguration());
         TvEntityConfigurations.Configure(modelBuilder);
+        StorageEntityConfigurations.Configure(modelBuilder);
         DeletionAuditEntityConfigurations.Configure(modelBuilder);
     }
 }

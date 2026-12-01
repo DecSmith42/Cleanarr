@@ -1,3 +1,4 @@
+using Cleanarr.Domain.Storage;
 using Cleanarr.Application.Protection;
 using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Scoring;
@@ -81,6 +82,12 @@ public sealed class RankingQueryServiceTests
         public Task<Guid> StartRunAsync(
             int policyVersion,
             DateTimeOffset startedUtc,
+            string? storageLayoutFingerprint,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<string?> GetStorageLayoutFingerprintAsync(
+            Guid runId,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
@@ -109,6 +116,18 @@ public sealed class RankingQueryServiceTests
 
     private sealed class FakeSnapshotStore(IReadOnlyList<RankingSnapshot> snapshots) : IRankingSnapshotStore
     {
+        public Task SaveAsync(
+            Guid runId,
+            IReadOnlyList<RankingSnapshot> snapshots,
+            IReadOnlyDictionary<int, StorageAllocation> allocations,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyDictionary<int, StorageAllocation>> GetAllocationsAsync(
+            Guid runId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task SaveAsync(
             Guid runId,
             IReadOnlyList<RankingSnapshot> snapshotsToSave,

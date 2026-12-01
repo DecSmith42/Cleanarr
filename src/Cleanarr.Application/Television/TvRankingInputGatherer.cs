@@ -14,6 +14,13 @@ public sealed record TvGatheringResult(
     /// </summary>
     public IReadOnlyDictionary<int, SeerrRequester> Requesters { get; init; } =
         new Dictionary<int, SeerrRequester>();
+
+    /// <summary>
+    ///     Where Sonarr reports each series' files, keyed by Sonarr ID. Kept beside the inputs so the evaluator never
+    ///     sees a path; used only to allocate series to storage volumes in volume mode. Never log it.
+    /// </summary>
+    public IReadOnlyDictionary<int, ArrStorageLocation> StorageLocations { get; init; } =
+        new Dictionary<int, ArrStorageLocation>();
 }
 
 public interface ITvRankingInputGatherer
@@ -46,6 +53,7 @@ public sealed class TvRankingInputGatherer(
 
         List<SeriesScoringInput> inputs = [];
         List<RankingRunSourceFailure> failures = [];
+        Dictionary<int, ArrStorageLocation> storageLocations = [];
 
         foreach (var series in catalog)
         {
@@ -56,9 +64,11 @@ public sealed class TvRankingInputGatherer(
                 inputs.Count + 1,
                 catalog.Count);
 
-            var input = await inventory
+            var (input, storageLocation) = await inventory
                 .GetInputAsync(series, now, cancellationToken)
                 .ConfigureAwait(false);
+
+            storageLocations[input.Identity.SonarrId] = storageLocation;
 
             if (!input.InventoryComplete)
                 failures.Add(Failure("Sonarr", "An episode/file inventory is unavailable or inconsistent.", now));
@@ -145,6 +155,7 @@ public sealed class TvRankingInputGatherer(
                 .ToArray())
         {
             Requesters = requesters,
+            StorageLocations = storageLocations,
         };
     }
 
