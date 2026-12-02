@@ -38,4 +38,13 @@ public enum E2EScenario
     ///     clients (Seerr included), so loading indicators and disabled controls can be observed deterministically.
     /// </summary>
     Loading,
+
+    /// <summary>
+    ///     A clean, fresh movie ranking whose storage preview recommends several movies, and a saved movie automation
+    ///     policy in dry-run mode approved against the current ranking policy, so a manual automation dry-run plans
+    ///     items. After the ranking, one recommended movie's Radarr record is changed to look recently added, so the
+    ///     dry-run's revalidation refuses it while the others would be deleted. No automation run is recorded at
+    ///     startup, and TV automation stays off.
+    /// </summary>
+    Automation,
 }

@@ -186,5 +186,7 @@ and 06 both follow this.
     failures, and fixed text for the legacy movie `Storage` failure. Design 06 PR 3 has since applied the 06-D17
     exclusion to the TV volume branch and withholds the season preview in volume mode, because 07 PR 4 landed first. 08 PR 3 wires
     `IVolumeModeIndicator` to the registered `StorageLayout`.
-12. Done: 08 PR 2 (persistence, domain models, and the deletion review flow). 08 PR 3 (dry run).
+12. Done: 08 PR 2 (persistence, domain models, and the deletion review flow). Done: 08 PR 3 (dry run: the dry-run
+    runner, scheduler integration, startup sweep, cool-down, kill switch, `/automation` pages, and
+    `IVolumeModeIndicator` wired to the registered `StorageLayout`).
 13. 08 PR 4 (execution) last, with X3-X6 in place. The TV reload fix (defect 5) has shipped.

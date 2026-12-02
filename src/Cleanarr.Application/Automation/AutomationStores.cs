@@ -268,6 +268,17 @@ public interface IAutomationRunStore
     /// <summary>Up to <paramref name="limit" /> runs, newest first.</summary>
     Task<IReadOnlyList<AutomationRunRecord>> GetRecentAsync(int limit, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    ///     Up to <paramref name="limit" /> runs of one library, newest first, with Skipped runs left out unless
+    ///     <paramref name="includeSkipped" />. Unlike the bounded history, other libraries' and skipped runs never push
+    ///     an older run out of the result.
+    /// </summary>
+    Task<IReadOnlyList<AutomationRunRecord>> GetRecentAsync(
+        int limit,
+        AutomationLibrary library,
+        bool includeSkipped,
+        CancellationToken cancellationToken = default);
+
     /// <summary>One run with its items, or null.</summary>
     Task<AutomationRunDetail?> GetAsync(Guid runId, CancellationToken cancellationToken = default);
 }

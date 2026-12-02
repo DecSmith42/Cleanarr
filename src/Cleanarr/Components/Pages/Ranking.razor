@@ -38,6 +38,7 @@
         Recommendations are a dry-run report. Deleting a movie is a separate, explicit action that requires confirmation
         and removes both its Radarr record and media files.
     </MudAlert>
+    <AutomationLibraryNotice Library="AutomationLibrary.Movies"/>
 
     @if (_loading || _triggering || RankingProgress.Current is not null)
     {

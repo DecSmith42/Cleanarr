@@ -63,6 +63,12 @@ public enum AutomationSkipReason
 
     /// <summary>Design 07's volume mode is configured; automation runs only in single-path storage mode.</summary>
     VolumeModeConfigured,
+
+    /// <summary>
+    ///     The policy has no byte limit per run. Validation requires one unless the mode is Off, so only a manual
+    ///     dry-run under an Off policy can meet this.
+    /// </summary>
+    ByteLimitNotSet,
 }
 
 /// <summary>Warnings a run carries without being stopped by them.</summary>

@@ -98,3 +98,10 @@ public sealed class LoadingScenarioFixture : ScenarioFixture
     /// <inheritdoc />
     protected override E2EScenario Scenario => E2EScenario.Loading;
 }
+
+/// <summary>Shared host for the automation scenario. Only read-only tests use it; dry-runs use isolated hosts.</summary>
+public sealed class AutomationScenarioFixture : ScenarioFixture
+{
+    /// <inheritdoc />
+    protected override E2EScenario Scenario => E2EScenario.Automation;
+}

@@ -72,7 +72,7 @@ internal interface IPlaywrightHelper : IBuildAccessor
     {
         var validScenarios = new[]
         {
-            "Populated", "Empty", "ProtectedIncomplete", "IntegrationErrors", "Loading", "Isolated",
+            "Populated", "Empty", "ProtectedIncomplete", "IntegrationErrors", "Loading", "Automation", "Isolated",
         };
 
         var parts = new List<string>();

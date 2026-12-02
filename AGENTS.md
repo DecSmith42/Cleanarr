@@ -18,9 +18,8 @@ TV runs can also rank every season of every series for review (design 06 PR 2), 
 as an alternative to the whole-series preview (design 06 PR 3). The season preview is preview only. Season protection
 rules protect one season and block whole-series deletion of its series. Per-season/per-episode deletion, Sonarr
 import-list protection, the Seerr requester watch signal, clearing Seerr records after a deletion, and automated cleanup
-are not implemented.
-Design 08 PR 2 added automation's domain types, stores and tables, but no runner, scheduler hook, settings page or
-execution: nothing writes automation runs or saves an automation policy except tests.
+execution are not implemented. Automated cleanup is dry-run only (design 08 PR 3): each library's versioned automation
+policy is Off or DryRun, and a dry-run records what automation would delete within its limits and sends nothing.
 `deploy/compose/` is a supported sample Compose deployment for a LAN host. Keep user-facing claims and tests explicit about that boundary.
 
 ## Repository layout
@@ -74,6 +73,9 @@ deletion are not implemented.
 | `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations with a Whole series / Seasons toggle (the season preview has no delete action), confirmed Sonarr deletion, and season tables with a Protect season action in the details |
 | `/ranking/tv/settings` | Independent TV policy, normalization caps, season-candidate settings, and protection-rule editing, Season rules included |
 | `/deletions` | Deletion audit trail (most recent attempts first), with a Needs review section and review dialog |
+| `/automation` | Automation overview: per-library status and blockers, Pause all / Resume, Run dry-run now, run history |
+| `/automation/runs/{id}` | One automation run: pinned versions, limits, start measurement, stop reason, and its items |
+| `/automation/settings/movies`, `/automation/settings/tv` | Versioned automation policy per library (Off or DryRun only) |
 | `/login` | Static sign-in page, anonymous, no circuit |
 | `POST /account/login` | Credential check; anonymous, rate limited, explicit antiforgery |
 | `POST /account/logout` | Ends every session; anonymous route that acts only for a signed-in caller with a valid token |
@@ -189,8 +191,9 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   check it) from an `ArrStorageLocation`: the Radarr movie folder and embedded `movieFile.path`, or the Sonarr series
   folder and episode-file paths. The location rides beside the scoring input (`RankingCandidate.StorageLocation`,
   `TvGatheringResult.StorageLocations`), never inside it, and its `ToString` prints no path. Allocations are saved with
-  the snapshots in one transaction; readers pass the snapshots' run ID, never "the latest run". Nothing implements
-  design 08's `IVolumeModeIndicator` yet. The source names `Storage` and `StorageAllocation` are defined once, in
+  the snapshots in one transaction; readers pass the snapshots' run ID, never "the latest run".
+  `StorageLayoutVolumeModeIndicator` implements design 08's `IVolumeModeIndicator` from the registered layout (volume
+  mode is any layout that is not legacy). The source names `Storage` and `StorageAllocation` are defined once, in
   `StorageSourceNames`.
 - In volume mode both recommendation workflows plan per volume group through the pure
   `MultiVolumeRecommendationPlanner`, which calls the existing `StorageRecommendationSelector` or
@@ -229,7 +232,7 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   an added or updated company or Radarr-tag rule. Delete actions on each ranking page run one at a time. Before a bulk
   delete, both ranking pages reload the overview, excluding items deleted in that page session, and refuse with no
   request sent unless the reloaded preview is available; the confirmation names the reloaded targets. There is no
-  automated cleanup execution.
+  automated cleanup execution: automation is dry-run only.
 - Both management services run each attempt through `DeletionAuditor`, which writes one `IDeletionAuditStore` entry per
   attempt. Refused, identity-changed (`DeletionIdentityChangedException`), and failed attempts are recorded best-effort
   and their original exception always propagates. An attempt that passes revalidation first saves a pending entry; if
@@ -286,8 +289,39 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   `AutomationControlEvents` kill switch, and `AutomationRuns` with items, item reasons and `AutomationRunReviews`. A run
   row changes only from Running to a final status, once, by conditional UPDATE, or in the startup Interrupted sweep.
   `AutomationPolicySettings.Validate` refuses `Execute`, so no stored policy can ask for execution; a non-Off policy
-  needs a target, a byte limit (which has no default) and an approved ranking policy version. Nothing registers a
-  runner, so a host needs no new service.
+  needs a target, a byte limit (which has no default) and an approved ranking policy version.
+- Automation runs (design 08 PR 3, dry-run only): `AutomationRunner` (internal, scoped) has no execute branch, and its
+  effective mode is always `DryRun`. It never references `DeletionAuditor`, a management service, `DeletionTargetLocks`
+  or a delete call: each planned item goes through the shared `IMovieDeletionRevalidator` or
+  `ISeriesDeletionRevalidator` (registered in DI for it; the management services still build their own from the same
+  dependencies) with a throwaway automated `DeletionAuditContext` that is never saved, so a dry-run writes no audit row
+  and never delays a manual delete. It reads each library through an internal `IAutomationLibrarySource`
+  (`MovieAutomationSource`, `TvAutomationSource`), so movies and TV never share a policy, run, preview or measurement.
+  The steps follow design 08 section 8.2: a scheduled run of an Off library or one still in its persisted cool-down
+  (`GetLastStartAsync`, which counts manual dry-runs too; a last start in the future still cools down) records
+  nothing; volume mode skips (`VolumeModeConfigured`, before any measurement), then the kill switch, then a clean
+  ranking (scheduled: the latest run started in this scheduler cycle, is Completed and has zero `Blocking` failures;
+  manual: the latest completed run has zero `Blocking` failures and is within `DataFreshnessThreshold`); a ranking
+  policy the automation policy was not approved against is a warning on a dry-run, not a skip. The single-path
+  measurement and the preview's own measurement must both be present, not future-dated, fresh and no fuller than
+  total, and within 1 GiB of each other; the planner then uses the higher free value. Previously deleted identities
+  are removed (anti-churn), and the plan is a strict prefix of the preview. Before each item `CheckDryRunItemAsync`
+  rechecks host shutdown, the persisted pause, the automation policy version and the ranking policy version and
+  latest completed ranking run pins; a read that fails makes the run `Failed`, never a pass. Every skip and run is
+  recorded with fixed text only; a dry-run stores its projected free bytes as `EndFreeBytes`. Logs and metrics
+  (`cleanarr.automation.*`) carry run IDs, libraries, modes, reasons and exception type names, never titles.
+- `RankingScheduler` also implements `IAutomationScheduler`. A scheduled cycle ranks movies, runs movie automation,
+  ranks TV, then runs TV automation, inside its one lock, each in its own scope and try; a library whose ranking threw
+  gets no automation that cycle. Manual rankings never run automation. `TriggerAutomationDryRunAsync` waits for the
+  lock like a manual ranking; the caller's token bounds only that wait, and the run stops on the scheduler's own
+  shutdown token, a pause or a policy save. The startup sweep (`MarkInterruptedAsync`) runs once, before any
+  automation run of the process, whichever path asks first; a failed sweep is logged and leaves rows Running, which
+  still count toward the cool-down.
+- `IAutomationRunControl` (singleton) holds the run in progress. `IAutomationSettingsService` saves a policy (Off or
+  DryRun only; Off only in volume mode, with `AutomationText.VolumeModeReason`; target no larger than the ranking
+  buffer), approves it against the current ranking policy version, then calls `RequestStop` for that library. Pausing
+  writes the kill-switch event first and then stops any run. `IAutomationQueryService` serves the pages and only reads
+  the database and in-process state.
 
 Do not bypass these project boundaries by passing integration DTOs into domain logic, querying EF Core directly from
 components, or moving policy decisions into Razor pages.
@@ -386,7 +420,8 @@ atom UiTest --pw-scenario Populated --pw-slow-mo-milliseconds 250
 atom UiTest --pw-scenario Empty --pw-inspector true
 ```
 
-`--pw-scenario` accepts `Populated`, `Empty`, `ProtectedIncomplete`, `IntegrationErrors`, `Loading`, `Isolated`, or `All`.
+`--pw-scenario` accepts `Populated`, `Empty`, `ProtectedIncomplete`, `IntegrationErrors`, `Loading`, `Isolated`,
+`Automation`, or `All`.
 Both targets accept `--pw-configuration`; only `UiTest` consumes `--pw-slow-mo-milliseconds` and `--pw-inspector`. The
 Atom wrapper currently filters by scenario, not an arbitrary xUnit test expression.
 
@@ -624,7 +659,8 @@ Media deletion is the highest-risk behavior.
 
 - Default any new cleanup functionality to preview/dry-run.
 - Keep candidate calculation separate from deletion execution.
-- Require explicit user confirmation unless a deliberate, documented automation policy is enabled.
+- Require explicit user confirmation unless a deliberate, documented automation policy is enabled. No policy can enable
+  execution yet: automation is dry-run only, and a dry-run must never reach a delete call or `DeletionAuditor`.
 - Revalidate candidates, protections, source data, and storage conditions immediately before execution.
 - Use Radarr or Sonarr managed APIs rather than deleting files directly.
 - Make file removal and future-monitoring/exclusion choices explicit.

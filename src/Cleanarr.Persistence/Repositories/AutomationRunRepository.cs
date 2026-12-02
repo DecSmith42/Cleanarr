@@ -367,9 +367,28 @@ public sealed class AutomationRunRepository(IDbContextFactory<CleanarrDbContext>
             .ConfigureAwait(false);
     }
 
-    public async Task<IReadOnlyList<AutomationRunRecord>> GetRecentAsync(
+    public Task<IReadOnlyList<AutomationRunRecord>> GetRecentAsync(
         int limit,
+        CancellationToken cancellationToken = default) =>
+        GetRecentCoreAsync(limit, null, true, cancellationToken);
+
+    public Task<IReadOnlyList<AutomationRunRecord>> GetRecentAsync(
+        int limit,
+        AutomationLibrary library,
+        bool includeSkipped,
         CancellationToken cancellationToken = default)
+    {
+        if (!Enum.IsDefined(library))
+            throw new ArgumentOutOfRangeException(nameof(library));
+
+        return GetRecentCoreAsync(limit, library, includeSkipped, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<AutomationRunRecord>> GetRecentCoreAsync(
+        int limit,
+        AutomationLibrary? library,
+        bool includeSkipped,
+        CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
 
@@ -377,9 +396,23 @@ public sealed class AutomationRunRepository(IDbContextFactory<CleanarrDbContext>
             .CreateDbContextAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        var entities = await db
+        var query = db
             .Set<AutomationRunEntity>()
-            .AsNoTracking()
+            .AsNoTracking();
+
+        if (library is { } only)
+        {
+            var name = only.ToString();
+            query = query.Where(r => r.Library == name);
+        }
+
+        if (!includeSkipped)
+        {
+            const string skipped = nameof(AutomationRunStatus.Skipped);
+            query = query.Where(r => r.Status != skipped);
+        }
+
+        var entities = await query
             .OrderByDescending(r => r.StartedUtc)
             .ThenByDescending(r => r.Sequence)
             .Take(limit)
