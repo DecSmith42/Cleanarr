@@ -45,6 +45,12 @@ public sealed class StorageVolumeMeasurementService(
     private readonly ConcurrentDictionary<StorageVolumeName, Lazy<InFlightMeasurement>> _inFlight = new();
     private readonly StorageVolumeMeasurer _measurer = new(volumes, clock);
 
+    /// <summary>
+    ///     Runs the per-volume timeout. Tests replace it so a timeout expires when they choose, never by racing the
+    ///     wall clock.
+    /// </summary>
+    internal TimeProvider TimeoutProvider { get; init; } = TimeProvider.System;
+
     public async Task<StorageVolumeMeasurementSet> MeasureAsync(CancellationToken cancellationToken = default)
     {
         var entries = new List<StorageVolumeMeasurementEntry>(layout.Volumes.Count);
@@ -96,7 +102,7 @@ public sealed class StorageVolumeMeasurementService(
         {
             result = await flight
                 .Task
-                .WaitAsync(layout.MeasurementTimeout, cancellationToken)
+                .WaitAsync(layout.MeasurementTimeout, TimeoutProvider, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (TimeoutException)
