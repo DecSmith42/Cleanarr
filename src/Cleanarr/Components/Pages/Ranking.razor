@@ -1111,6 +1111,17 @@
         {
             Snackbar.Add($"Deleted {deletedTmdbIds.Count} of {targets.Count} recommended movie(s). " + $"{failures.Count} failed: {string.Join("; ", failures)}", Severity.Error);
         }
+
+        // Recalculates the previews without the deleted movies, so the cards and ranks are current. The deleted rows stay
+        // removed even if the reload fails.
+        try
+        {
+            await LoadOverviewAsync();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"The recommendations could not be refreshed after the delete: {ex.Message}", Severity.Warning);
+        }
     }
 
     /// <summary>

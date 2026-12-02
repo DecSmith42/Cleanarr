@@ -61,6 +61,19 @@ public sealed class MultiVolumeIsolatedTests(IsolatedHostFixture fixture) : E2ET
                 // The other group's movies are still listed and ranked.
                 await Expect(table)
                     .ToContainTextAsync("Sample Film C1");
+
+                // The page recalculates the previews without the deleted movies.
+                await Expect(diskA)
+                    .ToContainTextAsync("1 selected candidate(s) on this volume group.");
+
+                await Expect(table
+                        .Locator("tbody tr")
+                        .Filter(new()
+                        {
+                            HasText = "Sample Film A3",
+                        })
+                        .GetByTestId("ranking-row-rank"))
+                    .ToHaveTextAsync("disk_a #1");
             });
 
     [Fact]
