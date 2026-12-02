@@ -3,8 +3,7 @@
 @inject ISnackbar Snackbar
 @inject ILogger<AutomationSettingsPanel> Logger
 
-<UnsavedChangesGuard HasUnsavedChanges="HasUnsavedChanges" Subject="@Subject"/>
-
+<UnsavedChangesGuard HasUnsavedChanges="HasUnsavedChanges" Subject="@Subject">
 <MudStack Spacing="4">
     <SettingsPanelHeader Title="@Title"
                          LinkHref="/automation"
@@ -153,6 +152,7 @@
         </MudPaper>
     }
 </MudStack>
+</UnsavedChangesGuard>
 
 @code
 {

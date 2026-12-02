@@ -6,8 +6,7 @@
 @inject IWebHostEnvironment HostEnvironment
 @inject CleanarrApplicationOptions ApplicationOptions
 
-<UnsavedChangesGuard HasUnsavedChanges="HasUnsavedChanges" Subject="TV ranking settings"/>
-
+<UnsavedChangesGuard HasUnsavedChanges="HasUnsavedChanges" Subject="TV ranking settings">
 <MudStack Spacing="4">
     <SettingsPanelHeader Title="TV ranking settings"
                          LinkHref="/ranking/tv"
@@ -335,6 +334,7 @@
         </MudPaper>
     }
 </MudStack>
+</UnsavedChangesGuard>
 
 @code
 {

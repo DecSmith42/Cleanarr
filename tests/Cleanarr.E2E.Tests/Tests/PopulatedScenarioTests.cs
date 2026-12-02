@@ -609,6 +609,49 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                     .ToHaveValueAsync(original);
             });
 
+    [Fact]
+    public Task Settings_BackAsksForAnEditStillInAFocusedField() =>
+        RunAsync(Viewport.Desktop,
+            AppRoutes.TvRankingSettings,
+            async session =>
+            {
+                var page = session.Page;
+                var dialog = page.GetByRole(AriaRole.Dialog);
+
+                await Ui.SelectTabAsync(page, "Movie ranking");
+
+                await Expect(page.GetByTestId("movie-policy-version"))
+                    .ToBeVisibleAsync();
+
+                var grace = page.GetByLabel("Post-release grace period (days)");
+                var edited = await grace.InputValueAsync() == "45" ? "46" : "45";
+
+                // No Tab: the field keeps focus, so its value has not reached the model yet.
+                await grace.ClickAsync();
+                await grace.FillAsync(edited);
+                await page.EvaluateAsync("() => history.back()");
+
+                await Expect(dialog)
+                    .ToContainTextAsync("Discard unsaved changes?");
+
+                // A second Back replaces the pending navigation, and with it the first prompt.
+                await page.EvaluateAsync("() => history.back()");
+
+                await Expect(dialog)
+                    .ToHaveCountAsync(1);
+
+                await dialog.GetByRole(AriaRole.Button, new() { Name = "Keep editing", Exact = true }).ClickAsync();
+
+                await Expect(dialog)
+                    .ToHaveCountAsync(0);
+
+                await Expect(page)
+                    .ToHaveURLAsync(new Regex($"{Regex.Escape(AppRoutes.RankingSettings)}$"));
+
+                await Expect(grace)
+                    .ToHaveValueAsync(edited);
+            });
+
     /// <summary>Extracts the TMDb identifier from a ranking table's movie cell (e.g. "TMDb #100001").</summary>
     [GeneratedRegex(@"TMDb #(\d+)")]
     private static partial Regex TmdbIdPattern();

@@ -4,8 +4,7 @@
 @inject IRankingSettingsService SettingsService
 @inject ISnackbar Snackbar
 
-<UnsavedChangesGuard HasUnsavedChanges="HasUnsavedChanges" Subject="movie ranking settings"/>
-
+<UnsavedChangesGuard HasUnsavedChanges="HasUnsavedChanges" Subject="movie ranking settings">
 <MudStack Spacing="4">
     <SettingsPanelHeader Title="Movie ranking settings"
                          LinkHref="/ranking/movies"
@@ -243,6 +242,7 @@
         </div>
     </MudPaper>
 </MudStack>
+</UnsavedChangesGuard>
 
 @code
 {

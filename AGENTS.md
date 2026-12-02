@@ -132,9 +132,10 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   source of the active tab: a tab click (or, below the `sm` breakpoint, the section select that replaces the tab bar)
   navigates, and `LocationChanged` selects the tab. Only the active tab is rendered, so test IDs stay unique. Each tab is
   a panel in `Components/Settings` (`MovieRankingSettingsPanel`, `TvRankingSettingsPanel`, `AutomationSettingsPanel`
-  with a `Library` parameter) that keeps its own load and save logic. `UnsavedChangesGuard` (a `NavigationLock`) asks
-  before any in-app navigation drops edits, judged by `EditSnapshot` against the last loaded or saved model; it lets a
-  navigation to `/login` through and does not prompt on reload or close. `SettingsRoutes` holds the tab routes and maps
+  with a `Library` parameter) that keeps its own load and save logic. `UnsavedChangesGuard` (a `NavigationLock` that
+  wraps the panel) asks before any in-app navigation, Back included, drops edits: typing not yet committed by a change
+  event, or a model that `EditSnapshot` finds different from the last loaded or saved one. A newer navigation closes an
+  open prompt. It lets a navigation to `/login` through and does not prompt on reload or close. `SettingsRoutes` holds the tab routes and maps
   the old settings routes as `GET` endpoints that redirect path-relatively to their tab, under the fallback policy; both
   hosts call `MapCleanarrLegacySettingsRedirects`. A component redirect would not do: `NavigateTo` during static
   rendering emits an absolute `Location`.

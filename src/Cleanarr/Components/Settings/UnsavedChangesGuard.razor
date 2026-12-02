@@ -1,11 +1,22 @@
-@* Asks before an in-app navigation, a settings tab switch included, would drop a tab's unsaved edits. *@
+@* Wraps one settings tab and asks before an in-app navigation, a tab switch or the browser's Back included, would drop
+   its unsaved edits. *@
+@implements IHandleEvent
 @inject NavigationManager Navigation
 @inject IDialogService Dialogs
 
 <NavigationLock OnBeforeInternalNavigation="ConfirmAsync"/>
 
+@* Text and numeric fields update their model only on change, which a focused field never fires before Back. Typing
+   is therefore tracked here: input marks the tab as pending, and the change that commits the value clears it, after
+   which the model comparison decides. *@
+<div @oninput="MarkPendingInput" @onchange="ClearPendingInput">
+    @ChildContent
+</div>
+
 @code
 {
+    private bool _pendingInput;
+
     /// <summary>True while the form holds edits that have not been saved.</summary>
     [Parameter]
     [EditorRequired]
@@ -16,9 +27,23 @@
     [EditorRequired]
     public string Subject { get; set; } = string.Empty;
 
+    /// <summary>The tab's content.</summary>
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    // The input handlers only set a flag, so they must not re-render the tab on every keystroke.
+    Task IHandleEvent.HandleEventAsync(EventCallbackWorkItem item, object? arg) =>
+        item.InvokeAsync(arg);
+
+    private void MarkPendingInput() =>
+        _pendingInput = true;
+
+    private void ClearPendingInput() =>
+        _pendingInput = false;
+
     private async Task ConfirmAsync(LocationChangingContext context)
     {
-        if (!HasUnsavedChanges())
+        if (!_pendingInput && !HasUnsavedChanges())
             return;
 
         var target = PathOf(Navigation.ToBaseRelativePath(Navigation.ToAbsoluteUri(context.TargetLocation).ToString()));
@@ -29,12 +54,26 @@
             target.Equals("login", StringComparison.OrdinalIgnoreCase))
             return;
 
-        var discard = await Dialogs.ShowMessageBoxAsync("Discard unsaved changes?",
-            $"The {Subject} have changes that are not saved. Leaving now discards them.",
-            yesText: "Discard changes",
-            cancelText: "Keep editing");
+        var parameters = new DialogParameters<MudMessageBox>
+        {
+            { box => box.Title, "Discard unsaved changes?" },
+            { box => box.Message, $"The {Subject} have changes that are not saved. Leaving now discards them." },
+            { box => box.YesText, "Discard changes" },
+            { box => box.CancelText, "Keep editing" },
+        };
 
-        if (discard != true)
+        var dialog = await Dialogs.ShowAsync<MudMessageBox>("Discard unsaved changes?", parameters);
+
+        // A newer navigation, such as a second Back, cancels this one. Its prompt must not stay open over the page.
+        await using var registration = context.CancellationToken.Register(() =>
+            _ = InvokeAsync(() => dialog.Close()));
+
+        var result = await dialog.Result;
+
+        if (context.CancellationToken.IsCancellationRequested)
+            return;
+
+        if (result is not { Canceled: false, Data: true })
             context.PreventNavigation();
     }
 
