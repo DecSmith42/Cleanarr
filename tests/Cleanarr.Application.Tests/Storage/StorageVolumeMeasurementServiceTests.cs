@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Cleanarr.Application.Storage;
 using Cleanarr.Domain.Storage;
 using Cleanarr.Domain.Time;
@@ -246,30 +247,40 @@ public sealed class StorageVolumeMeasurementServiceTests
         source.Volumes[DiskA] = new(100, 1_000);
         using var gate = new ManualResetEventSlim(false);
         source.Gates[DiskA] = gate;
+        var time = new ManualTimeProvider();
 
-        var service = Service(VolumeModeLayouts.Named(TimeSpan.FromMilliseconds(50), "disk_a"), source);
+        var service = Service(VolumeModeLayouts.Named(null, "disk_a"), source, time: time);
 
         try
         {
-            var first = await service.MeasureAsync();
+            var firstCall = service.MeasureAsync();
+
+            // The call is blocked on the gate, so expiring the timeout now is the only way the wait can end.
+            await source.WhenMeasuring(DiskA);
+            Assert.False(firstCall.IsCompleted);
+            time.ExpireTimers();
+
+            var first = await firstCall;
 
             AssertTimedOut(Assert.Single(first.Volumes));
             Assert.Empty(first.Groups);
             Assert.Equal(1, source.CallsTo(DiskA));
 
-            // The first call is still blocked on the gate, so the volume is reported again without a new call.
+            // The first call is still blocked on the gate, so the volume is reported again without a new call or wait.
             var second = await service.MeasureAsync();
 
             AssertTimedOut(Assert.Single(second.Volumes));
             Assert.Equal(1, source.CallsTo(DiskA));
+            Assert.Equal(0, time.PendingTimers);
         }
         finally
         {
             gate.Set();
         }
 
-        // Once the abandoned call has returned, the next call measures normally. The abandoned task finishes shortly
-        // after the gate opens, so poll with a generous bound; a poll before it finishes reports a timeout again.
+        // Once the abandoned call has returned, the next call measures normally. Its task completes once the measurer
+        // returns, which nothing outside the service can observe, and until then a call reports a timeout again. No
+        // timeout can expire, so this only waits for that task; no assertion depends on how long it takes.
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
         StorageVolumeMeasurementEntry diskA;
 
@@ -281,12 +292,39 @@ public sealed class StorageVolumeMeasurementServiceTests
                 break;
 
             AssertTimedOut(diskA);
-            await Task.Delay(TimeSpan.FromMilliseconds(20));
+            await Task.Delay(TimeSpan.FromMilliseconds(10));
         } while (DateTime.UtcNow < deadline);
 
         Assert.Equal(StorageVolumeStatus.Available, diskA.Status);
         Assert.Equal(100, diskA.FreeBytes);
-        Assert.True(source.CallsTo(DiskA) >= 2);
+        Assert.Equal(2, source.CallsTo(DiskA));
+    }
+
+    [Fact]
+    public async Task MeasureAsync_WithTheDefaultTimeProvider_TimesOutABlockedVolume()
+    {
+        var source = new FakeVolumeSource();
+        source.Volumes[DiskA] = new(100, 1_000);
+        using var gate = new ManualResetEventSlim(false);
+        source.Gates[DiskA] = gate;
+
+        // The public constructor keeps the system time provider. The gate stays shut until the call returns, so the
+        // real timeout is the only thing that can end the wait, however late the measurement starts.
+        var layout = VolumeModeLayouts.Named(TimeSpan.FromMilliseconds(50), "disk_a");
+
+        var service = new StorageVolumeMeasurementService(layout,
+            source,
+            new FrozenClock(Now),
+            NullLogger<StorageVolumeMeasurementService>.Instance);
+
+        try
+        {
+            AssertTimedOut(Assert.Single((await service.MeasureAsync()).Volumes));
+        }
+        finally
+        {
+            gate.Set();
+        }
     }
 
     [Fact]
@@ -297,21 +335,19 @@ public sealed class StorageVolumeMeasurementServiceTests
         using var gate = new ManualResetEventSlim(false);
         source.Gates[DiskA] = gate;
 
-        var service = Service(VolumeModeLayouts.Named(TimeSpan.FromSeconds(30), "disk_a"), source);
+        var service = Service(VolumeModeLayouts.Named(null, "disk_a"), source);
 
         Task<StorageVolumeMeasurementSet> first;
         Task<StorageVolumeMeasurementSet> second;
 
         try
         {
-            // Two pages loading at once, both while the volume's only call is still running.
+            // Two pages loading at once, both while the volume's only call is still running. Each joins the call
+            // before it returns, so both have joined once the call is blocked on the gate.
             first = service.MeasureAsync();
             second = service.MeasureAsync();
 
-            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-
-            while (source.CallsTo(DiskA) == 0 && DateTime.UtcNow < deadline)
-                await Task.Delay(TimeSpan.FromMilliseconds(10));
+            await source.WhenMeasuring(DiskA);
         }
         finally
         {
@@ -345,14 +381,19 @@ public sealed class StorageVolumeMeasurementServiceTests
         source.Volumes[DiskA] = new(100, 1_000);
         using var gate = new ManualResetEventSlim(false);
         source.Gates[DiskA] = gate;
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        using var cancellation = new CancellationTokenSource();
 
-        // The default ten-second timeout is far longer than the cancellation delay.
+        // The test's time provider never expires the timeout, so only the cancellation can end the wait.
         var service = Service(VolumeModeLayouts.Named(null, "disk_a"), source);
 
         try
         {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.MeasureAsync(cancellation.Token));
+            var call = service.MeasureAsync(cancellation.Token);
+
+            await source.WhenMeasuring(DiskA);
+            await cancellation.CancelAsync();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
         }
         finally
         {
@@ -413,11 +454,19 @@ public sealed class StorageVolumeMeasurementServiceTests
         Assert.Null(entry.FreeBytes);
     }
 
+    /// <summary>
+    ///     Builds the service with a <see cref="ManualTimeProvider" />, so no measurement times out unless the test
+    ///     expires the timeout itself.
+    /// </summary>
     private static StorageVolumeMeasurementService Service(
         StorageLayout layout,
         IStorageVolumeSource source,
-        IClock? clock = null) =>
-        new(layout, source, clock ?? new FrozenClock(Now), NullLogger<StorageVolumeMeasurementService>.Instance);
+        IClock? clock = null,
+        ManualTimeProvider? time = null) =>
+        new(layout, source, clock ?? new FrozenClock(Now), NullLogger<StorageVolumeMeasurementService>.Instance)
+        {
+            TimeoutProvider = time ?? new ManualTimeProvider(),
+        };
 
     private static StorageVolumeName Name(string value) => StorageVolumeName.Create(value);
 
@@ -428,6 +477,7 @@ public sealed class StorageVolumeMeasurementServiceTests
     /// </summary>
     private sealed class FakeVolumeSource : IStorageVolumeSource
     {
+        private readonly ConcurrentDictionary<string, TaskCompletionSource> _entered = new();
         private readonly List<string> _identified = [];
         private readonly Lock _lock = new();
         private readonly List<string> _measured = [];
@@ -476,6 +526,8 @@ public sealed class StorageVolumeMeasurementServiceTests
             lock (_lock)
                 _measured.Add(path);
 
+            Entered(path).TrySetResult();
+
             // Bounded so a failed test can never leave a thread pool thread blocked for good.
             if (Gates.TryGetValue(path, out var gate))
                 gate.Wait(TimeSpan.FromSeconds(60));
@@ -503,6 +555,81 @@ public sealed class StorageVolumeMeasurementServiceTests
         {
             lock (_lock)
                 return _measured.Count(measured => measured == path);
+        }
+
+        /// <summary>
+        ///     Completes once the first measurement of the path has started, so a test knows a gated call is blocked.
+        ///     Bounded so a broken test fails instead of hanging.
+        /// </summary>
+        public Task WhenMeasuring(string path) =>
+            Entered(path).Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        private TaskCompletionSource Entered(string path) =>
+            _entered.GetOrAdd(path, static _ => new(TaskCreationOptions.RunContinuationsAsynchronously));
+    }
+
+    /// <summary>
+    ///     A time provider whose timers never fire on their own: <see cref="ExpireTimers" /> fires every pending one,
+    ///     which is how a test makes a measurement time out at a chosen moment.
+    /// </summary>
+    private sealed class ManualTimeProvider : TimeProvider
+    {
+        private readonly Lock _lock = new();
+        private readonly List<ManualTimer> _timers = [];
+
+        public int PendingTimers
+        {
+            get
+            {
+                lock (_lock)
+                    return _timers.Count;
+            }
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new ManualTimer(this, callback, state);
+
+            lock (_lock)
+                _timers.Add(timer);
+
+            return timer;
+        }
+
+        public void ExpireTimers()
+        {
+            ManualTimer[] due;
+
+            lock (_lock)
+            {
+                due = [.. _timers];
+                _timers.Clear();
+            }
+
+            foreach (var timer in due)
+                timer.Fire();
+        }
+
+        private void Remove(ManualTimer timer)
+        {
+            lock (_lock)
+                _timers.Remove(timer);
+        }
+
+        private sealed class ManualTimer(ManualTimeProvider owner, TimerCallback callback, object? state) : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+
+            public void Dispose() => owner.Remove(this);
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+
+                return ValueTask.CompletedTask;
+            }
+
+            public void Fire() => callback(state);
         }
     }
 
