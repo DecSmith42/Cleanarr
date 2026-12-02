@@ -89,7 +89,10 @@ internal sealed class MemoryDeletionAuditStore : IDeletionAuditStore
         if (entry.Outcome != DeletionAuditOutcome.Pending ||
             entry.DeleteRequestSent ||
             entry.Steps.Count == 0 ||
-            entry.Steps.Any(step => step.State != DeletionStepState.Planned))
+            entry.Steps.Any(step => step.State != DeletionStepState.Planned ||
+                                    (step.Kind == DeletionStepKind.DeleteEpisodeFile
+                                        ? step.EpisodeFileId is not > 0
+                                        : step.EpisodeCount is not > 0)))
             return Task.FromException(new ArgumentException("Not a write-ahead."));
 
         lock (_entries)

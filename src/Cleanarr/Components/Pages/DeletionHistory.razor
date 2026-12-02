@@ -764,9 +764,13 @@
         };
 
     private static string FormatBytes(long bytes) =>
-        bytes >= 1024L * 1024 * 1024
-            ? $"{bytes / (1024d * 1024 * 1024):N1} GB"
-            : $"{bytes / (1024d * 1024):N1} MB";
+        bytes switch
+        {
+            >= 1024L * 1024 * 1024 => $"{bytes / (1024d * 1024 * 1024):N1} GB",
+            >= 1024L * 1024 => $"{bytes / (1024d * 1024):N1} MB",
+            >= 1024 => $"{bytes / 1024d:N1} KB",
+            _ => $"{bytes} bytes",
+        };
 
     private static string DescribeFailure(DeletionFailureCategory? category) =>
         category switch

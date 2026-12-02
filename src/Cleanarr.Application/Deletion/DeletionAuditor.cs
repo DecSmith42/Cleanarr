@@ -83,6 +83,10 @@ public sealed class DeletionAuditor
             throw new ArgumentException("An automated deletion attempt cannot use the manual deletion path.",
                 nameof(audit));
 
+        // A season attempt has steps, so it must use ExecuteStepsAsync and never a single request.
+        if (audit.MediaKind == DeletionMediaKind.Season)
+            throw new ArgumentException("A season attempt runs in steps.", nameof(audit));
+
         var id = Guid.NewGuid();
         var attemptedUtc = _clock.UtcNow;
 
@@ -208,7 +212,7 @@ public sealed class DeletionAuditor
             plan = await revalidateAsync()
                 .ConfigureAwait(false);
 
-            ValidatePlan(audit, plan);
+            ValidatePlan(audit, plan, attemptedUtc, _clock.UtcNow);
 
             // Once per attempt, after revalidation and before the write-ahead, as for a single request.
             await _sessionGate
@@ -393,17 +397,26 @@ public sealed class DeletionAuditor
             : await TryCompleteStepsAsync(id, outcome, stop, postCheck)
                 .ConfigureAwait(false);
 
-        return new(id, outcome, recorded, stop, steps, postCheck);
+        return new(id, outcome, recorded, stop, Array.AsReadOnly(steps), postCheck);
     }
 
     /// <summary>
     ///     A plan the auditor cannot run safely is a programming error, audited as Failed with nothing sent. Zero file
     ///     steps would otherwise count as a complete deletion.
     /// </summary>
-    private static void ValidatePlan(DeletionAuditContext audit, DeletionPlan? plan)
+    private static void ValidatePlan(
+        DeletionAuditContext audit,
+        DeletionPlan? plan,
+        DateTimeOffset attemptedUtc,
+        DateTimeOffset nowUtc)
     {
         if (plan?.Steps is not { } steps)
             throw new ArgumentException("Revalidation returned no deletion plan.");
+
+        // The duration cap is measured from this instant, so the auditor checks it rather than trusting it: a start in
+        // the future would switch the cap off.
+        if (plan.RevalidationStartedUtc < attemptedUtc || plan.RevalidationStartedUtc > nowUtc)
+            throw new ArgumentException("The plan's revalidation start is outside the attempt.");
 
         if (steps.Any(step => step is null))
             throw new ArgumentException("The deletion plan has a missing step.");

@@ -43,6 +43,11 @@ public sealed class DeletionAuditStepRepositoryTests : IDisposable
             "no-steps",
             "step-not-planned",
             "positions-out-of-order",
+            "file-step-without-file",
+            "file-step-with-count",
+            "unmonitor-step-without-count",
+            "unmonitor-step-with-file",
+            "unknown-kind",
         };
 
     [Theory]
@@ -61,11 +66,43 @@ public sealed class DeletionAuditStepRepositoryTests : IDisposable
             {
                 Steps = [entry.Steps[0] with { State = DeletionStepState.Sent }, .. entry.Steps.Skip(1)],
             },
-            _ => entry with { Steps = [.. entry.Steps.Reverse()] },
+            "positions-out-of-order" => entry with { Steps = [.. entry.Steps.Reverse()] },
+            "file-step-without-file" => WithStep(entry, entry.Steps[1] with { EpisodeFileId = null }),
+            "file-step-with-count" => WithStep(entry, entry.Steps[1] with { EpisodeCount = 3 }),
+            "unmonitor-step-without-count" => WithStep(entry, entry.Steps[0] with { EpisodeCount = 0 }),
+            "unmonitor-step-with-file" => WithStep(entry, entry.Steps[0] with { EpisodeFileId = 7000 }),
+            _ => WithStep(entry, entry.Steps[1] with { Kind = (DeletionStepKind)99 }),
         };
 
         await Assert.ThrowsAsync<ArgumentException>(() => Repository.AddWithStepsAsync(entry));
         Assert.Empty(await Repository.GetRecentAsync(10));
+    }
+
+    [Fact]
+    public async Task GetRecentAsync_ReadsStoredValuesThisVersionCannotParseAsTheLeastItClaims()
+    {
+        var entry = WriteAhead();
+        await Repository.AddWithStepsAsync(entry);
+
+        await using (var db = _fixture.CreateContext())
+        {
+            await db.Set<DeletionAuditEntity>()
+                .Where(a => a.Id == entry.Id)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(a => a.MonitoringChoice, "FutureChoice"));
+
+            await db.Set<DeletionAuditStepEntity>()
+                .Where(s => s.AuditId == entry.Id && s.Position == 1)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(s => s.Kind, "FutureKind")
+                    .SetProperty(s => s.State, "FutureState")
+                    .SetProperty(s => s.FailureCategory, "FutureCategory"));
+        }
+
+        var stored = await SingleAsync();
+        Assert.Null(stored.MonitoringChoice);
+        Assert.Equal(DeletionStepKind.DeleteEpisodeFile, stored.Steps[1].Kind);
+        Assert.Equal(DeletionStepState.Sent, stored.Steps[1].State);
+        Assert.Equal(DeletionFailureCategory.Unexpected, stored.Steps[1].FailureCategory);
     }
 
     [Fact]
@@ -498,6 +535,12 @@ public sealed class DeletionAuditStepRepositoryTests : IDisposable
                 : null,
             Now);
     }
+
+    private static DeletionAuditEntry WithStep(DeletionAuditEntry entry, DeletionAuditStep step) =>
+        entry with
+        {
+            Steps = [.. entry.Steps.Select(existing => existing.Position == step.Position ? step : existing)],
+        };
 
     private async Task<DeletionAuditEntry> SingleAsync() =>
         Assert.Single(await Repository.GetRecentAsync(10));

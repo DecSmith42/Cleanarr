@@ -620,12 +620,14 @@ public sealed class DeletionAuditorStepsTests
     [Fact]
     public async Task DurationCap_IsMeasuredFromRevalidationStartAndAllowsExactlyTheLimit()
     {
-        var plan = Plan(false, 7001) with
-        {
-            RevalidationStartedUtc = Now - DeletionAuditor.SeasonAttemptMaxDuration,
-        };
+        var result = await RunAsync(Plan(false, 7001),
+            Context(DeletionMonitoringChoice.LeaveUnchanged),
+            recheck: _ =>
+            {
+                _clock.UtcNow = Now + DeletionAuditor.SeasonAttemptMaxDuration;
 
-        var result = await RunAsync(plan, Context(DeletionMonitoringChoice.LeaveUnchanged));
+                return Task.CompletedTask;
+            });
 
         Assert.Equal(["file:7001"], _sent);
         Assert.Equal(DeletionAuditOutcome.Deleted, result.Outcome);
@@ -659,6 +661,8 @@ public sealed class DeletionAuditorStepsTests
             "choice-mismatch",
             "no-choice",
             "null-plan",
+            "start-in-the-future",
+            "start-before-the-attempt",
         };
 
     [Theory]
@@ -678,6 +682,8 @@ public sealed class DeletionAuditorStepsTests
             "two-monitors" => new(Now, [monitor, monitor, file]),
             "choice-mismatch" => new(Now, [file]),
             "no-choice" => new(Now, [monitor, file]),
+            "start-in-the-future" => new(Now.AddTicks(1), [monitor, file]),
+            "start-before-the-attempt" => new(Now.AddTicks(-1), [monitor, file]),
             _ => null,
         };
 
@@ -706,6 +712,26 @@ public sealed class DeletionAuditorStepsTests
                 () => Task.FromResult<DeletionPostCheck?>(null),
                 CancellationToken.None));
 
+        Assert.Empty(_store.Entries);
+    }
+
+    [Fact]
+    public async Task ASeasonContext_IsRefusedByTheSingleRequestPath()
+    {
+        var deletes = 0;
+
+        await Assert.ThrowsAsync<ArgumentException>(() => Auditor()
+            .ExecuteAsync(Context(DeletionMonitoringChoice.LeaveUnchanged),
+                () => Task.CompletedTask,
+                () =>
+                {
+                    deletes++;
+
+                    return Task.CompletedTask;
+                },
+                CancellationToken.None));
+
+        Assert.Equal(0, deletes);
         Assert.Empty(_store.Entries);
     }
 

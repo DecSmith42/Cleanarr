@@ -35,7 +35,7 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
             entry.DeleteRequestSent ||
             entry.CompletedUtc is not null ||
             entry.Steps.Count == 0 ||
-            entry.Steps.Any(step => step.State != DeletionStepState.Planned) ||
+            entry.Steps.Any(step => step.State != DeletionStepState.Planned || !HasValidShape(step)) ||
             !entry
                 .Steps
                 .Select(step => step.Position)
@@ -268,6 +268,31 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
             .CommitAsync(cancellationToken)
             .ConfigureAwait(false);
     }
+
+    /// <summary>
+    ///     A file step names one positive file ID and no episode count; an unmonitor step has a positive episode count
+    ///     and no file. <see cref="MarkStepSentAsync" /> decides the DeleteRequestSent flag from the kind, so it must be
+    ///     one this version knows.
+    /// </summary>
+    private static bool HasValidShape(DeletionAuditStep step) =>
+        step.Kind switch
+        {
+            DeletionStepKind.DeleteEpisodeFile => step.EpisodeFileId is > 0 && step.EpisodeCount is null &&
+                                                  step.SizeBytes is null or >= 0,
+            DeletionStepKind.UnmonitorEpisodes => step.EpisodeCount is > 0 && step.EpisodeFileId is null &&
+                                                  step.SizeBytes is null,
+            _ => false,
+        };
+
+    /// <summary>
+    ///     Reads a stored member name, falling back to <paramref name="fallback" /> for a value this version cannot read,
+    ///     so one unreadable row never breaks the whole audit trail. Each fallback is the reading that claims the least.
+    /// </summary>
+    private static T ParseOr<T>(string value, T fallback)
+        where T : struct, Enum =>
+        Enum.TryParse<T>(value, out var parsed) && Enum.IsDefined(parsed)
+            ? parsed
+            : fallback;
 
     private static DeletionAuditEntity ToEntity(DeletionAuditEntry entry) =>
         new()
@@ -653,9 +678,11 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
                 .Select(r => r.Reason)
                 .ToList(),
             SeasonNumber = entity.SeasonNumber,
-            MonitoringChoice = entity.MonitoringChoice is null
-                ? null
-                : Enum.Parse<DeletionMonitoringChoice>(entity.MonitoringChoice),
+            MonitoringChoice = entity.MonitoringChoice is not null &&
+                               Enum.TryParse<DeletionMonitoringChoice>(entity.MonitoringChoice, out var choice) &&
+                               Enum.IsDefined(choice)
+                ? choice
+                : null,
             SonarrAutoUnmonitor = entity.SonarrAutoUnmonitor,
             RecycleBinConfigured = entity.RecycleBinConfigured,
             PostCheckRemainingFileCount = entity.PostCheckRemainingFileCount,
@@ -666,14 +693,16 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
                 .Select(s => new DeletionAuditStep
                 {
                     Position = s.Position,
-                    Kind = Enum.Parse<DeletionStepKind>(s.Kind),
+                    // An unknown kind reads as a file step and an unknown state as Sent: the step may have deleted
+                    // a file, and its result is unknown.
+                    Kind = ParseOr(s.Kind, DeletionStepKind.DeleteEpisodeFile),
                     EpisodeFileId = s.EpisodeFileId,
                     EpisodeCount = s.EpisodeCount,
                     SizeBytes = s.SizeBytes,
-                    State = Enum.Parse<DeletionStepState>(s.State),
+                    State = ParseOr(s.State, DeletionStepState.Sent),
                     FailureCategory = s.FailureCategory is null
                         ? null
-                        : Enum.Parse<DeletionFailureCategory>(s.FailureCategory),
+                        : ParseOr(s.FailureCategory, DeletionFailureCategory.Unexpected),
                     UpdatedUtc = s.UpdatedUtc,
                 })
                 .ToList(),
