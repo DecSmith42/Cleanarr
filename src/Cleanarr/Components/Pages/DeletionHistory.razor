@@ -18,7 +18,7 @@
         <div>
             <MudText Typo="Typo.h3" GutterBottom="true">Deletion history</MudText>
             <MudText Color="Color.Secondary">
-                Every confirmed movie and series deletion attempt, newest first, including attempts that
+                Every confirmed movie, series and season deletion attempt, newest first, including attempts that
                 execution-time revalidation refused. Audit entries never change, but an attempt whose outcome is
                 unknown or may be partial can be reviewed once you have checked Radarr or Sonarr.
             </MudText>
@@ -80,6 +80,12 @@
                         Attempted @FormatTime(entry.AttemptedUtc) (@FormatAge(entry.AttemptedUtc) ago).
                         @DescribeUnresolved(entry)
                     </MudText>
+                    @if (entry.Steps.Count > 0)
+                    {
+                        <MudText Typo="Typo.body2" Class="mt-1" data-testid="needs-review-steps">
+                            @SummarizeSteps(entry.Steps)
+                        </MudText>
+                    }
                     <MudText Typo="Typo.body2" Class="mt-1" data-testid="needs-review-hint">
                         <strong>Hint:</strong> @DescribeHint(entry)
                     </MudText>
@@ -137,6 +143,8 @@
                         </MudChip>
                     </MudTd>
                     <MudTd DataLabel="Details">
+                        @* One block, so the cell's mobile flex layout cannot put its parts side by side. *@
+                        <div>
                         @if (context.RefusalReasons.Count > 0)
                         {
                             <ul class="ma-0 pl-4">
@@ -146,9 +154,42 @@
                                 }
                             </ul>
                         }
-                        else
+                        else if (context.MediaKind != DeletionMediaKind.Season)
                         {
                             @DescribeOutcome(context)
+                        }
+                        @if (context.MediaKind == DeletionMediaKind.Season)
+                        {
+                            <div data-testid="season-attempt">
+                                @if (context.RefusalReasons.Count == 0)
+                                {
+                                    <div>@DescribeSeasonOutcome(context)</div>
+                                }
+                                @if (context.MonitoringChoice is { } choice)
+                                {
+                                    <div>Monitoring: @FormatMonitoring(choice)</div>
+                                }
+                                @if (context.Steps.Count > 0)
+                                {
+                                    <div data-testid="season-step-summary">@SummarizeSteps(context.Steps)</div>
+                                    @if (DescribePostCheck(context) is { } postCheck)
+                                    {
+                                        <div data-testid="season-post-check">@postCheck</div>
+                                    }
+                                    <MudExpansionPanels Dense="true" Elevation="0" Gutters="false" Class="mt-1">
+                                        <MudExpansionPanel Text="@($"Steps ({context.Steps.Count})")"
+                                                           data-testid="season-steps">
+                                            @* A list, not a table: it wraps in the narrow Details column and on phones. *@
+                                            <ol class="ma-0 pl-4" aria-label="Season attempt steps">
+                                                @foreach (var step in context.Steps)
+                                                {
+                                                    <li data-testid="season-step">@DescribeStep(step)</li>
+                                                }
+                                            </ol>
+                                        </MudExpansionPanel>
+                                    </MudExpansionPanels>
+                                }
+                            </div>
                         }
                         @if (context.Review is { } review)
                         {
@@ -157,6 +198,7 @@
                                 (@FormatTime(review.ReviewedUtc))
                             </div>
                         }
+                        </div>
                     </MudTd>
                 </RowTemplate>
                 <NoRecordsContent>
@@ -167,7 +209,8 @@
             <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2">
                 Shows the @Limit most recent attempts. Ranking is the latest completed ranking's score and policy
                 version when the attempt was made. An automated attempt also records its automation run and the
-                automation policy version that run used.
+                automation policy version that run used. A season attempt lists each request it planned, with Sonarr
+                file IDs and sizes only.
             </MudText>
         </MudPaper>
     }
@@ -457,9 +500,12 @@
 
         return hint switch
         {
-            DeletionReviewHint.RecordPresent => entry.MediaKind == DeletionMediaKind.Movie
-                ? "Radarr still has this movie."
-                : "Sonarr still has this series.",
+            DeletionReviewHint.RecordPresent => entry.MediaKind switch
+            {
+                DeletionMediaKind.Movie => "Radarr still has this movie.",
+                DeletionMediaKind.Season => "Sonarr still has this series; check which of the season's files remain.",
+                _ => "Sonarr still has this series.",
+            },
             DeletionReviewHint.RecordNotFound => $"{manager} no longer has this record.",
             DeletionReviewHint.RecordChanged => "The record now belongs to other media.",
             _ => $"Could not check {manager}.",
@@ -469,6 +515,12 @@
     private static string DescribeUnresolved(DeletionAuditEntry entry) =>
         entry.Outcome switch
         {
+            DeletionAuditOutcome.Pending when entry.MediaKind == DeletionMediaKind.Season =>
+                "The attempt stopped before its outcome was recorded. The steps show which requests were sent.",
+            DeletionAuditOutcome.Incomplete =>
+                "Some of the season's files were deleted and some were not, or an outcome is unknown.",
+            DeletionAuditOutcome.Failed when entry.MediaKind == DeletionMediaKind.Season =>
+                $"{DescribeFailure(entry.FailureCategory)} after a file deletion was sent, so it may have been applied.",
             DeletionAuditOutcome.Pending =>
                 "The deletion was sent or about to be sent, and its outcome was never recorded.",
             DeletionAuditOutcome.Failed =>
@@ -502,9 +554,13 @@
     {
         var parts = new List<string>
         {
-            entry.MediaKind == DeletionMediaKind.Movie
-                ? $"Radarr #{entry.ManagerId}"
-                : $"Sonarr #{entry.ManagerId}",
+            entry.MediaKind switch
+            {
+                DeletionMediaKind.Movie => $"Radarr #{entry.ManagerId}",
+                DeletionMediaKind.Season when entry.SeasonNumber is { } season =>
+                    $"Sonarr #{entry.ManagerId}, season {season}",
+                _ => $"Sonarr #{entry.ManagerId}",
+            },
         };
 
         if (entry.TvdbId is { } tvdbId)
@@ -530,6 +586,7 @@
             DeletionAuditOutcome.Refused => "Refused",
             DeletionAuditOutcome.IdentityChanged => "Identity changed",
             DeletionAuditOutcome.Failed => "Failed",
+            DeletionAuditOutcome.Incomplete => "Incomplete",
             _ => "Outcome unknown",
         };
 
@@ -549,7 +606,8 @@
         outcome switch
         {
             DeletionAuditOutcome.Deleted => Color.Success,
-            DeletionAuditOutcome.Refused or DeletionAuditOutcome.IdentityChanged => Color.Warning,
+            DeletionAuditOutcome.Refused or DeletionAuditOutcome.IdentityChanged or DeletionAuditOutcome.Incomplete =>
+                Color.Warning,
             _ => Color.Error,
         };
 
@@ -567,9 +625,154 @@
             _ => string.Empty,
         };
 
+    private static string DescribeSeasonOutcome(DeletionAuditEntry entry) =>
+        entry.Outcome switch
+        {
+            DeletionAuditOutcome.Pending =>
+                "The attempt stopped before its outcome was recorded. The steps below show which requests were " +
+                "sent. Check Sonarr.",
+            DeletionAuditOutcome.Deleted => "The season's targeted files were deleted.",
+            DeletionAuditOutcome.Incomplete when entry.FailureCategory is { } category =>
+                "Some files were deleted and some were not, or an outcome is unknown. It stopped: " +
+                $"{DescribeFailure(category)}.",
+            DeletionAuditOutcome.Incomplete =>
+                "Some files were deleted and some were not, or an outcome is unknown.",
+            DeletionAuditOutcome.IdentityChanged =>
+                "The record no longer matched the ranked media, so nothing was sent.",
+            DeletionAuditOutcome.Failed when entry.DeleteRequestSent =>
+                $"{DescribeFailure(entry.FailureCategory)} after a file deletion was sent; it may have been applied.",
+            DeletionAuditOutcome.Failed => $"{DescribeFailure(entry.FailureCategory)}; no file was deleted.",
+            _ => string.Empty,
+        };
+
+    private static string FormatMonitoring(DeletionMonitoringChoice choice) =>
+        choice switch
+        {
+            DeletionMonitoringChoice.UnmonitorSeasonEpisodes => "unmonitor every episode of the season",
+            DeletionMonitoringChoice.LeaveUnchanged => "leave unchanged",
+            _ => "unknown",
+        };
+
+    /// <summary>
+    ///     A one-line summary built from the steps, never from <see cref="DeletionAuditEntry.DeleteRequestSent" />, for
+    ///     example "Unmonitored 12 episodes; deleted 3 of 5 files; 1 failed; 1 not attempted".
+    /// </summary>
+    private static string SummarizeSteps(IReadOnlyList<DeletionAuditStep> steps)
+    {
+        var parts = new List<string>();
+
+        if (steps.FirstOrDefault(step => step.Kind == DeletionStepKind.UnmonitorEpisodes) is { } monitor)
+        {
+            var episodes = Plural(monitor.EpisodeCount ?? 0, "episode");
+
+            parts.Add(monitor.State switch
+            {
+                DeletionStepState.Succeeded => $"Unmonitored {episodes}",
+                DeletionStepState.Failed => $"Unmonitoring {episodes} failed",
+                DeletionStepState.Unknown or DeletionStepState.Sent => $"Unmonitoring {episodes}: outcome unknown",
+                _ => $"Did not unmonitor {episodes}",
+            });
+        }
+
+        var files = steps
+            .Where(step => step.Kind == DeletionStepKind.DeleteEpisodeFile)
+            .ToList();
+
+        var deleted = files.Count(step => step.State is DeletionStepState.Succeeded or DeletionStepState.AlreadyAbsent);
+        var absent = files.Count(step => step.State == DeletionStepState.AlreadyAbsent);
+        var failed = files.Count(step => step.State == DeletionStepState.Failed);
+        var unknown = files.Count(step => step.State is DeletionStepState.Unknown or DeletionStepState.Sent);
+        var notAttempted = files.Count(step => step.State is DeletionStepState.NotAttempted or DeletionStepState.Planned);
+
+        parts.Add(absent > 0
+            ? $"deleted {deleted} of {Plural(files.Count, "file")} ({absent} already gone)"
+            : $"deleted {deleted} of {Plural(files.Count, "file")}");
+
+        if (failed > 0)
+            parts.Add($"{failed} failed");
+
+        if (unknown > 0)
+            parts.Add($"{unknown} outcome unknown");
+
+        if (notAttempted > 0)
+            parts.Add($"{notAttempted} not attempted");
+
+        var summary = string.Join("; ", parts);
+
+        return string.Concat(char.ToUpperInvariant(summary[0]).ToString(), summary[1..], ".");
+    }
+
+    private static string? DescribePostCheck(DeletionAuditEntry entry)
+    {
+        // The post-check runs only once a file DELETE went out, and is recorded with the outcome.
+        if (entry.Outcome == DeletionAuditOutcome.Pending || !entry.DeleteRequestSent)
+            return null;
+
+        if (entry.PostCheckRemainingFileCount is not { } remaining)
+            return "Post-check unavailable.";
+
+        var targeted = entry.Steps.Count(step => step.Kind == DeletionStepKind.DeleteEpisodeFile);
+
+        var text = remaining == 0
+            ? "Sonarr reports none of the targeted files."
+            : $"Sonarr still reports {remaining} of the {Plural(targeted, "targeted file")}.";
+
+        return entry.PostCheckNewFileCount is > 0 and var added
+            ? $"{text} {Plural(added, "new file")} arrived in the season during the attempt and {(added == 1 ? "was" : "were")} not touched."
+            : text;
+    }
+
+    /// <summary>
+    ///     One step as "request: state · time", for example "Delete file 7001 (512.0 MB): Failed, a service was
+    ///     unavailable · 15/06/2024 5:00 PM". File IDs and sizes only; never a path.
+    /// </summary>
+    private static string DescribeStep(DeletionAuditStep step)
+    {
+        var request = step.Kind switch
+        {
+            DeletionStepKind.UnmonitorEpisodes => $"Unmonitor {Plural(step.EpisodeCount ?? 0, "episode")}",
+            DeletionStepKind.DeleteEpisodeFile when step.SizeBytes is { } size =>
+                $"Delete file {step.EpisodeFileId?.ToString(CultureInfo.InvariantCulture)} ({FormatBytes(size)})",
+            DeletionStepKind.DeleteEpisodeFile =>
+                $"Delete file {step.EpisodeFileId?.ToString(CultureInfo.InvariantCulture)}",
+            _ => "Unknown request",
+        };
+
+        var state = step.FailureCategory is { } category
+            ? $"{FormatStepState(step.State)}, {LowerFirst(DescribeFailure(category))}"
+            : FormatStepState(step.State);
+
+        return $"{request}: {state} · {FormatTime(step.UpdatedUtc)}";
+    }
+
+    private static string LowerFirst(string text) =>
+        text.Length == 0 || text.StartsWith("Sonarr", StringComparison.Ordinal)
+            ? text
+            : string.Concat(char.ToLowerInvariant(text[0]).ToString(), text[1..]);
+
+    private static string FormatStepState(DeletionStepState state) =>
+        state switch
+        {
+            DeletionStepState.Planned => "Planned (not sent)",
+            DeletionStepState.Sent => "Sent (outcome unknown)",
+            DeletionStepState.Succeeded => "Succeeded",
+            DeletionStepState.AlreadyAbsent => "Already gone",
+            DeletionStepState.Failed => "Failed",
+            DeletionStepState.Unknown => "Outcome unknown",
+            DeletionStepState.NotAttempted => "Not attempted",
+            _ => "Unknown",
+        };
+
+    private static string FormatBytes(long bytes) =>
+        bytes >= 1024L * 1024 * 1024
+            ? $"{bytes / (1024d * 1024 * 1024):N1} GB"
+            : $"{bytes / (1024d * 1024):N1} MB";
+
     private static string DescribeFailure(DeletionFailureCategory? category) =>
         category switch
         {
+            DeletionFailureCategory.ConditionsChanged => "Sonarr or the TV settings changed during the attempt",
+            DeletionFailureCategory.TimeLimitReached => "The attempt reached its time limit",
             DeletionFailureCategory.Cancelled => "Cancelled",
             DeletionFailureCategory.Timeout => "A request timed out",
             DeletionFailureCategory.ServiceUnavailable => "A service was unavailable",
