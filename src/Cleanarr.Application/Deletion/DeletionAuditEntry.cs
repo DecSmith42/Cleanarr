@@ -4,6 +4,12 @@ public enum DeletionMediaKind
 {
     Movie,
     Series,
+
+    /// <summary>
+    ///     The owned episode files of one season of a Sonarr series (design 06). <see cref="DeletionAuditEntry.ManagerId" />
+    ///     is the series ID, and the entry's steps name the files.
+    /// </summary>
+    Season,
 }
 
 /// <summary>What requested a deletion.</summary>
@@ -27,7 +33,7 @@ public enum DeletionAuditOutcome
 {
     /// <summary>
     ///     Revalidation passed and the DELETE request was about to be sent, but its outcome was never recorded. The
-    ///     media may or may not have been deleted.
+    ///     media may or may not have been deleted. For a season entry the steps say which requests were sent.
     /// </summary>
     Pending,
 
@@ -44,6 +50,13 @@ public enum DeletionAuditOutcome
 
     /// <summary>The attempt failed with an error; <see cref="DeletionAuditEntry.FailureCategory" /> says why.</summary>
     Failed,
+
+    /// <summary>
+    ///     A season attempt that sent at least one file DELETE but did not end with every targeted file confirmed
+    ///     gone: some files were deleted and some were not, or a request's outcome is unknown. Its
+    ///     <see cref="DeletionAuditEntry.DeleteRequestSent" /> is always true, and it needs review.
+    /// </summary>
+    Incomplete,
 }
 
 /// <summary>
@@ -69,6 +82,93 @@ public enum DeletionFailureCategory
 
     /// <summary>Any other error.</summary>
     Unexpected,
+
+    /// <summary>
+    ///     A season attempt's step recheck found that Sonarr, the TV policy, or a TV protection rule changed after
+    ///     revalidation, so no further file was deleted.
+    /// </summary>
+    ConditionsChanged,
+
+    /// <summary>
+    ///     A season attempt reached <see cref="DeletionAuditor.SeasonAttemptMaxDuration" /> after revalidation began, so no
+    ///     further request was sent.
+    /// </summary>
+    TimeLimitReached,
+}
+
+/// <summary>What a season attempt does to the monitoring of the season's episodes.</summary>
+public enum DeletionMonitoringChoice
+{
+    /// <summary>Unmonitor every episode of the season before any file is deleted.</summary>
+    UnmonitorSeasonEpisodes,
+
+    /// <summary>Leave monitoring as it is. Sonarr may download the episodes again.</summary>
+    LeaveUnchanged,
+}
+
+/// <summary>One write request of a multi-step (season) attempt.</summary>
+public enum DeletionStepKind
+{
+    /// <summary><c>PUT api/v3/episode/monitor</c> for every episode of the season.</summary>
+    UnmonitorEpisodes,
+
+    /// <summary><c>DELETE api/v3/episodefile/{id}</c> for one owned file.</summary>
+    DeleteEpisodeFile,
+}
+
+/// <summary>
+///     The state of one step. A step moves only forward: Planned to Sent or NotAttempted, and Sent to one result.
+/// </summary>
+public enum DeletionStepState
+{
+    /// <summary>Recorded by the write-ahead; never sent.</summary>
+    Planned,
+
+    /// <summary>Recorded as about to be sent. A step left here was sent, or about to be, and its result is unknown.</summary>
+    Sent,
+
+    /// <summary>Sonarr accepted the request.</summary>
+    Succeeded,
+
+    /// <summary>Sonarr answered 404 and a fresh read confirmed the file was gone.</summary>
+    AlreadyAbsent,
+
+    /// <summary>Sonarr answered with an error.</summary>
+    Failed,
+
+    /// <summary>No readable answer arrived; Sonarr may or may not have applied the request.</summary>
+    Unknown,
+
+    /// <summary>The attempt stopped before this step; it was never sent.</summary>
+    NotAttempted,
+}
+
+/// <summary>
+///     The audit record of one step of a season attempt. It holds a Sonarr file ID and size or an episode count only:
+///     never a path, a title, or episode IDs.
+/// </summary>
+public sealed record DeletionAuditStep
+{
+    /// <summary>The step's place in the attempt, from 0. Steps run in this order.</summary>
+    public required int Position { get; init; }
+
+    public required DeletionStepKind Kind { get; init; }
+
+    /// <summary>The Sonarr episode-file ID, for a <see cref="DeletionStepKind.DeleteEpisodeFile" /> step.</summary>
+    public int? EpisodeFileId { get; init; }
+
+    /// <summary>How many episodes, for a <see cref="DeletionStepKind.UnmonitorEpisodes" /> step.</summary>
+    public int? EpisodeCount { get; init; }
+
+    /// <summary>The file's size from the revalidated inventory, for a delete step.</summary>
+    public long? SizeBytes { get; init; }
+
+    public required DeletionStepState State { get; init; }
+
+    public DeletionFailureCategory? FailureCategory { get; init; }
+
+    /// <summary>When the step last changed state.</summary>
+    public required DateTimeOffset UpdatedUtc { get; init; }
 }
 
 /// <summary>One weighted rule contribution from the ranking that recommended the deleted media.</summary>
@@ -142,7 +242,9 @@ public sealed record DeletionAuditEntry
 
     /// <summary>
     ///     True once revalidation passed and the DELETE request was sent or about to be sent. A pending or failed
-    ///     entry with this flag may have been applied by Radarr or Sonarr.
+    ///     entry with this flag may have been applied by Radarr or Sonarr. A season entry sets it, one way, with its
+    ///     first file step, never for the unmonitor step, so it says whether any file DELETE went out. Which writes
+    ///     were sent comes from <see cref="Steps" />.
     /// </summary>
     public bool DeleteRequestSent { get; init; }
 
@@ -155,4 +257,34 @@ public sealed record DeletionAuditEntry
 
     /// <summary>The admin's review of an unresolved attempt; null when it has none. Reading only.</summary>
     public DeletionAuditReview? Review { get; init; }
+
+    /// <summary>The Sonarr season number, for a season entry.</summary>
+    public int? SeasonNumber { get; init; }
+
+    /// <summary>The confirmed monitoring choice, for a season entry that got that far.</summary>
+    public DeletionMonitoringChoice? MonitoringChoice { get; init; }
+
+    /// <summary>Sonarr's "unmonitor deleted episodes" setting as revalidation read it, for a season entry.</summary>
+    public bool? SonarrAutoUnmonitor { get; init; }
+
+    /// <summary>Whether Sonarr had a recycle bin as revalidation read it, for a season entry.</summary>
+    public bool? RecycleBinConfigured { get; init; }
+
+    /// <summary>
+    ///     How many targeted files Sonarr still reported after the steps; null when there was no post-check or it
+    ///     failed.
+    /// </summary>
+    public int? PostCheckRemainingFileCount { get; init; }
+
+    /// <summary>
+    ///     How many owned files of the season Sonarr reported after the steps that were not planned (imported during
+    ///     the attempt); null when there was no post-check or it failed.
+    /// </summary>
+    public int? PostCheckNewFileCount { get; init; }
+
+    /// <summary>
+    ///     The steps of a season attempt, in order. Empty for every other entry, and for a season attempt that stopped
+    ///     before its write-ahead.
+    /// </summary>
+    public IReadOnlyList<DeletionAuditStep> Steps { get; init; } = [];
 }

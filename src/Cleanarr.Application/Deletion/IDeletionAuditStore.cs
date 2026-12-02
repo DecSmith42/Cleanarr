@@ -19,22 +19,102 @@ public interface IDeletionAuditHistory
 }
 
 /// <summary>
-///     Persists deletion audit entries. Implemented by infrastructure (EF Core/SQLite). Entries are append-only: the
-///     only permitted change is recording the outcome of a pending entry, once.
+///     Persists deletion audit entries. Implemented by infrastructure (EF Core/SQLite). Entries are append-only. The
+///     only permitted changes, each one way and each enforced by a single conditional write, are:
+///     <list type="bullet">
+///         <item>a new entry: Pending with every step Planned (<see cref="AddWithStepsAsync" />), or any entry with no
+///         steps (<see cref="AddAsync" />);</item>
+///         <item>a step from Planned to Sent, which for the first file step also sets the entry's
+///         <see cref="DeletionAuditEntry.DeleteRequestSent" /> from false to true (<see cref="MarkStepSentAsync" />);</item>
+///         <item>a step from Sent to Succeeded, AlreadyAbsent, Failed, or Unknown (<see cref="RecordStepResultAsync" />);</item>
+///         <item>a step from Planned to NotAttempted (<see cref="MarkStepsNotAttemptedAsync" />);</item>
+///         <item>a Pending entry to its outcome, once: Deleted or Failed with no steps (<see cref="CompleteAsync" />);
+///         Deleted, Incomplete, or Failed with steps (<see cref="CompleteStepsAsync" />); or Refused with steps while
+///         no file DELETE was sent (<see cref="CompleteRefusedAsync" />);</item>
+///         <item>a review, once (<see cref="AddReviewAsync" />), which never changes the entry.</item>
+///     </list>
 /// </summary>
 public interface IDeletionAuditStore : IDeletionAuditHistory
 {
-    /// <summary>Saves a new entry, throwing when it cannot be persisted.</summary>
+    /// <summary>Saves a new entry with no steps, throwing when it cannot be persisted.</summary>
     Task AddAsync(DeletionAuditEntry entry, CancellationToken cancellationToken = default);
 
     /// <summary>
-    ///     Records the outcome of a <see cref="DeletionAuditOutcome.Pending" /> entry. Throws when the entry does not
-    ///     exist or already has an outcome.
+    ///     The write-ahead of a multi-step attempt: saves a <see cref="DeletionAuditOutcome.Pending" /> entry with
+    ///     <see cref="DeletionAuditEntry.DeleteRequestSent" /> false and every step
+    ///     <see cref="DeletionStepState.Planned" />, in one transaction. Throws when it cannot be persisted.
+    /// </summary>
+    Task AddWithStepsAsync(DeletionAuditEntry entry, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Moves one step from Planned to Sent while its entry is Pending. For a
+    ///     <see cref="DeletionStepKind.DeleteEpisodeFile" /> step on an entry whose
+    ///     <see cref="DeletionAuditEntry.DeleteRequestSent" /> is still false, the same transaction sets it to true;
+    ///     nothing ever clears it. Throws unless exactly that step changed.
+    /// </summary>
+    Task MarkStepSentAsync(
+        Guid auditId,
+        int position,
+        DateTimeOffset updatedUtc,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Moves one step from Sent to <paramref name="state" />, which must be Succeeded, AlreadyAbsent, Failed, or
+    ///     Unknown. Throws unless exactly that step changed.
+    /// </summary>
+    Task RecordStepResultAsync(
+        Guid auditId,
+        int position,
+        DeletionStepState state,
+        DeletionFailureCategory? failureCategory,
+        DateTimeOffset updatedUtc,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Moves every Planned step at or after <paramref name="fromPosition" /> to NotAttempted, and returns how many
+    ///     changed. Steps in any other state are left alone.
+    /// </summary>
+    Task<int> MarkStepsNotAttemptedAsync(
+        Guid auditId,
+        int fromPosition,
+        DeletionFailureCategory? failureCategory,
+        DateTimeOffset updatedUtc,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Records the outcome of a <see cref="DeletionAuditOutcome.Pending" /> entry with no steps: Deleted or Failed.
+    ///     Throws when the entry does not exist, has steps, or already has an outcome.
     /// </summary>
     Task CompleteAsync(
         Guid id,
         DeletionAuditOutcome outcome,
         DeletionFailureCategory? failureCategory,
+        DateTimeOffset completedUtc,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Records the outcome of a <see cref="DeletionAuditOutcome.Pending" /> entry with steps, Deleted, Incomplete,
+    ///     or Failed, with the post-check counts in the same update. Throws when the entry does not exist, has no
+    ///     steps, or already has an outcome.
+    /// </summary>
+    Task CompleteStepsAsync(
+        Guid id,
+        DeletionAuditOutcome outcome,
+        DeletionFailureCategory? failureCategory,
+        DeletionPostCheck? postCheck,
+        DateTimeOffset completedUtc,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Records a <see cref="DeletionAuditOutcome.Refused" /> outcome for a Pending entry with steps whose
+    ///     <see cref="DeletionAuditEntry.DeleteRequestSent" /> is still false (a step recheck or the duration cap
+    ///     stopped it before any file DELETE), and inserts its one refusal reason, in one transaction. Throws when the
+    ///     entry does not exist, has no steps, already has an outcome, or sent a file DELETE.
+    /// </summary>
+    Task CompleteRefusedAsync(
+        Guid id,
+        DeletionFailureCategory failureCategory,
+        string reason,
         DateTimeOffset completedUtc,
         CancellationToken cancellationToken = default);
 

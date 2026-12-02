@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
 
 namespace Cleanarr.Sonarr;
@@ -6,6 +7,8 @@ namespace Cleanarr.Sonarr;
 public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
 {
     internal const int MaxQueueRecords = 10_000;
+
+    private const string MonitorPath = "api/v3/episode/monitor";
 
     public async Task<IReadOnlyList<SonarrSeries>> GetSeriesAsync(CancellationToken cancellationToken = default)
     {
@@ -174,6 +177,89 @@ public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
         }
     }
 
+    public async Task<SonarrEpisodeFileDeleteResult> DeleteEpisodeFileAsync(
+        int episodeFileId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(episodeFileId);
+
+        var path = $"api/v3/episodefile/{episodeFileId.ToString(CultureInfo.InvariantCulture)}";
+
+        // One request, never retried: the typed client has no retry handler, and nothing here loops.
+        return await SendWriteAsync(async token =>
+                {
+                    using var response = await httpClient
+                        .DeleteAsync(path, token)
+                        .ConfigureAwait(false);
+
+                    // Before the 404 check: a redirect that ends on a 404 page says nothing about the file.
+                    ThrowIfRedirected(response, HttpMethod.Delete, path);
+
+                    if (response.StatusCode == HttpStatusCode.NotFound)
+                        return SonarrEpisodeFileDeleteResult.NotFound;
+
+                    ThrowIfUnsuccessful(response);
+
+                    return SonarrEpisodeFileDeleteResult.Deleted;
+                },
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task SetEpisodesMonitoredAsync(
+        IReadOnlyList<int> episodeIds,
+        bool monitored,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(episodeIds);
+
+        var requested = new HashSet<int>();
+
+        foreach (var id in episodeIds)
+            if (id <= 0 || !requested.Add(id))
+                throw new ArgumentException("Episode IDs must be positive and distinct.", nameof(episodeIds));
+
+        if (requested.Count == 0)
+            throw new ArgumentException("At least one episode ID is required.", nameof(episodeIds));
+
+        var body = new SonarrEpisodesMonitoredRequest
+        {
+            EpisodeIds = episodeIds.ToArray(),
+            Monitored = monitored,
+        };
+
+        var episodes = await SendWriteAsync(async token =>
+                {
+                    using var response = await httpClient
+                        .PutAsJsonAsync(MonitorPath, body, token)
+                        .ConfigureAwait(false);
+
+                    ThrowIfRedirected(response, HttpMethod.Put, MonitorPath);
+                    ThrowIfUnsuccessful(response);
+
+                    return await response
+                        .Content
+                        .ReadFromJsonAsync<List<SonarrMonitoredEpisode?>>(token)
+                        .ConfigureAwait(false);
+                },
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        // The response must confirm the change for exactly the requested episodes: none missing, none extra, none
+        // repeated, and each with the requested flag.
+        if (episodes is null || episodes.Count != requested.Count)
+            throw new InvalidDataException("Sonarr did not confirm the monitoring change.");
+
+        var confirmed = new HashSet<int>();
+
+        foreach (var episode in episodes)
+            if (episode is null ||
+                !requested.Contains(episode.Id) ||
+                !confirmed.Add(episode.Id) ||
+                episode.Monitored != monitored)
+                throw new InvalidDataException("Sonarr did not confirm the monitoring change.");
+    }
+
     public async Task<SonarrSystemStatus> GetSystemStatusAsync(CancellationToken cancellationToken = default)
     {
         using var response = await httpClient.GetAsync("api/v3/system/status",
@@ -188,6 +274,71 @@ public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
             throw new InvalidDataException("The Sonarr system status response is missing required data.");
 
         return status;
+    }
+
+    /// <summary>
+    ///     Fails a write whose answer did not come from the request this client sent. The handler follows redirects, so a
+    ///     303 can turn a DELETE into a GET of a login page that answers 200, and a 307 or 308 can send the write again
+    ///     to another address. Neither answer tells Cleanarr what Sonarr did, so it reads as unreadable, never success.
+    /// </summary>
+    private void ThrowIfRedirected(HttpResponseMessage response, HttpMethod method, string path)
+    {
+        // The handler that follows redirects always attaches the final request; with none attached, nothing was
+        // redirected.
+        if (response.RequestMessage is not { } request)
+            return;
+
+        var expected = httpClient.BaseAddress is { } baseAddress
+            ? new Uri(baseAddress, path)
+            : new Uri(path, UriKind.RelativeOrAbsolute);
+
+        if (request.Method != method || request.RequestUri != expected)
+            throw new InvalidDataException("Sonarr redirected the request, so its outcome is unknown.");
+    }
+
+    private static void ThrowIfUnsuccessful(HttpResponseMessage response)
+    {
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException($"Sonarr returned HTTP status {(int)response.StatusCode}.",
+                null,
+                response.StatusCode);
+    }
+
+    /// <summary>
+    ///     Sends one write request and translates its failures without exposing the URI or response text. An
+    ///     unsuccessful status keeps its <see cref="HttpRequestException.StatusCode" />; a transport failure or timeout
+    ///     has none, because Sonarr may or may not have applied the request. A timeout also carries a
+    ///     <see cref="TimeoutException" /> with no message as its inner exception, so a caller can record it as one.
+    /// </summary>
+    private static async Task<T> SendWriteAsync<T>(
+        Func<CancellationToken, Task<T>> send,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await send(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new HttpRequestException("The Sonarr request failed.", null, exception.StatusCode);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("The Sonarr request was canceled.", cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new HttpRequestException("The Sonarr request timed out.", new TimeoutException());
+        }
+        catch (JsonException)
+        {
+            throw new InvalidDataException("Sonarr returned an invalid response.");
+        }
+        catch (IOException)
+        {
+            throw new InvalidDataException("Sonarr returned an incomplete response.");
+        }
     }
 
     private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)

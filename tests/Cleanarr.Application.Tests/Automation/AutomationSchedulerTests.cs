@@ -356,8 +356,10 @@ public sealed class AutomationSchedulerTests
         release.SetResult();
         await stopping.WaitAsync(Timeout);
 
-        Assert.True(dryRun.IsCompleted);
+        // Stopping returned only after the run recorded its result. The caller's task completes on its own
+        // continuation, which can still be queued at this point on a slow runner, so it is awaited, not inspected.
         Assert.NotEqual(AutomationRunStatus.Running, harness.Runs.SingleRun().Status);
+        await dryRun.WaitAsync(Timeout);
     }
 
     [Fact]

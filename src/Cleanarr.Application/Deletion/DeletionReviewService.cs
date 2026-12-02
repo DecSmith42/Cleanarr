@@ -104,7 +104,7 @@ internal sealed class DeletionReviewService(
                 cancellationToken)
             : null;
 
-        var series = entries.Any(entry => entry.MediaKind == DeletionMediaKind.Series)
+        var series = entries.Any(entry => entry.MediaKind is DeletionMediaKind.Series or DeletionMediaKind.Season)
             ? await TryReadAsync(async () => (await sonarr
                         .GetSeriesAsync(cancellationToken)
                         .ConfigureAwait(false))
@@ -117,7 +117,8 @@ internal sealed class DeletionReviewService(
             hints[entry.Id] = entry.MediaKind switch
             {
                 DeletionMediaKind.Movie => HintForMovie(entry, movies),
-                DeletionMediaKind.Series => HintForSeries(entry, series),
+                // A season entry's hint is about its series record; the page says to check the season's files.
+                DeletionMediaKind.Series or DeletionMediaKind.Season => HintForSeries(entry, series),
                 _ => DeletionReviewHint.CouldNotCheck,
             };
 

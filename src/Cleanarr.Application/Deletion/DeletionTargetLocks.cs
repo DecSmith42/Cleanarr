@@ -17,7 +17,8 @@ internal readonly record struct DeletionTargetKey(DeletionLibrary Library, int M
         mediaKind switch
         {
             DeletionMediaKind.Movie => new(DeletionLibrary.Movies, managerId),
-            DeletionMediaKind.Series => new(DeletionLibrary.Television, managerId),
+            // A season attempt and a whole-series attempt of one series share the key (design README X5).
+            DeletionMediaKind.Series or DeletionMediaKind.Season => new(DeletionLibrary.Television, managerId),
             _ => throw new ArgumentOutOfRangeException(nameof(mediaKind), mediaKind, "Unknown deletion media kind."),
         };
 }

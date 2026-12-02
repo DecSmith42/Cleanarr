@@ -64,6 +64,18 @@ public sealed class DeletionAuditContext
 
     public int? RevalidationPolicyVersion { get; set; }
 
+    /// <summary>The Sonarr season number, for a season attempt.</summary>
+    public int? SeasonNumber { get; set; }
+
+    /// <summary>The confirmed monitoring choice, for a season attempt.</summary>
+    public DeletionMonitoringChoice? MonitoringChoice { get; set; }
+
+    /// <summary>Sonarr's "unmonitor deleted episodes" setting as revalidation read it, for a season attempt.</summary>
+    public bool? SonarrAutoUnmonitor { get; set; }
+
+    /// <summary>Whether Sonarr has a recycle bin as revalidation read it, for a season attempt.</summary>
+    public bool? RecycleBinConfigured { get; set; }
+
     internal DeletionAuditEntry ToEntry(Guid id, DateTimeOffset attemptedUtc, DeletionAuditOutcome outcome) =>
         new()
         {
@@ -80,5 +92,9 @@ public sealed class DeletionAuditContext
             AutomationRunId = AutomationRunId,
             AutomationPolicyVersion = AutomationPolicyVersion,
             Outcome = outcome,
+            SeasonNumber = SeasonNumber,
+            MonitoringChoice = MonitoringChoice,
+            SonarrAutoUnmonitor = SonarrAutoUnmonitor,
+            RecycleBinConfigured = RecycleBinConfigured,
         };
 }
