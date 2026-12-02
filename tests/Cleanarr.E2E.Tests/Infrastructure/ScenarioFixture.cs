@@ -105,3 +105,10 @@ public sealed class AutomationScenarioFixture : ScenarioFixture
     /// <inheritdoc />
     protected override E2EScenario Scenario => E2EScenario.Automation;
 }
+
+/// <summary>Shared host for the volume-mode scenario. Tests that delete or seed runs use isolated hosts.</summary>
+public sealed class MultiVolumeScenarioFixture : ScenarioFixture
+{
+    /// <inheritdoc />
+    protected override E2EScenario Scenario => E2EScenario.MultiVolume;
+}

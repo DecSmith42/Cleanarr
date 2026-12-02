@@ -88,7 +88,8 @@ public static class CleanarrE2EHostFactory
         // Registered before persistence/application DI so their TryAddSingleton<IClock, SystemClock>
         // calls no-op and every layer (scoring, protection, migrations audit stamps) agrees on one
         // "now" for this scenario: fixed at the scenario instant unless a test advances it.
-        builder.Services.AddSingleton<IClock>(new ScenarioClock(definition.UtcNow));
+        var clock = new ScenarioClock(definition.UtcNow);
+        builder.Services.AddSingleton<IClock>(clock);
 
         builder.Services.AddSingleton(definition.RadarrClient);
         builder.Services.AddSingleton(definition.SonarrClient);
@@ -96,8 +97,7 @@ public static class CleanarrE2EHostFactory
         builder.Services.AddSingleton(definition.TautulliClient);
         builder.Services.AddSingleton(definition.TmdbClient);
         builder.Services.AddSingleton(definition.SeerrClient);
-        builder.Services.AddSingleton(definition.StorageMeasurementProvider);
-        builder.Services.AddSingleton(definition.TvStorageMeasurementProvider);
+        RegisterStorage(builder.Services, definition, clock);
 
         builder.Services.AddCleanarrPersistence($"Data Source={tempDbPath}");
         builder.Services.AddCleanarrTelemetry(builder.Configuration, builder.Environment);
@@ -185,6 +185,34 @@ public static class CleanarrE2EHostFactory
 
             throw;
         }
+    }
+
+    /// <summary>
+    ///     Registers the scenario's storage services before <c>AddCleanarrApplication</c>, whose fallbacks are the legacy
+    ///     layout, null single-path providers, and a volume measurement service that fails closed. A legacy scenario
+    ///     registers its two fake single-path providers. A volume-mode scenario registers its layout and fake volume
+    ///     measurement service and no single-path provider, as <c>AddCleanarrStorage</c> does in production.
+    /// </summary>
+    private static void RegisterStorage(IServiceCollection services, ScenarioDefinition definition, IClock clock)
+    {
+        if (definition.StorageLayout is not { IsLegacy: false } layout)
+        {
+            if (definition.StorageVolumeMeasurements is not null)
+                throw new InvalidOperationException(
+                    $"Scenario {definition.Scenario} has a volume measurement service but no volume-mode layout.");
+
+            services.AddSingleton(definition.StorageMeasurementProvider);
+            services.AddSingleton(definition.TvStorageMeasurementProvider);
+
+            return;
+        }
+
+        var measurements = definition.StorageVolumeMeasurements ??
+                           throw new InvalidOperationException(
+                               $"Scenario {definition.Scenario} has a volume-mode layout but no volume measurement service.");
+
+        services.AddSingleton(layout);
+        services.AddSingleton(measurements(clock));
     }
 
     /// <summary>

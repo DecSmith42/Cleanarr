@@ -27,6 +27,19 @@ internal sealed record ScenarioDefinition
     public ITvStorageMeasurementProvider TvStorageMeasurementProvider { get; init; } =
         new FakeTvStorageMeasurementProvider(null);
 
+    /// <summary>
+    ///     The storage layout to register, or null for the legacy single-path layout every scenario but
+    ///     <see cref="E2EScenario.MultiVolume" /> uses. A non-legacy layout is volume mode: the host then registers
+    ///     <see cref="StorageVolumeMeasurements" /> and neither single-path provider, as production does.
+    /// </summary>
+    public Cleanarr.Domain.Storage.StorageLayout? StorageLayout { get; init; }
+
+    /// <summary>
+    ///     Builds the volume measurement service from the host clock; required exactly when <see cref="StorageLayout" />
+    ///     is set.
+    /// </summary>
+    public Func<IClock, IStorageVolumeMeasurementService>? StorageVolumeMeasurements { get; init; }
+
     /// <summary>Seerr is optional, so a scenario that does not set it gets an unconfigured client.</summary>
     public ISeerrClient SeerrClient { get; init; } = new UnconfiguredSeerrClient();
 

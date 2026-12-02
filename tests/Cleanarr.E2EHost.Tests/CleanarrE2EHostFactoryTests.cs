@@ -16,6 +16,7 @@ public sealed class CleanarrE2EHostFactoryTests
     [InlineData(E2EScenario.IntegrationErrors)]
     [InlineData(E2EScenario.Loading)]
     [InlineData(E2EScenario.Automation)]
+    [InlineData(E2EScenario.MultiVolume)]
     public async Task StartAsync_BindsLoopbackAddressAndReportsReady(E2EScenario scenario)
     {
         await using var host = await CleanarrE2EHostFactory.StartAsync(scenario);

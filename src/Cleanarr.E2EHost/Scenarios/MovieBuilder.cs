@@ -19,13 +19,18 @@ internal static class MovieBuilder
         decimal? audienceScore = null,
         int? audienceVotes = 500,
         IReadOnlyList<int>? tags = null,
-        string? imdbId = null)
+        string? imdbId = null,
+        string? folderPath = null)
     {
         var movieFile = hasFile
             ? new RadarrMovieFile
             {
                 MovieId = tmdbId,
                 RelativePath = $"{title}.mkv",
+                // Radarr builds the file path from the movie folder, so a file always sits under it.
+                Path = folderPath is null
+                    ? null
+                    : $"{folderPath}/{tmdbId}.mkv",
                 Size = fileSizeBytes,
                 DateAdded = added ?? digitalRelease ?? DateTimeOffset.UnixEpoch,
             }
@@ -37,6 +42,7 @@ internal static class MovieBuilder
             TmdbId = tmdbId,
             ImdbId = imdbId,
             Title = title,
+            Path = folderPath,
             SortTitle = title,
             CleanTitle = title,
             Year = year,

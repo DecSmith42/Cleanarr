@@ -33,6 +33,7 @@ internal static class ScenarioCatalog
             E2EScenario.IntegrationErrors => CreateIntegrationErrors(),
             E2EScenario.Loading => CreateLoading(),
             E2EScenario.Automation => CreateAutomation(),
+            E2EScenario.MultiVolume => MultiVolumeScenario.Create(FixedUtcNow),
             _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, "Unknown E2E scenario."),
         });
 
@@ -441,7 +442,7 @@ internal static class ScenarioCatalog
         MovieBuilder.Create(AutomationRefusedTmdbId, "Copperline Drift", 2017, true, 8_000_000_000, released, added,
             55m, audienceScore: 5.6m);
 
-    private static (List<TautulliHistoryRecord> History, Dictionary<int, TautulliMovieMetadata> MetadataByRatingKey)
+    internal static (List<TautulliHistoryRecord> History, Dictionary<int, TautulliMovieMetadata> MetadataByRatingKey)
         BuildWatchFixtures(
             params (RadarrMovie Movie, int RatingKey, int Plays, int Viewers, DateTimeOffset? LastWatchedUtc)[] entries)
     {
@@ -462,7 +463,7 @@ internal static class ScenarioCatalog
         return (history, metadataByRatingKey);
     }
 
-    private static (Dictionary<int, TmdbMovieCredits> Credits, Dictionary<int, TmdbMovieDetails> Details)
+    internal static (Dictionary<int, TmdbMovieCredits> Credits, Dictionary<int, TmdbMovieDetails> Details)
         BuildTmdbFixtures(IReadOnlyList<RadarrMovie> movies)
     {
         var credits = new Dictionary<int, TmdbMovieCredits>();
