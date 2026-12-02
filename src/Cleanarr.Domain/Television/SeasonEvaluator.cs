@@ -12,6 +12,9 @@ public static class SeasonFindingCodes
     public const string AdditionUnknown = "season-addition-unknown";
     public const string WatchUnavailable = "season-watch-unavailable";
 
+    /// <summary>An active Season rule matches this season's series TVDb ID and season number exactly.</summary>
+    public const string ProtectedSeason = "protected-season";
+
     public const string SpecialsProtected = "season-specials-protected";
     public const string AiringGrace = "season-airing-grace";
     public const string AdditionGrace = "season-addition-grace";
@@ -44,11 +47,12 @@ public static class SeasonInheritance
 
     /// <summary>
     ///     Raw series protection codes not copied. <c>series-has-protected-season</c> is replaced by the season's own
-    ///     exact Season-rule match; nothing produces it until the Season protection kind exists (design 06 PR 3).
+    ///     exact Season-rule match (<see cref="SeasonFindingCodes.ProtectedSeason" />), so protecting one season never
+    ///     protects the others.
     /// </summary>
     public static IReadOnlyList<string> ExcludedProtectionCodes { get; } =
     [
-        "series-has-protected-season",
+        SeriesFindingCodes.SeriesHasProtectedSeason,
     ];
 
     /// <summary>The series eligibility findings a season inherits, unprefixed.</summary>
@@ -133,17 +137,25 @@ public sealed class SeasonEligibilityEvaluator
 public sealed class SeasonProtectionEvaluator
 {
     /// <summary>
-    ///     The series' protection findings, minus the exclusions and prefixed <c>series-</c>, then the season vetoes.
+    ///     The series' protection findings, minus the exclusions and prefixed <c>series-</c>, then the season vetoes,
+    ///     including an exact match of an active Season rule in <paramref name="rules" />.
     /// </summary>
     public IReadOnlyList<SeriesFinding> Evaluate(
         SeasonScoringInput input,
         SeriesEvaluation series,
         SeriesPolicy policy,
+        IReadOnlyList<SeriesProtectionRule> rules,
         DateTimeOffset now)
     {
+        ArgumentNullException.ThrowIfNull(rules);
+
         var findings = SeasonInheritance
             .Protection(series.ProtectionFindings)
             .ToList();
+
+        findings.AddRange(rules
+            .Where(rule => Matches(rule, input.Key))
+            .Select(rule => new SeriesFinding(SeasonFindingCodes.ProtectedSeason, rule.Label)));
 
         if (input.Key.SeasonNumber == 0 && policy.Season.ProtectSpecialsFromSeasonCleanup)
             findings.Add(new(SeasonFindingCodes.SpecialsProtected,
@@ -160,6 +172,17 @@ public sealed class SeasonProtectionEvaluator
             .Distinct()
             .ToArray();
     }
+
+    /// <summary>
+    ///     Whether a Season rule protects exactly this season: the same series TVDb ID and season number. A season with
+    ///     no series TVDb ID matches no rule, and is never a candidate anyway. A Season rule with no season number, which
+    ///     validation never saves, protects every season of its series rather than none.
+    /// </summary>
+    public static bool Matches(SeriesProtectionRule rule, SeasonKey key) =>
+        rule.Kind == SeriesProtectionKind.Season &&
+        key.SeriesTvdbId is > 0 &&
+        rule.ExternalId == key.SeriesTvdbId &&
+        (rule.SeasonNumber is null || rule.SeasonNumber == key.SeasonNumber);
 }
 
 public interface ISeasonScoringRule
@@ -344,11 +367,13 @@ public sealed class SeasonEvaluator
         SeasonScoringInput input,
         SeriesEvaluation series,
         SeriesPolicy policy,
+        IReadOnlyList<SeriesProtectionRule> rules,
         DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(series);
         ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(rules);
         policy.Validate();
 
         if (!ReferenceEquals(series.Input, input.Series) ||
@@ -389,7 +414,7 @@ public sealed class SeasonEvaluator
             PolicyVersion = policy.PolicyVersion,
             EvaluatedUtc = now,
             EligibilityFindings = new SeasonEligibilityEvaluator().Evaluate(input, series, now),
-            ProtectionFindings = new SeasonProtectionEvaluator().Evaluate(input, series, policy, now),
+            ProtectionFindings = new SeasonProtectionEvaluator().Evaluate(input, series, policy, rules, now),
             ScoringFindings = scoringFindings,
             Contributions = contributions,
             TotalScore = scoringFindings.Count == 0

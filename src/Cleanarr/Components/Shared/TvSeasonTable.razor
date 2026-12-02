@@ -1,7 +1,8 @@
 @using Cleanarr.Application.Television
 @using Cleanarr.Domain.Television
-@* The read-only Seasons table in a /ranking/tv series' details (design 06 section 10.1). Seasons cannot be deleted or
-   previewed. Season scores are comparable only with other season scores, never with series scores. *@
+@* The Seasons table in a /ranking/tv series' details (design 06 section 10.1). Seasons cannot be deleted; the season
+   preview ranks them on the page, and a season can be protected. Season scores are comparable only with other season
+   scores, never with series scores. *@
 <MudText Typo="Typo.subtitle2" Class="mt-3">Seasons</MudText>
 @if (!RunRankedSeasons)
 {
@@ -39,6 +40,10 @@ else
             <th>Plays</th>
             <th>Distinct viewers</th>
             <th>Last watched</th>
+            @if (ShowSeasonRanks)
+            {
+                <th>Recommended</th>
+            }
         </tr>
         </thead>
         <tbody>
@@ -73,11 +78,34 @@ else
                             ? "No plays in lookback"
                             : "Unknown")
                 </td>
+                @if (ShowSeasonRanks)
+                {
+                    <td data-testid="tv-season-rank">
+                        @(SeasonRanks?.TryGetValue(season.SeasonNumber, out var rank) == true
+                            ? $"#{rank}"
+                            : "No")
+                    </td>
+                }
             </tr>
             @if (expanded)
             {
                 <tr data-testid="tv-season-row-details">
-                    <td colspan="8">
+                    <td colspan="@(ShowSeasonRanks ? 9 : 8)">
+                        @if (OnProtect.HasDelegate && season.SeriesTvdbId is > 0)
+                        {
+                            var isProtected = IsProtected?.Invoke(season) == true;
+
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" Class="mb-1"
+                                       StartIcon="@Icons.Material.Filled.Shield"
+                                       Disabled="@(Protecting || isProtected)"
+                                       OnClick="@(() => OnProtect.InvokeAsync(season))"
+                                       aria-label="@($"Protect {Label(season)}")"
+                                       data-testid="protect-ranking-season">
+                                @(isProtected
+                                    ? "Season protected"
+                                    : "Protect season")
+                            </MudButton>
+                        }
                         <MudText Typo="Typo.body2">
                             @season.StoredFileCount season-owned files covering @OwnedEpisodeCount(season) of
                             @season.Episodes.Count episodes; @season.StoredEpisodeCount have a file, shared files
@@ -137,6 +165,26 @@ else
     /// <summary>Whether the snapshot run ranked seasons at all, that is, season candidates were on.</summary>
     [Parameter]
     public bool RunRankedSeasons { get; set; }
+
+    /// <summary>Whether to show the season preview's ranks: the page's preview toggle is on "Seasons".</summary>
+    [Parameter]
+    public bool ShowSeasonRanks { get; set; }
+
+    /// <summary>The season preview's rank of each selected season of this series, keyed by season number.</summary>
+    [Parameter]
+    public IReadOnlyDictionary<int, int>? SeasonRanks { get; set; }
+
+    /// <summary>Saves a Season rule for the season. No button is shown without it, or for a series with no TVDb ID.</summary>
+    [Parameter]
+    public EventCallback<TvSeasonRankingItem> OnProtect { get; set; }
+
+    /// <summary>Whether an active Season rule already protects the season.</summary>
+    [Parameter]
+    public Func<TvSeasonRankingItem, bool>? IsProtected { get; set; }
+
+    /// <summary>Whether a protection is being saved, which disables the button.</summary>
+    [Parameter]
+    public bool Protecting { get; set; }
 
     private TvFinding? NumberingFinding =>
         Seasons

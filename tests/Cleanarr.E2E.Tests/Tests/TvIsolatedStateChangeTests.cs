@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using Cleanarr.Application.Deletion;
 using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Settings;
 using Cleanarr.Application.Television;
@@ -727,6 +728,250 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
         await Expect(latestRun)
             .ToContainTextAsync("Completed");
     }
+
+    /// <summary>
+    ///     Design 06 D17: a deletion attempt with no recorded outcome excludes its series from both previews, which say
+    ///     how many were excluded, and the series row says why. Nothing is withheld and no request reaches Sonarr.
+    /// </summary>
+    [Fact]
+    public Task TvPreviews_ExcludeASeriesWhoseDeletionAttemptHasNoOutcome() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                var first = (await GetRecommendationsAsync(host))[0];
+
+                await using (var scope = host.Services.CreateAsyncScope())
+                {
+                    var clock = scope.ServiceProvider.GetRequiredService<Cleanarr.Domain.Time.IClock>();
+
+                    await scope
+                        .ServiceProvider
+                        .GetRequiredService<IDeletionAuditStore>()
+                        .AddAsync(new()
+                        {
+                            Id = Guid.NewGuid(),
+                            MediaKind = DeletionMediaKind.Series,
+                            ManagerId = first.SonarrId,
+                            TvdbId = first.TvdbId,
+                            Trigger = DeletionTrigger.SingleRow,
+                            AttemptedUtc = clock.UtcNow.AddDays(-30),
+                            Outcome = DeletionAuditOutcome.Pending,
+                            DeleteRequestSent = true,
+                        });
+                }
+
+                Assert.DoesNotContain(await GetRecommendationsAsync(host), item => item.SonarrId == first.SonarrId);
+
+                await session.GotoAsync(AppRoutes.TvRanking);
+
+                await Expect(page
+                        .GetByTestId("tv-ranking-recommendation")
+                        .GetByTestId("tv-preview-excluded-pending"))
+                    .ToContainTextAsync("1 series has a deletion attempt with no recorded outcome; check them on /deletions.");
+
+                var row = page
+                    .GetByTestId("tv-ranking-snapshot-table")
+                    .Locator("tr")
+                    .Filter(new()
+                    {
+                        Has = page.Locator($"[aria-controls=\"tv-series-details-{first.SonarrId}\"]"),
+                    });
+
+                await Expect(row.GetByTestId("tv-series-changed"))
+                    .ToHaveTextAsync("A deletion attempt has no recorded outcome; check /deletions.");
+
+                await Expect(Ui.CellsFor(row, "Recommended"))
+                    .ToHaveTextAsync("No");
+
+                await page
+                    .GetByTestId("tv-preview-toggle-seasons")
+                    .ClickAsync();
+
+                await Expect(page
+                        .GetByTestId("tv-season-recommendation")
+                        .GetByTestId("tv-preview-excluded-pending"))
+                    .ToBeVisibleAsync();
+
+                var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
+                Assert.Empty(sonarr.DeletedSeriesIds);
+            });
+
+    /// <summary>
+    ///     After a whole-series deletion the page reloads, so the season preview no longer counts the deleted series'
+    ///     seasons and matches what the service now recommends.
+    /// </summary>
+    [Fact]
+    public Task TvSeriesDeletion_RecalculatesTheSeasonPreviewWithoutTheDeletedSeries() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                page.Dialog += async (_, dialog) => await dialog.AcceptAsync();
+
+                int target;
+
+                await using (var scope = host.Services.CreateAsyncScope())
+                {
+                    var before = await scope
+                        .ServiceProvider
+                        .GetRequiredService<ITvRankingQueryService>()
+                        .GetOverviewAsync();
+
+                    Assert.True(before.SeasonRecommendations.IsAvailable, before.SeasonRecommendations.UnavailableReason);
+                    target = before.SeasonRecommendations.Items[0].SonarrId;
+                }
+
+                var row = page
+                    .GetByTestId("tv-ranking-snapshot-table")
+                    .Locator("tr")
+                    .Filter(new()
+                    {
+                        Has = page.Locator($"[aria-controls=\"tv-series-details-{target}\"]"),
+                    });
+
+                await row
+                    .GetByTestId("delete-ranking-series")
+                    .ClickAsync();
+
+                await Expect(row)
+                    .ToHaveCountAsync(0);
+
+                TvSeasonStorageRecommendation after;
+
+                await using (var scope = host.Services.CreateAsyncScope())
+                {
+                    after = (await scope
+                            .ServiceProvider
+                            .GetRequiredService<ITvRankingQueryService>()
+                            .GetOverviewAsync(new HashSet<int> { target }))
+                        .SeasonRecommendations;
+                }
+
+                Assert.DoesNotContain(after.Items, season => season.SonarrId == target);
+
+                await page
+                    .GetByTestId("tv-preview-toggle-seasons")
+                    .ClickAsync();
+
+                await Expect(page.GetByTestId("tv-season-recommendation-count"))
+                    .ToContainTextAsync($"{after.Items.Count} selected season(s).");
+            });
+
+    /// <summary>
+    ///     A DELETE that fails after it was sent may still have reached Sonarr, so the page reloads after it too, and both
+    ///     previews then exclude the series (design 06 D17) and its row says why.
+    /// </summary>
+    [Fact]
+    public Task TvSeriesDeletion_AFailedSentDeleteStillRefreshesThePreviews() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                page.Dialog += async (_, dialog) => await dialog.AcceptAsync();
+
+                var first = (await GetRecommendationsAsync(host))[0];
+                var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
+                sonarr.DeleteException = new TimeoutException("Synthetic timeout after the request was sent.");
+
+                var row = page
+                    .GetByTestId("tv-ranking-snapshot-table")
+                    .Locator("tr")
+                    .Filter(new()
+                    {
+                        Has = page.Locator($"[aria-controls=\"tv-series-details-{first.SonarrId}\"]"),
+                    });
+
+                await Expect(Ui.CellsFor(row, "Recommended"))
+                    .ToHaveTextAsync("#1");
+
+                await row
+                    .GetByTestId("delete-ranking-series")
+                    .ClickAsync();
+
+                await Expect(row.GetByTestId("tv-series-changed"))
+                    .ToHaveTextAsync("Changed by a deletion since this ranking; sizes are out of date.");
+
+                await Expect(Ui.CellsFor(row, "Recommended"))
+                    .ToHaveTextAsync("No");
+
+                await Expect(page
+                        .GetByTestId("tv-ranking-recommendation")
+                        .GetByTestId("tv-preview-excluded-changed"))
+                    .ToBeVisibleAsync();
+
+                Assert.Empty(sonarr.DeletedSeriesIds);
+            });
+
+    /// <summary>
+    ///     Design 06 section 6.3: "Protect season" saves a Season rule for that season only, and a rule saved after the
+    ///     ranking withholds both previews until TV ranking runs again.
+    /// </summary>
+    [Fact]
+    public Task TvSeasonProtection_SavesASeasonRuleAndWithholdsBothPreviews() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                var details = await ExpandSeriesAsync(page, 100_001);
+                var season = details.Locator("[data-testid=\"tv-season-row\"][data-season=\"1\"]");
+
+                await season
+                    .GetByTestId("tv-season-row-toggle")
+                    .ClickAsync();
+
+                var protect = details.GetByTestId("protect-ranking-season");
+
+                await Expect(protect)
+                    .ToHaveTextAsync("Protect season");
+
+                // The host clock is frozen at the ranking's instant, and a rule saved at that instant does not postdate it.
+                Assert
+                    .IsType<ScenarioClock>(host.Services.GetRequiredService<Cleanarr.Domain.Time.IClock>())
+                    .Advance(TimeSpan.FromMinutes(1));
+
+                await protect.ClickAsync();
+
+                await Expect(protect)
+                    .ToHaveTextAsync("Season protected");
+
+                await Expect(protect)
+                    .ToBeDisabledAsync();
+
+                await Expect(page.GetByTestId("tv-ranking-recommendation"))
+                    .ToContainTextAsync("TV protections changed");
+
+                await page
+                    .GetByTestId("tv-preview-toggle-seasons")
+                    .ClickAsync();
+
+                await Expect(page.GetByTestId("tv-season-recommendation-unavailable"))
+                    .ToContainTextAsync("TV protections changed");
+
+                await using var scope = host.Services.CreateAsyncScope();
+
+                var rule = Assert.Single(await scope
+                        .ServiceProvider
+                        .GetRequiredService<ITvRankingSettingsService>()
+                        .GetActiveProtectionRulesAsync(),
+                    r => r.Kind == TvProtectionKind.Season);
+
+                Assert.Equal(1, rule.SeasonNumber);
+                Assert.Contains("season 1", rule.DisplayLabel, StringComparison.Ordinal);
+
+                await session.GotoAsync(AppRoutes.TvRankingSettings);
+
+                await Expect(page.GetByTestId("tv-protection-rules-table"))
+                    .ToContainTextAsync("season 1");
+            });
 
     private static async Task<ILocator> ExpandSeriesAsync(IPage page, int sonarrId)
     {

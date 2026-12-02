@@ -25,6 +25,12 @@ public static class SeriesFindingCodes
     public const string LatestAdditionGrace = "latest-addition-grace";
     public const string RecentlyRequested = "recently-requested";
 
+    /// <summary>
+    ///     A Season rule matches one of the series' seasons. Seasons never inherit it: each is vetoed only by its own
+    ///     exact Season-rule match (<see cref="SeasonFindingCodes.ProtectedSeason" />).
+    /// </summary>
+    public const string SeriesHasProtectedSeason = "series-has-protected-season";
+
     /// <summary>Every eligibility code <see cref="SeriesEvaluator" /> and its eligibility evaluator can produce.</summary>
     public static IReadOnlyList<string> Eligibility { get; } =
     [
@@ -54,7 +60,12 @@ public static class SeriesFindingCodes
             .Select(ProtectedBy),
     ];
 
-    /// <summary>The finding code for a match of an explicit protection rule of the given kind.</summary>
+    /// <summary>
+    ///     The series finding code for a match of an explicit protection rule of the given kind. A Season rule gives
+    ///     <see cref="SeriesHasProtectedSeason" />, never <c>protected-season</c>, which is the season's own finding.
+    /// </summary>
     public static string ProtectedBy(SeriesProtectionKind kind) =>
-        $"protected-{kind.ToString().ToLowerInvariant()}";
+        kind == SeriesProtectionKind.Season
+            ? SeriesHasProtectedSeason
+            : $"protected-{kind.ToString().ToLowerInvariant()}";
 }

@@ -80,7 +80,7 @@ public sealed class SeasonEvaluatorTests
         var seasonInput = SeasonsOf(input, findings, withWatch)
             .Single(s => s.Key.SeasonNumber == season);
 
-        return new SeasonEvaluator().Evaluate(seasonInput, series, policy, Now);
+        return new SeasonEvaluator().Evaluate(seasonInput, series, policy, [], Now);
     }
 
     /// <summary>A series evaluation with exactly the given findings, built directly so any code can be injected.</summary>
@@ -514,7 +514,7 @@ public sealed class SeasonEvaluatorTests
 
         foreach (var season in SeasonsOf(input))
         {
-            var result = new SeasonEvaluator().Evaluate(season, series, policy, Now);
+            var result = new SeasonEvaluator().Evaluate(season, series, policy, [], Now);
 
             if (excluded)
             {
@@ -597,11 +597,11 @@ public sealed class SeasonEvaluatorTests
         var series = FakeSeriesEvaluation(input, policy, [new(code, "raw series finding")]);
         var seasons = SeasonsOf(input);
 
-        var broken = new SeasonEvaluator().Evaluate(seasons.Single(s => s.Key.SeasonNumber == 2), series, policy, Now);
+        var broken = new SeasonEvaluator().Evaluate(seasons.Single(s => s.Key.SeasonNumber == 2), series, policy, [], Now);
         Assert.Contains(seasonCode, Codes(broken.EligibilityFindings));
         Assert.DoesNotContain(code, Codes(broken.EligibilityFindings));
 
-        var clean = new SeasonEvaluator().Evaluate(seasons.Single(s => s.Key.SeasonNumber == 1), series, policy, Now);
+        var clean = new SeasonEvaluator().Evaluate(seasons.Single(s => s.Key.SeasonNumber == 1), series, policy, [], Now);
         Assert.DoesNotContain(seasonCode, Codes(clean.EligibilityFindings));
         Assert.DoesNotContain(code, Codes(clean.EligibilityFindings));
         Assert.True(clean.IsEligible);
@@ -619,7 +619,7 @@ public sealed class SeasonEvaluatorTests
 
         foreach (var season in SeasonsOf(input))
         {
-            var result = new SeasonEvaluator().Evaluate(season, series, policy, Now);
+            var result = new SeasonEvaluator().Evaluate(season, series, policy, [], Now);
 
             if (excluded)
             {
@@ -709,6 +709,7 @@ public sealed class SeasonEvaluatorTests
                 new(Guid.NewGuid(), SeriesProtectionKind.Person, 8, SeriesCreditRole.Cast, "Person"),
                 new(Guid.NewGuid(), SeriesProtectionKind.Company, 9, null, "Company"),
                 new(Guid.NewGuid(), SeriesProtectionKind.SonarrTag, 7, null, "Tag"),
+                new(Guid.NewGuid(), SeriesProtectionKind.Season, 100, null, "Season", 1),
             ]),
         ];
     }
@@ -752,7 +753,7 @@ public sealed class SeasonEvaluatorTests
 
             foreach (var season in SeasonsOf(input))
             {
-                var result = new SeasonEvaluator().Evaluate(season, series, policy, Now);
+                var result = new SeasonEvaluator().Evaluate(season, series, policy, [], Now);
 
                 // Every non-excluded series eligibility finding is present in the season, unchanged.
                 foreach (var finding in series.EligibilityFindings)
@@ -762,11 +763,14 @@ public sealed class SeasonEvaluatorTests
                         Assert.DoesNotContain(result.EligibilityFindings, f => f.Code == finding.Code);
 
                 foreach (var finding in series.ProtectionFindings)
-                    Assert.Contains(finding with
-                        {
-                            Code = $"series-{finding.Code}",
-                        },
-                        result.ProtectionFindings);
+                    if (!SeasonInheritance.ExcludedProtectionCodes.Contains(finding.Code))
+                        Assert.Contains(finding with
+                            {
+                                Code = $"series-{finding.Code}",
+                            },
+                            result.ProtectionFindings);
+                    else
+                        Assert.DoesNotContain(result.ProtectionFindings, f => f.Code.EndsWith(finding.Code, StringComparison.Ordinal));
             }
         }
     }
@@ -1094,7 +1098,7 @@ public sealed class SeasonEvaluatorTests
             Watch = InconsistentWatch(name),
         };
 
-        var result = new SeasonEvaluator().Evaluate(season, series, policy, Now);
+        var result = new SeasonEvaluator().Evaluate(season, series, policy, [], Now);
 
         foreach (var id in WatchRuleIds)
             Assert.Contains(result.ScoringFindings, f => f.Code == $"scoring-{id}");
@@ -1118,7 +1122,7 @@ public sealed class SeasonEvaluatorTests
             Watch = new(4, 2, Now.AddDays(-30), Now.AddDays(-365), Now.AddDays(-1)),
         };
 
-        var result = new SeasonEvaluator().Evaluate(season, series, policy, Now);
+        var result = new SeasonEvaluator().Evaluate(season, series, policy, [], Now);
 
         Assert.Empty(result.ScoringFindings);
         Assert.NotNull(result.TotalScore);
@@ -1159,7 +1163,7 @@ public sealed class SeasonEvaluatorTests
             Watch = new(10, 2, Now.AddDays(-10), Now.AddDays(-365), Now),
         };
 
-        var result = new SeasonEvaluator().Evaluate(season, series, policy, Now);
+        var result = new SeasonEvaluator().Evaluate(season, series, policy, [], Now);
 
         Assert.Equal([
                 SeasonRuleIds.EpisodePlays,
@@ -1414,6 +1418,7 @@ public sealed class SeasonEvaluatorTests
             {
                 Season = season,
             },
+            [],
             Now));
     }
 
@@ -1434,7 +1439,7 @@ public sealed class SeasonEvaluatorTests
         var evaluator = new SeasonEvaluator();
 
         // Sanity: the matching call succeeds.
-        Assert.NotNull(evaluator.Evaluate(season, series, policy, Now));
+        Assert.NotNull(evaluator.Evaluate(season, series, policy, [], Now));
 
         var other = BaseSeries() with
         {
@@ -1443,7 +1448,7 @@ public sealed class SeasonEvaluatorTests
 
         var otherEvaluation = new SeriesEvaluator().Evaluate(other, policy, [], Now);
 
-        var wrongSeries = Assert.Throws<ArgumentException>(() => evaluator.Evaluate(season, otherEvaluation, policy, Now));
+        var wrongSeries = Assert.Throws<ArgumentException>(() => evaluator.Evaluate(season, otherEvaluation, policy, [], Now));
         Assert.Equal("series", wrongSeries.ParamName);
 
         // An equal-valued copy is still another object: a season is bound to the evaluation it was built beside.
@@ -1455,7 +1460,7 @@ public sealed class SeasonEvaluatorTests
             [],
             Now);
 
-        Assert.Throws<ArgumentException>(() => evaluator.Evaluate(season, copyEvaluation, policy, Now));
+        Assert.Throws<ArgumentException>(() => evaluator.Evaluate(season, copyEvaluation, policy, [], Now));
 
         Assert.Throws<ArgumentException>(() => evaluator.Evaluate(season,
             series,
@@ -1463,9 +1468,10 @@ public sealed class SeasonEvaluatorTests
             {
                 PolicyVersion = policy.PolicyVersion + 1,
             },
+            [],
             Now));
 
-        Assert.Throws<ArgumentException>(() => evaluator.Evaluate(season, series, policy, Now.AddMinutes(1)));
+        Assert.Throws<ArgumentException>(() => evaluator.Evaluate(season, series, policy, [], Now.AddMinutes(1)));
     }
 
     [Fact]
@@ -1477,9 +1483,9 @@ public sealed class SeasonEvaluatorTests
         var season = SeasonsOf(input)[0];
         var evaluator = new SeasonEvaluator();
 
-        Assert.Throws<ArgumentNullException>(() => evaluator.Evaluate(null!, series, policy, Now));
-        Assert.Throws<ArgumentNullException>(() => evaluator.Evaluate(season, null!, policy, Now));
-        Assert.Throws<ArgumentNullException>(() => evaluator.Evaluate(season, series, null!, Now));
+        Assert.Throws<ArgumentNullException>(() => evaluator.Evaluate(null!, series, policy, [], Now));
+        Assert.Throws<ArgumentNullException>(() => evaluator.Evaluate(season, null!, policy, [], Now));
+        Assert.Throws<ArgumentNullException>(() => evaluator.Evaluate(season, series, null!, [], Now));
     }
 
     [Fact]
@@ -1521,7 +1527,7 @@ public sealed class SeasonEvaluatorTests
                     [])
                 .Single(s => s.Key.SeasonNumber == 2);
 
-            return new SeasonEvaluator().Evaluate(season, series, policy, Now);
+            return new SeasonEvaluator().Evaluate(season, series, policy, [], Now);
         }
 
         var first = Run();

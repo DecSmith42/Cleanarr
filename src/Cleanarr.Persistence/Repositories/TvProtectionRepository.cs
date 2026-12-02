@@ -56,6 +56,7 @@ public sealed class TvProtectionRepository(IDbContextFactory<CleanarrDbContext> 
         entity.Kind = rule.Kind.ToString();
         entity.ExternalId = rule.ExternalId;
         entity.Role = rule.Role?.ToString();
+        entity.SeasonNumber = rule.SeasonNumber;
         entity.DisplayLabel = rule.DisplayLabel;
         entity.IsActive = rule.IsActive;
         entity.UpdatedUtc = clock.UtcNow;
@@ -98,6 +99,7 @@ public sealed class TvProtectionRepository(IDbContextFactory<CleanarrDbContext> 
             Role = entity.Role is null
                 ? null
                 : Enum.Parse<TvCreditRole>(entity.Role),
+            SeasonNumber = entity.SeasonNumber,
             DisplayLabel = entity.DisplayLabel,
             IsActive = entity.IsActive,
             CreatedUtc = entity.CreatedUtc,

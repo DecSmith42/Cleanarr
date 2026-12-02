@@ -214,6 +214,53 @@ public sealed class SonarrSeriesManagementServiceTests
         Assert.Contains($"protected-{kind.ToString().ToLowerInvariant()}", exception.Message);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task DeleteSeriesAsync_WhenASeasonRuleProtectsAnySeasonOfTheSeries_Refuses(int seasonNumber)
+    {
+        var harness = new Harness();
+        harness.Sonarr.Series = [Series()];
+
+        harness.Stores.Protections.Add(new()
+        {
+            Id = Guid.NewGuid(),
+            Kind = TvProtectionKind.Season,
+            ExternalId = 101,
+            SeasonNumber = seasonNumber,
+            DisplayLabel = "Synthetic season rule",
+            IsActive = true,
+        });
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains("series-has-protected-season", exception.Message);
+        Assert.Contains("A protected season blocks whole-series deletion", exception.Message);
+    }
+
+    [Fact]
+    public async Task DeleteSeriesAsync_WhenASeasonRuleNamesAnotherSeries_Deletes()
+    {
+        var harness = new Harness();
+        harness.Sonarr.Series = [Series()];
+
+        harness.Stores.Protections.Add(new()
+        {
+            Id = Guid.NewGuid(),
+            Kind = TvProtectionKind.Season,
+            ExternalId = 999,
+            SeasonNumber = 1,
+            DisplayLabel = "Synthetic season rule",
+            IsActive = true,
+        });
+
+        await harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow);
+
+        Assert.Equal(7, harness.Sonarr.DeletedSeriesId);
+    }
+
     [Fact]
     public async Task DeleteSeriesAsync_WhenAnEpisodeAiredRecently_Refuses()
     {

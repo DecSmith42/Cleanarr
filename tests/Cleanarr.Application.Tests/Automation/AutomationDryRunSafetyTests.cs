@@ -661,6 +661,13 @@ public sealed class AutomationDryRunSafetyTests
             StorageVolumeMeasurementSet? measurements,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException("Automation uses the legacy overload only.");
+
+        public Task<TvSeasonStorageRecommendation> RecommendSeasonsAsync(
+            IReadOnlyList<TvSeasonRankingItem> seasons,
+            IReadOnlyList<TvRankingItem> snapshots,
+            TvPolicySettings policy,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException("Automation never reads the season preview.");
     }
 
     private sealed class FakeMovieRecommendations : IStorageRecommendationWorkflow

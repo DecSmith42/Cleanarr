@@ -1,7 +1,7 @@
 # Design: per-season TV cleanup (and when to go per-episode)
 
-Status: in progress. PRs 1 and 2 (section 15) are implemented: read-only season source data and preview-only season
-ranking. PRs 3-5 are not. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 6,
+Status: in progress. PRs 1-3 (section 15) are implemented: read-only season source data, preview-only season
+ranking, and season protections with the season preview. PRs 4 and 5 are not. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 6,
 "Per-season and per-episode TV cleanup". It covers season-level candidates in full. Episode-level candidates are out of
 scope, and [section 14](#14-episode-level-candidates-what-would-trigger-them) says what evidence would justify them.
 
@@ -1168,6 +1168,28 @@ Tests:
 - An attempt with `AttemptedUtc` before the run's start and `CompletedUtc` after it excludes; one completed before the
   run's start does not; a `Pending` row excludes whatever its age; a `Busy` refusal does not.
 - Volume mode withholds the season preview, and a changed series is excluded from every per-volume TV group.
+
+As shipped in PR 3:
+
+- **Order.** Design 07 PR 4 landed first, so this PR applied 06-D17 to its per-volume TV branch too (section 9):
+  excluded series are removed before grouping, never listed as unallocated, and counted per group on
+  `TvVolumeGroupRecommendation` through their allocation. The season preview is withheld in volume mode with
+  `StorageVolumeMode.SeasonPreviewUnavailableReason` before anything is measured. The ranking pages do not render
+  per-volume groups yet (design 07 PR 5), so in volume mode the page shows the counts once, for the page, and the
+  per-group counts wait for that PR; the series rows say why a series was excluded in both modes.
+- **Review rows.** Design 08 PR 2 had landed, so `GetSentSinceAsync` owns the reviewed-Pending rule: a reviewed Pending
+  entry stops counting as Pending and counts as completed at its review time, so it excludes until the next TV run
+  that starts after the review rather than stopping at once. That can only remove candidates.
+- **Kinds.** There is no `Season` media kind before PR 4, so the exclusion reads
+  `DeletionAttemptResolution.KindsFor(Television)`; PR 4 extends that set and the exclusion covers season attempts
+  with no change here.
+- **Failure.** A failed audit-trail read withholds the preview (`DeletionHistoryUnavailableReason`) rather than
+  skipping the exclusion, and does not fail the ranking run. `DeletionChanges.Classify` states the rule once for the
+  repository and the test doubles.
+- **Tie.** "After the run's start" includes an attempt that completed at exactly the run start.
+- **Season rule without a season number.** Validation requires one, but such a row would protect every season of its
+  series rather than none.
+- **Migration.** `AddSeasonProtections` adds the nullable `TvProtections.SeasonNumber` and adds it to the lookup index.
 
 ### PR 4: Audit and Sonarr write foundation (no UI trigger)
 

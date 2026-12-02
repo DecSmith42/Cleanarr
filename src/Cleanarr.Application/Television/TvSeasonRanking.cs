@@ -15,6 +15,7 @@ public static class TvSeasonRanking
         IReadOnlyList<SeriesEvaluation> series,
         IReadOnlyDictionary<int, TvSeasonWatch> seasonWatch,
         SeriesPolicy policy,
+        IReadOnlyList<SeriesProtectionRule> rules,
         DateTimeOffset now,
         Action<int, int>? progress = null,
         CancellationToken cancellationToken = default)
@@ -22,6 +23,7 @@ public static class TvSeasonRanking
         ArgumentNullException.ThrowIfNull(series);
         ArgumentNullException.ThrowIfNull(seasonWatch);
         ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(rules);
 
         var evaluator = new SeasonEvaluator();
         List<(SeasonEvaluation Evaluation, int PlayedEpisodes)> evaluations = [];
@@ -45,7 +47,7 @@ public static class TvSeasonRanking
                         Watch = ZeroPlays(input.Watch, now, policy),
                     };
 
-                evaluations.Add((evaluator.Evaluate(seasonInput, seriesEvaluation, policy, now),
+                evaluations.Add((evaluator.Evaluate(seasonInput, seriesEvaluation, policy, rules, now),
                     watch.PlayedEpisodeCounts.GetValueOrDefault(season.Key.SeasonNumber)));
             }
         }

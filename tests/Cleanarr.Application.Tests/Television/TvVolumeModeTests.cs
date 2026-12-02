@@ -1,3 +1,4 @@
+using Cleanarr.Application.Deletion;
 using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Requests;
 using Cleanarr.Application.Storage;
@@ -322,6 +323,7 @@ public sealed class TvVolumeModeTests
                 AsOfUtc = Now,
             }),
             new TvMemoryStores(),
+            new TvMemoryStores(),
             new FrozenClock(Now),
             StorageLayout.Empty,
             new ForbiddenVolumeMeasurementService());
@@ -379,6 +381,7 @@ public sealed class TvVolumeModeTests
                 new TvRankingProgressTracker(),
                 clock,
                 new TvStorageRecommendationWorkflow(new FixedTvMeasurement(null),
+                    stores,
                     stores,
                     clock,
                     layout,
@@ -553,6 +556,7 @@ public sealed class TvVolumeModeTests
                 new TvStorageRecommendationWorkflow(
                     new ThrowingTvMeasurement(new IOException("Could not find '/media/sentinel-path'.")),
                     stores,
+                    stores,
                     clock),
                 new SeerrRequesterDirectory(),
                 StorageLayout.Empty,
@@ -698,11 +702,171 @@ public sealed class TvVolumeModeTests
         return run;
     }
 
+    // ---------------------------------------------------------------- design 06 D17 and the season preview
+
+    [Fact]
+    public async Task RunContextOverload_ExcludesChangedSeriesFromEveryGroup_CountsThemPerGroup_AndNeverListsThemAsUnallocated()
+    {
+        var layout = ThreeVolumes();
+        var stores = new TvMemoryStores();
+
+        // 1 (disk_b): a sent DELETE that started before the run and completed after it. 3 (disk_c): no outcome yet.
+        // 4 (unallocated): a sent DELETE completed after the run. 2 and 5: untouched.
+        stores.DeletionAttempts.Add((Attempt(1, DeletionAuditOutcome.Deleted, Now.AddMinutes(-5), Now.AddMinutes(1)), null));
+        stores.DeletionAttempts.Add((Attempt(3, DeletionAuditOutcome.Pending, Now.AddYears(-1), null), null));
+        stores.DeletionAttempts.Add((Attempt(4, DeletionAuditOutcome.Deleted, Now, Now.AddMinutes(1)), null));
+
+        var measurements = Measuring(Available("disk_a", "fs-a", 0, 10_000, Now),
+            Available("disk_b", "fs-b", 0, 10_000, Now),
+            Available("disk_c", "fs-c", 0, 10_000, Now));
+
+        var allocations = new Dictionary<int, StorageAllocation>
+        {
+            [1] = On("disk_b"),
+            [2] = On("disk_b"),
+            [3] = On("disk_c"),
+            [4] = Not(StorageAllocationCode.Unmapped),
+            [5] = On("disk_c"),
+        };
+
+        var recommendation = await Workflow(layout, stores, measurements)
+            .RecommendAsync(Items(1, 2, 3, 4, 5), Policy, new(layout.Fingerprint, allocations), null);
+
+        AssertNoSinglePreview(recommendation);
+        Assert.True(recommendation.IsPerVolume);
+
+        var diskB = recommendation.Volumes[0];
+        Assert.Equal([2], diskB.Items.Select(item => item.SonarrId));
+        Assert.Equal((1, 0), (diskB.ExcludedChangedCount, diskB.ExcludedPendingCount));
+
+        var diskC = recommendation.Volumes[1];
+        Assert.Equal([5], diskC.Items.Select(item => item.SonarrId));
+        Assert.Equal((0, 1), (diskC.ExcludedChangedCount, diskC.ExcludedPendingCount));
+
+        Assert.Empty(recommendation.Unallocated);
+        Assert.Equal([1, 4], recommendation.ExcludedChangedSonarrIds.Order());
+        Assert.Equal([3], recommendation.ExcludedPendingSonarrIds);
+
+        // The run start is the snapshots' evaluation time, and TV covers the Series kind.
+        var read = Assert.Single(stores.DeletionHistoryReads);
+        Assert.Equal(Now, read.Since);
+        Assert.Contains(DeletionMediaKind.Series, read.Kinds);
+    }
+
+    [Fact]
+    public async Task RunContextOverload_AttemptsThatSentNothingOrCompletedBeforeTheRun_ExcludeNothing()
+    {
+        var layout = ThreeVolumes();
+        var stores = new TvMemoryStores();
+
+        stores.DeletionAttempts.Add((Attempt(1, DeletionAuditOutcome.Deleted, Now.AddDays(-1), Now.AddTicks(-1)), null));
+        stores.DeletionAttempts.Add((Attempt(2, DeletionAuditOutcome.Refused, Now, Now.AddMinutes(1)) with
+            {
+                DeleteRequestSent = false,
+            },
+            null));
+
+        var recommendation = await Workflow(layout,
+                stores,
+                Measuring(Available("disk_a", "fs-a", 0, 10_000, Now),
+                    Available("disk_b", "fs-b", 0, 10_000, Now),
+                    Available("disk_c", "fs-c", 0, 10_000, Now)))
+            .RecommendAsync(Items(1, 2), Policy, new(layout.Fingerprint, Allocations()), null);
+
+        Assert.Equal([1, 2], recommendation.Volumes[0].Items.Select(item => item.SonarrId));
+        Assert.Empty(recommendation.ExcludedChangedSonarrIds);
+        Assert.Empty(recommendation.ExcludedPendingSonarrIds);
+    }
+
+    [Fact]
+    public async Task RunContextOverload_AnUnreadableAuditTrail_WithholdsEveryGroup()
+    {
+        var layout = ThreeVolumes();
+
+        var stores = new TvMemoryStores
+        {
+            DeletionHistoryFailure = new InvalidOperationException("Synthetic audit failure."),
+        };
+
+        var recommendation = await Workflow(layout,
+                stores,
+                Measuring(Available("disk_a", "fs-a", 0, 10_000, Now),
+                    Available("disk_b", "fs-b", 0, 10_000, Now),
+                    Available("disk_c", "fs-c", 0, 10_000, Now)))
+            .RecommendAsync(Items(1, 3), Policy, new(layout.Fingerprint, Allocations()), null);
+
+        AssertWithheld(recommendation, TvStorageRecommendationWorkflow.DeletionHistoryUnavailableReason);
+    }
+
+    [Fact]
+    public async Task SeasonPreview_IsWithheldInVolumeMode_WithoutMeasuringAnything()
+    {
+        var layout = ThreeVolumes();
+
+        var recommendation = await Workflow(layout, new(), new ForbiddenVolumeMeasurementService())
+            .RecommendSeasonsAsync([new() { SonarrId = 1, SeasonNumber = 1 }], Items(1), Policy);
+
+        Assert.False(recommendation.IsAvailable);
+        Assert.Equal(StorageVolumeMode.SeasonPreviewUnavailableReason, recommendation.UnavailableReason);
+        Assert.Empty(recommendation.Items);
+        Assert.Null(recommendation.CurrentFreeBytes);
+    }
+
+    [Fact]
+    public async Task Query_InVolumeMode_WithholdsTheSeasonPreview()
+    {
+        var layout = ThreeVolumes();
+        var stores = new TvMemoryStores();
+        var run = new RankingRunRecord
+        {
+            RunId = Guid.NewGuid(),
+            StartedUtc = Now,
+            CompletedUtc = Now,
+            Status = RankingRunStatus.Completed,
+            PolicyVersion = 1,
+            StorageLayoutFingerprint = layout.Fingerprint,
+            Failures = [],
+        };
+
+        stores.Runs.Add(run);
+        stores.Snapshots[run.RunId] = Items(1);
+        stores.Allocations[run.RunId] = Allocations();
+        stores.Seasons[run.RunId] = [new() { SonarrId = 1, SeasonNumber = 1, PolicyVersion = 1 }];
+
+        var overview = await Query(stores,
+                layout,
+                Measuring(Available("disk_a", "fs-a", 0, 10_000, Now),
+                    Available("disk_b", "fs-b", 0, 10_000, Now),
+                    Available("disk_c", "fs-c", 0, 10_000, Now)))
+            .GetOverviewAsync();
+
+        Assert.False(overview.SeasonRecommendations.IsAvailable);
+        Assert.Equal(StorageVolumeMode.SeasonPreviewUnavailableReason, overview.SeasonRecommendations.UnavailableReason);
+    }
+
+    private static DeletionAuditEntry Attempt(
+        int sonarrId,
+        DeletionAuditOutcome outcome,
+        DateTimeOffset attempted,
+        DateTimeOffset? completed) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            MediaKind = DeletionMediaKind.Series,
+            ManagerId = sonarrId,
+            Trigger = DeletionTrigger.SingleRow,
+            AttemptedUtc = attempted,
+            CompletedUtc = completed,
+            Outcome = outcome,
+            DeleteRequestSent = true,
+        };
+
     private static TvStorageRecommendationWorkflow Workflow(
         StorageLayout layout,
         TvMemoryStores stores,
         IStorageVolumeMeasurementService measurements) =>
         new(new ThrowingTvMeasurement(new InvalidOperationException("Volume mode never reads the single TV path.")),
+            stores,
             stores,
             new FrozenClock(Now),
             layout,

@@ -153,6 +153,54 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
             .ConfigureAwait(false);
     }
 
+    public async Task<DeletionChangedTargets> GetSentSinceAsync(
+        DateTimeOffset since,
+        IReadOnlySet<DeletionMediaKind> kinds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(kinds);
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var kindNames = kinds
+            .Select(kind => kind.ToString())
+            .ToList();
+
+        var pending = nameof(DeletionAuditOutcome.Pending);
+
+        // Only the rows that can count; the time comparison runs in memory, after the read.
+        var rows = await db
+            .Set<DeletionAuditEntity>()
+            .AsNoTracking()
+            .Where(a => kindNames.Contains(a.MediaKind) && (a.Outcome == pending || a.DeleteRequestSent))
+            .Select(a => new
+            {
+                a.ManagerId,
+                a.Outcome,
+                a.DeleteRequestSent,
+                a.CompletedUtc,
+                ReviewedUtc = db
+                    .Set<DeletionAuditReviewEntity>()
+                    .Where(r => r.AuditId == a.Id)
+                    .Select(r => (DateTimeOffset?)r.ReviewedUtc)
+                    .FirstOrDefault(),
+            })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return DeletionChanges.Classify(rows.Select(row => new DeletionAttemptChange(row.ManagerId,
+                // An outcome this version cannot read counts as Pending, so it can only exclude more.
+                Enum.TryParse<DeletionAuditOutcome>(row.Outcome, out var outcome)
+                    ? outcome
+                    : DeletionAuditOutcome.Pending,
+                row.DeleteRequestSent,
+                row.CompletedUtc,
+                row.ReviewedUtc)),
+            since);
+    }
+
     public async Task<bool> HasDeletedIdentityAsync(
         DeletionMediaKind kind,
         int? tmdbId,

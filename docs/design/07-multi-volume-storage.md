@@ -1260,7 +1260,7 @@ As shipped in PR 4:
   reason `StorageVolumeMode.SeasonPreviewUnavailableReason`, which 06 PR 3 uses to withhold the season preview in
   volume mode. Until then the TV volume branch is no less safe than the single-path preview, which also lacks 06-D17,
   and the TV page shows no volume preview and offers no bulk delete in volume mode. The section 14 tests for 06-D17
-  and the season preview move to 06 PR 3.
+  and the season preview move to 06 PR 3. Design 06 PR 3 has since shipped both, with those tests.
 - **Run-time inputs.** A run's stored allocations are not readable until it completes, so both runs plan from their
   in-memory allocations. The movie run calls the planner directly, as its legacy branch calls the selector; the TV run
   calls the workflow's new overload with a `TvStorageRunContext` (fingerprint and allocations). The TV query passes the

@@ -119,11 +119,16 @@ public sealed class SeriesProtectionEvaluator
                     c.PersonId == rule.ExternalId && c.Role == rule.Role),
                 SeriesProtectionKind.Company => input.Companies.Any(c => c.CompanyId == rule.ExternalId),
                 SeriesProtectionKind.SonarrTag => input.Tags.Contains(rule.ExternalId),
+                // Any protected season of the series blocks whole-series deletion, which would delete it.
+                SeriesProtectionKind.Season => input.Identity.TvdbId is > 0 && input.Identity.TvdbId == rule.ExternalId,
                 _ => false,
             };
 
             if (matches)
-                findings.Add(new(SeriesFindingCodes.ProtectedBy(rule.Kind), rule.Label));
+                findings.Add(new(SeriesFindingCodes.ProtectedBy(rule.Kind),
+                    rule.Kind == SeriesProtectionKind.Season
+                        ? $"A protected season blocks whole-series deletion: {rule.Label}"
+                        : rule.Label));
         }
 
         return findings;

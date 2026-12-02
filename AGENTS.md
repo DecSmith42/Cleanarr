@@ -14,11 +14,12 @@ the admin records a review of each attempt whose outcome is unknown or may have 
 Every route except a short anonymous allowlist requires one configured admin, through a cookie session. There are no
 other users, roles, or stores of users.
 
-TV runs can also rank every season of every series for review (design 06 PR 2), off by default and read only.
-Per-season/per-episode deletion, season storage previews, Season protection rules, Sonarr import-list protection, the
-Seerr requester watch signal, clearing Seerr records after a deletion, and automated cleanup execution are not
-implemented. Automated cleanup is dry-run only (design 08 PR 3): each library's versioned automation policy is Off or
-DryRun, and a dry-run records what automation would delete within its limits and sends nothing.
+TV runs can also rank every season of every series for review (design 06 PR 2), off by default, and preview seasons
+as an alternative to the whole-series preview (design 06 PR 3). The season preview is preview only. Season protection
+rules protect one season and block whole-series deletion of its series. Per-season/per-episode deletion, Sonarr
+import-list protection, the Seerr requester watch signal, clearing Seerr records after a deletion, and automated cleanup
+execution are not implemented. Automated cleanup is dry-run only (design 08 PR 3): each library's versioned automation
+policy is Off or DryRun, and a dry-run records what automation would delete within its limits and sends nothing.
 `deploy/compose/` is a supported sample Compose deployment for a LAN host. Keep user-facing claims and tests explicit about that boundary.
 
 ## Repository layout
@@ -69,8 +70,8 @@ deletion are not implemented.
 | `/radarr` | Radarr movies with display-only Tautulli watch statistics matched by title/year |
 | `/ranking/movies` | Movie ranking, credits/protection actions, preview recommendations, and confirmed Radarr deletion |
 | `/ranking/movies/settings` | Versioned movie scoring policy and protection-rule editing |
-| `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations, confirmed Sonarr deletion, and read-only season tables in the details |
-| `/ranking/tv/settings` | Independent TV policy, normalization caps, season-candidate settings, and protection-rule editing |
+| `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations with a Whole series / Seasons toggle (the season preview has no delete action), confirmed Sonarr deletion, and season tables with a Protect season action in the details |
+| `/ranking/tv/settings` | Independent TV policy, normalization caps, season-candidate settings, and protection-rule editing, Season rules included |
 | `/deletions` | Deletion audit trail (most recent attempts first), with a Needs review section and review dialog |
 | `/automation` | Automation overview: per-library status and blockers, Pause all / Resume, Run dry-run now, run history |
 | `/automation/runs/{id}` | One automation run: pinned versions, limits, start measurement, stop reason, and its items |
@@ -207,10 +208,20 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   per-volume page work lands. The TV query passes the completed run's fingerprint and allocations
   (`TvStorageRunContext`); the two-argument TV `RecommendAsync` withholds in volume mode. Runs plan from their own
   in-memory allocations, because a run's stored allocations are not readable until it completes, store one volume row
-  per configured volume, and leave the single storage and recommendation columns null. Design 06's changed-series
-  exclusion (06-D17) and season preview do not exist yet; the design 06 PR that adds them applies the exclusion
-  before grouping in the TV volume branch and withholds the season preview in volume mode with
-  `StorageVolumeMode.SeasonPreviewUnavailableReason`.
+  per configured volume, and leave the single storage and recommendation columns null. The TV volume branch applies
+  design 06's changed-series exclusion (06-D17) before grouping, so an excluded series is in no group and never listed
+  as unallocated, and counts it on the group its allocation names. The season preview is withheld in volume mode with
+  `StorageVolumeMode.SeasonPreviewUnavailableReason`, before anything is measured.
+- Design 06 D17: `TvStorageRecommendationWorkflow` excludes, never withholds, every ranked series that a deletion
+  attempt may have changed since the snapshots' run started (the earliest snapshot `EvaluatedUtc`), in the
+  single-path, per-volume and season previews alike, so every caller (the ranking run, the query, automation) inherits
+  it. It reads `IDeletionAuditHistory.GetSentSinceAsync` with `DeletionAttemptResolution.KindsFor(Television)`, and
+  `DeletionChanges.Classify` is the one statement of the rule: an unreviewed Pending entry of any age; an entry that
+  sent a DELETE and completed at or after the run start (never keyed on `AttemptedUtc`); or a reviewed Pending entry
+  whose review is at or after it. Refusals, busy locks included, and attempts that sent nothing never count. A failed
+  read withholds the preview with `DeletionHistoryUnavailableReason`. The previews report the excluded series as
+  `ExcludedChangedSonarrIds` and `ExcludedPendingSonarrIds` (per group as counts in volume mode), and the page
+  says how many were excluded and marks their rows.
 - Recommendations remain preview-only. The Radarr and Sonarr management services revalidate stable identities and then,
   immediately before each explicitly confirmed deletion request, re-run the ranking eligibility and protection evaluators
   against current manager data, current rules and policy, and TMDb metadata. Watch activity is not re-aggregated: the
@@ -256,8 +267,8 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
 - Unresolved attempts (design 08 X4): a Pending entry not held by a live attempt (whatever its age, with no threshold),
   or a Failed entry with `DeleteRequestSent=true`, with no review. `DeletionAttemptResolution.MayNeedReview` states the
   outcome rule and `DeletionAuditRepository` repeats it in SQL; keep them in step. `DeletionAttemptResolution.KindsFor`
-  maps a library to media kinds (TV is `Series`); when design 06 adds `Season` and `Incomplete`, both must be extended
-  so TV covers `Season` and every `Incomplete` entry is unresolved. `IDeletionAuditStore.GetUnresolvedSentAttemptsAsync`
+  maps a library to media kinds (TV is `Series`), and the D17 exclusion reads with it too; when design 06 adds
+  `Season` and `Incomplete`, both must be extended so TV covers `Season` and every `Incomplete` entry is unresolved. `IDeletionAuditStore.GetUnresolvedSentAttemptsAsync`
   returns raw rows with no limit; every reader goes through `IDeletionReviewService`, which drops live Pending entries
   using a live-set snapshot taken after the query. The `/deletions` Needs review section and the layout banner use only
   that service, and the banner reads only the database, never Radarr or Sonarr.
@@ -581,6 +592,13 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   ranking and at deletion alike. With the rule on, unavailable Seerr data protects every item and refuses deletions.
 - Keep eligibility, protection, scoring, ranking, and storage selection as separate stages.
 - Protection rules for movies, people/roles, production companies, Radarr tags, and manual entries are hard vetoes.
+- A TV Season rule (`TvProtectionKind.Season`, appended last to it and to `SeriesProtectionKind`, which `TvMapping`
+  casts by ordinal) names the series TVDb ID and a Sonarr season number (`SeasonNumber`, required for Season rules
+  only). It gives the series `series-has-protected-season`, which vetoes whole-series deletion through the shared
+  revalidator and removes the series from the whole-series preview, and gives that season alone `protected-season`.
+  The season preview excludes a season only for its own Season rule or a series-level rule; a Season rule for another
+  season of the series does not. A Season rule with no season number, which validation never saves, protects every
+  season of its series.
 - Saving settings creates a new immutable policy version; do not mutate historical runs or snapshots.
 - A Sonarr series is one candidate, including all locally stored episodes and specials. Deduplicate episode-file IDs
   before summing sizes; never rank individual episodes or count a multi-episode file more than once. Whole-series
@@ -596,8 +614,8 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
 - Seasons inherit series findings by exclusion (README X2): `SeasonEvaluator` evaluates against the series' finished
   `SeriesEvaluation` and copies every eligibility finding, and every protection finding prefixed `series-`, except the
   raw codes in `SeasonInheritance` (`storage-unknown`, `airing-unknown`, `airing-future`, `addition-unknown`, each
-  replaced by a `season-` finding, and `series-has-protected-season`, which nothing produces until the Season kind
-  exists). A new series finding reaches seasons with no change; add one to the exclusion lists only deliberately, with
+  replaced by a `season-` finding, and `series-has-protected-season`, replaced by the season's own exact Season-rule
+  match, `protected-season`). A new series finding reaches seasons with no change; add one to the exclusion lists only deliberately, with
   its season replacement. Series codes are constants in `SeriesFindingCodes`, which the inheritance theory enumerates.
 - Season watch activity is attributed by Tautulli's season and episode numbers only after `TvSeasonWatchAttribution`
   proves Plex numbers the show as Sonarr does: every Plex episode of each resolved show key exists in Sonarr, and every
@@ -627,6 +645,13 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   allocated to a volume at ranking time and each library previews per volume group; movie and TV selections never
   mix, and the ranking pages do not show the per-volume previews yet. TV deletion is whole-series only, through
   `SonarrSeriesManagementService`.
+- The season preview (`RecommendSeasonsAsync`, design 06 section 9) is an alternative to the whole-series preview,
+  never added to it, and preview only: the page shows one at a time and offers no season delete. It runs the same
+  withholding checks (storage, policy version, source freshness from the series row with the watch timestamp gated on
+  the season watch rules, protections changed after the run, Season rules included), never selects a season whose
+  series row is not shown, and selects with `SeasonRecommendationSelector` (score descending, then Sonarr ID and
+  season number). If two candidate seasons list the same episode file, which ownership makes unreachable, the preview
+  is unavailable (`SeasonOwnershipInconsistentReason`). Automation never reads it.
 
 ## Destructive-operation safety
 

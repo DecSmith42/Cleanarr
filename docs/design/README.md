@@ -174,14 +174,17 @@ and 06 both follow this.
 9. 05 PR 0 coverage gate (owner), then 05 PRs 1-3.
 10. 06 PRs 1-5, then optional 6a-c. Done: 06 PR 1, read-only season source data from Sonarr and Tautulli; 06 PR 2,
     preview-only season ranking (season models, watch attribution with the numbering check, policy fields and season
-    snapshot tables, and the read-only Seasons table).
+    snapshot tables, and the read-only Seasons table); 06 PR 3, the Season protection kind (series and season vetoes,
+    settings and "Protect season"), the season preview with its disjointness guard and the Whole series / Seasons
+    toggle, and the 06-D17 changed-series exclusion in the single-path, per-volume and season previews, with the season
+    preview withheld in volume mode.
 11. 07 PRs 1-6, after 01 PR 3. Done: 07 PR 1, volume identity and the shared `StorageVolumeMeasurer`; 07 PR 2,
     storage layout configuration and startup validation, with volume mode withholding every preview; 07 PR 3, Radarr
     and Sonarr paths, allocation during movie and TV runs, and the `AddMultiVolumeStorage` migration (fingerprints,
     allocations, and the volume measurement tables PR 4 writes); 07 PR 4, the measurement-set service with timeouts,
     per-volume recommendations in both workflows (`PerVolume`), per-volume run records, the TV per-volume `Storage`
-    failures, and fixed text for the legacy movie `Storage` failure. Design 06 PR 3 applies the 06-D17 exclusion to
-    the TV volume branch and withholds its season preview in volume mode, because 07 PR 4 landed first. 08 PR 3 wires
+    failures, and fixed text for the legacy movie `Storage` failure. Design 06 PR 3 has since applied the 06-D17
+    exclusion to the TV volume branch and withholds the season preview in volume mode, because 07 PR 4 landed first. 08 PR 3 wires
     `IVolumeModeIndicator` to the registered `StorageLayout`.
 12. Done: 08 PR 2 (persistence, domain models, and the deletion review flow). Done: 08 PR 3 (dry run: the dry-run
     runner, scheduler integration, startup sweep, cool-down, kill switch, `/automation` pages, and

@@ -38,7 +38,8 @@ public static class TvMapping
             rule.Role is { } role
                 ? (SeriesCreditRole)role
                 : null,
-            rule.DisplayLabel);
+            rule.DisplayLabel,
+            rule.SeasonNumber);
 
     public static TvRankingItem ToItem(SeriesEvaluation evaluation)
     {

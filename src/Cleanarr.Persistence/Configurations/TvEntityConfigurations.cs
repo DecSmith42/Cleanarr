@@ -79,6 +79,7 @@ internal static class TvEntityConfigurations
             p.IsActive,
             p.Kind,
             p.ExternalId,
+            p.SeasonNumber,
         });
 
         var run = model.Entity<TvRunEntity>();
