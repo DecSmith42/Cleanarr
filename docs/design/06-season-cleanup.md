@@ -1261,7 +1261,8 @@ As shipped in PR 4 (where the code differs from the sections above):
   rejects a response episode whose `monitored` is missing. A timeout or transport failure is an
   `HttpRequestException` with no `StatusCode` (a timeout carries an inner `TimeoutException`, which the auditor
   records as `Timeout`), and a failure status keeps it, so PR 5 can tell "Sonarr answered with
-  an error" (`Failed`) from "no answer" (`Unknown`).
+  an error" (`Failed`) from "no answer" (`Unknown`). Both writes refuse an answer to a followed redirect (the final
+  request has another method or address) as unreadable, so a 303 to a login page can never read as `Deleted`.
 - **`/deletions`.** The step list is an ordered list (request, state and failure, time) inside an expansion panel,
   not a table, so it wraps in the Details column and on phones. A season entry's review hint reads its series record
   and says to check the season's files.

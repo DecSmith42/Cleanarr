@@ -209,6 +209,64 @@ public sealed class SonarrClientTests
         Assert.Single(handler.Requests);
     }
 
+    public static TheoryData<HttpStatusCode, string, string> Redirects =>
+        new()
+        {
+            // A 303 to a login page turns the write into a GET that answers 200.
+            { HttpStatusCode.OK, "GET", "https://sonarr.example/login" },
+
+            // A 307 or 308 sends the same write again, elsewhere, and its answer is about that other address.
+            { HttpStatusCode.OK, "DELETE", "https://other.example/api/v3/episodefile/7001" },
+            { HttpStatusCode.NotFound, "GET", "https://sonarr.example/login" },
+        };
+
+    [Theory]
+    [MemberData(nameof(Redirects))]
+    public async Task DeleteEpisodeFileAsync_ARedirectedAnswerIsNeverDeletedOrNotFound(
+        HttpStatusCode finalStatus,
+        string finalMethod,
+        string finalUri)
+    {
+        var handler = Redirecting(finalStatus, finalMethod, finalUri);
+        await using var provider = CreateProvider(handler);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => provider
+            .GetRequiredService<ISonarrClient>()
+            .DeleteEpisodeFileAsync(7001));
+
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task SetEpisodesMonitoredAsync_ARedirectedAnswerIsNeverAConfirmation()
+    {
+        var handler = Redirecting(HttpStatusCode.OK,
+            "PUT",
+            "https://other.example/api/v3/episode/monitor",
+            """[{"id":11,"monitored":false}]""");
+
+        await using var provider = CreateProvider(handler);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => provider
+            .GetRequiredService<ISonarrClient>()
+            .SetEpisodesMonitoredAsync([11], false));
+    }
+
+    /// <summary>
+    ///     Answers the way HttpClient reports a followed redirect: the response's request message is the final request,
+    ///     with the method and address the redirect led to.
+    /// </summary>
+    private static SnapshotHttpMessageHandler Redirecting(
+        HttpStatusCode finalStatus,
+        string finalMethod,
+        string finalUri,
+        string json = "{}") =>
+        new((_, _) => Task.FromResult(new HttpResponseMessage(finalStatus)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            RequestMessage = new(new(finalMethod), finalUri),
+        }));
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]

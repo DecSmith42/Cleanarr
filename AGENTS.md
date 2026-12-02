@@ -611,7 +611,9 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   exactly the requested episodes, each with the requested flag). Each sends exactly one request and never retries.
   Other failure statuses keep `HttpRequestException.StatusCode`; a transport failure or timeout has none, because
   Sonarr may have applied it, and a timeout carries an inner `TimeoutException`, which `DeletionAuditor` records as
-  `Timeout`. In `src`, only the client, the E2E fake and the auditor reference them until design 06 PR 5
+  `Timeout`. An answer to a followed redirect (the final request has another method or address, such as a DELETE
+  turned into a GET of a login page) is an `InvalidDataException`, never `Deleted`, `NotFound` or a confirmation; the
+  existing reads and the whole-series DELETE do not check this yet. In `src`, only the client, the E2E fake and the auditor reference them until design 06 PR 5
   (`SeasonWrites_AreReachableFromNoPageOrService` enforces it). `FakeSonarrClient` records file deletes and monitoring
   changes (later reads reflect them), serves a configured queue and media-management settings, and injects faults:
   `FileDeleteFaults` (Fail, TimeOut or NotFound on the Nth file DELETE) and `MonitorException`.

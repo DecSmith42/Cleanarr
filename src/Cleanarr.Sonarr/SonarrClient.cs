@@ -8,6 +8,8 @@ public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
 {
     internal const int MaxQueueRecords = 10_000;
 
+    private const string MonitorPath = "api/v3/episode/monitor";
+
     public async Task<IReadOnlyList<SonarrSeries>> GetSeriesAsync(CancellationToken cancellationToken = default)
     {
         var series = await GetAsync<List<SonarrSeries>>("api/v3/series", cancellationToken)
@@ -181,13 +183,17 @@ public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(episodeFileId);
 
+        var path = $"api/v3/episodefile/{episodeFileId.ToString(CultureInfo.InvariantCulture)}";
+
         // One request, never retried: the typed client has no retry handler, and nothing here loops.
         return await SendWriteAsync(async token =>
                 {
                     using var response = await httpClient
-                        .DeleteAsync($"api/v3/episodefile/{episodeFileId.ToString(CultureInfo.InvariantCulture)}",
-                            token)
+                        .DeleteAsync(path, token)
                         .ConfigureAwait(false);
+
+                    // Before the 404 check: a redirect that ends on a 404 page says nothing about the file.
+                    ThrowIfRedirected(response, HttpMethod.Delete, path);
 
                     if (response.StatusCode == HttpStatusCode.NotFound)
                         return SonarrEpisodeFileDeleteResult.NotFound;
@@ -225,9 +231,10 @@ public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
         var episodes = await SendWriteAsync(async token =>
                 {
                     using var response = await httpClient
-                        .PutAsJsonAsync("api/v3/episode/monitor", body, token)
+                        .PutAsJsonAsync(MonitorPath, body, token)
                         .ConfigureAwait(false);
 
+                    ThrowIfRedirected(response, HttpMethod.Put, MonitorPath);
                     ThrowIfUnsuccessful(response);
 
                     return await response
@@ -267,6 +274,26 @@ public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
             throw new InvalidDataException("The Sonarr system status response is missing required data.");
 
         return status;
+    }
+
+    /// <summary>
+    ///     Fails a write whose answer did not come from the request this client sent. The handler follows redirects, so a
+    ///     303 can turn a DELETE into a GET of a login page that answers 200, and a 307 or 308 can send the write again
+    ///     to another address. Neither answer tells Cleanarr what Sonarr did, so it reads as unreadable, never success.
+    /// </summary>
+    private void ThrowIfRedirected(HttpResponseMessage response, HttpMethod method, string path)
+    {
+        // The handler that follows redirects always attaches the final request; with none attached, nothing was
+        // redirected.
+        if (response.RequestMessage is not { } request)
+            return;
+
+        var expected = httpClient.BaseAddress is { } baseAddress
+            ? new Uri(baseAddress, path)
+            : new Uri(path, UriKind.RelativeOrAbsolute);
+
+        if (request.Method != method || request.RequestUri != expected)
+            throw new InvalidDataException("Sonarr redirected the request, so its outcome is unknown.");
     }
 
     private static void ThrowIfUnsuccessful(HttpResponseMessage response)
