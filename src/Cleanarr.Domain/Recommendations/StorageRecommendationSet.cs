@@ -34,6 +34,15 @@ public sealed record StorageRecommendationSet
                     "Free space buffer cannot be negative.");
     }
 
+    /// <summary>
+    ///     The total bytes of the measurement <see cref="CurrentFreeBytes" /> came from, when the workflow that built
+    ///     the set recorded it; null otherwise. Automation treats null as an invalid measurement.
+    /// </summary>
+    public long? StorageTotalBytes { get; init; }
+
+    /// <summary>When that measurement was taken, when recorded; null otherwise.</summary>
+    public DateTimeOffset? StorageAsOfUtc { get; init; }
+
     /// <summary>Selected items in deterministic selection order, each carrying its cumulative reclaimed bytes.</summary>
     public required IReadOnlyList<StorageRecommendationItem> Items { get; init; }
 

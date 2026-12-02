@@ -1,3 +1,6 @@
+using Cleanarr.Application.Automation;
+using Cleanarr.Domain.Automation;
+
 namespace Cleanarr.E2EHost.Scenarios;
 
 /// <summary>
@@ -29,6 +32,7 @@ internal static class ScenarioCatalog
             E2EScenario.ProtectedIncomplete => CreateProtectedIncomplete(),
             E2EScenario.IntegrationErrors => CreateIntegrationErrors(),
             E2EScenario.Loading => CreateLoading(),
+            E2EScenario.Automation => CreateAutomation(),
             _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, "Unknown E2E scenario."),
         });
 
@@ -334,6 +338,108 @@ internal static class ScenarioCatalog
             SeedAsync = (_, _) => Task.CompletedTask,
         };
     }
+
+    /// <summary>The movie the Automation scenario changes after its ranking, so its dry-run refuses it.</summary>
+    public const int AutomationRefusedTmdbId = 800_002;
+
+    private const long Gibibyte = 1024L * 1024 * 1024;
+
+    /// <summary>The Automation scenario's movie ranking free-space buffer: a whole number of GiB, so GB fields round-trip.</summary>
+    public const long AutomationBufferBytes = 300 * Gibibyte;
+
+    /// <summary>The Automation scenario's movie automation target: below the buffer and far above the free space.</summary>
+    public const long AutomationTargetBytes = 250 * Gibibyte;
+
+    private static ScenarioDefinition CreateAutomation()
+    {
+        var utcNow = FixedUtcNow;
+        var longAgo = utcNow.AddYears(-2);
+
+        var movies = new[]
+        {
+            MovieBuilder.Create(800_001, "Basalt Archive", 2018, true, 9_000_000_000, longAgo, longAgo, 52m,
+                audienceScore: 5.2m),
+            CreateAutomationRefusedMovie(longAgo, longAgo),
+            MovieBuilder.Create(800_003, "Lumen Quarry", 2016, true, 7_000_000_000, longAgo, longAgo, 61m,
+                audienceScore: 6.0m),
+            MovieBuilder.Create(800_004, "Saffron Tide", 2015, true, 6_000_000_000, longAgo, longAgo, 66m,
+                audienceScore: 6.6m),
+        };
+
+        var (history, metadataByRatingKey) = BuildWatchFixtures((movies[0], 810_001, 0, 0, null),
+            (movies[1], 810_002, 1, 1, utcNow.AddDays(-200)),
+            (movies[2], 810_003, 2, 1, utcNow.AddDays(-120)),
+            (movies[3], 810_004, 4, 2, utcNow.AddDays(-60)));
+
+        var (credits, details) = BuildTmdbFixtures(movies);
+
+        var radarr = new FakeRadarrClient(movies, SyntheticServices.HealthyRadarrStatus(utcNow));
+
+        return new()
+        {
+            Scenario = E2EScenario.Automation,
+            UtcNow = utcNow,
+            RadarrClient = radarr,
+            SonarrClient = new FakeSonarrClient(SyntheticServices.HealthySonarrStatus(utcNow)),
+            PlexClient = new FakePlexClient(SyntheticServices.HealthyPlexIdentity()),
+            TautulliClient =
+                new FakeTautulliClient(SyntheticServices.HealthyTautulliInfo(), history, metadataByRatingKey),
+            TmdbClient = new FakeTmdbClient(credits, details),
+            // Fresh at the frozen scenario instant and well below the buffer, so the preview recommends every
+            // rankable movie and agrees with the dry-run's own reading of the same provider.
+            StorageMeasurementProvider = new FakeStorageMeasurementProvider(new()
+            {
+                FreeBytes = 100_000_000_000,
+                TotalBytes = 4_000_000_000_000,
+                AsOfUtc = utcNow,
+            }),
+            SeedAsync = async (services, cancellationToken) =>
+            {
+                await ScenarioSeeder
+                    .SeedScoringPolicyAsync(services,
+                        TimeSpan.FromDays(14),
+                        TimeSpan.FromDays(14),
+                        TimeSpan.FromDays(14),
+                        AutomationBufferBytes,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+
+                await ScenarioSeeder
+                    .RunRankingWorkflowAsync(services, cancellationToken)
+                    .ConfigureAwait(false);
+
+                // After the ranking, Radarr reports one recommended movie as added two days ago. The preview still
+                // recommends it from the snapshots, and the dry-run's live revalidation refuses it for the
+                // recently-added grace period.
+                radarr.ReplaceMovie(CreateAutomationRefusedMovie(longAgo, utcNow.AddDays(-2)));
+
+                // Saved through the settings service, so it is approved against the current ranking policy.
+                await using var scope = services.CreateAsyncScope();
+
+                await scope
+                    .ServiceProvider
+                    .GetRequiredService<IAutomationSettingsService>()
+                    .SaveAsync(AutomationLibrary.Movies,
+                        new()
+                        {
+                            Mode = AutomationMode.DryRun,
+                            Limits = new()
+                            {
+                                MaxItemsPerRun = 5,
+                                MaxBytesPerRun = 100 * Gibibyte,
+                                MinimumGapBetweenRuns = TimeSpan.FromHours(24),
+                            },
+                            TargetFreeBytes = AutomationTargetBytes,
+                        },
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            },
+        };
+    }
+
+    private static RadarrMovie CreateAutomationRefusedMovie(DateTimeOffset released, DateTimeOffset added) =>
+        MovieBuilder.Create(AutomationRefusedTmdbId, "Copperline Drift", 2017, true, 8_000_000_000, released, added,
+            55m, audienceScore: 5.6m);
 
     private static (List<TautulliHistoryRecord> History, Dictionary<int, TautulliMovieMetadata> MetadataByRatingKey)
         BuildWatchFixtures(

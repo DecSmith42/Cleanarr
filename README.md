@@ -5,7 +5,8 @@ combines Radarr and Sonarr inventory, Tautulli viewing activity, and TMDb metada
 preview-only storage recommendations. Movies and TV have independent policies, protections, and ranking histories.
 
 > [!IMPORTANT]
-> Cleanarr is in early development. Recommendations remain previews and are never executed automatically. The ranking
+> Cleanarr is in early development. Recommendations remain previews and are never executed automatically: automated
+> cleanup runs only as a dry run, which records what it would delete and sends nothing. The ranking
 > pages offer explicit, confirmed Radarr and Sonarr actions that delete selected movie or whole-series records and
 > their media files. Seasons can be ranked for review, but per-season and per-episode deletion is not supported.
 
@@ -46,6 +47,8 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 - Optionally protect movies and whole series requested in Seerr within a configurable window, and see the latest
   request date, requester and request count in the ranking details.
 - Preview TV storage recommendations against a separately configured storage volume.
+- Automated cleanup dry-run: on a schedule, records what would be deleted within configured limits; nothing is
+  deleted. Each library has its own versioned automation policy, Off by default.
 
 ## Pages
 
@@ -59,6 +62,9 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 | `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, preview recommendations, confirmed Sonarr deletion, and read-only season rows |
 | `/ranking/tv/settings` | Independent TV scoring policy, normalization caps, season candidates, and protection rules |
 | `/deletions` | Audit trail of the most recent movie and series deletion attempts, and a Needs review section for attempts whose outcome is unknown |
+| `/automation` | Automation status per library, Pause all automation / Resume, Run dry-run now, and run history |
+| `/automation/runs/{id}` | One automation run: what it was pinned to, why it stopped, and what each item would have done |
+| `/automation/settings/movies`, `/automation/settings/tv` | Each library's automation policy: mode (Off or Dry run), limits, target, and version history |
 | `/login` | Single-admin sign-in; the only page, with the error page, that opens without a session |
 
 Existing `/ranking` and `/ranking/settings` links remain aliases for the movie pages.
@@ -124,6 +130,35 @@ more conservative stable-ID correlation described above.
   Movie recommendations are withheld until ranking runs again when the scoring policy changed, the ranking is older
   than the data-freshness threshold or future-dated, or a company or Radarr-tag rule was added or updated after the
   run. Deactivating a rule takes effect in recommendations after the next run.
+
+### Automated cleanup (dry run only)
+
+Automation never deletes anything in this version. A dry run walks the library's current preview recommendations in
+order, revalidates each one exactly as a confirmed deletion would, and records whether it would be deleted, refused (with
+the reasons) or no longer match the ranked item. No request is sent to Radarr or Sonarr, no deletion audit entry is
+written, and a dry run never delays a manual delete.
+
+- **Policy:** each library has its own versioned policy on `/automation/settings/movies` and `/automation/settings/tv`:
+  the mode (**Off**, the default, or **Dry run**), the most items and bytes per run (counted from the ranking's expected
+  sizes), the free-space target, and the minimum gap between scheduled runs (6 hours to 30 days, 24 hours by default).
+  The target must be no larger than the ranking policy's free-space buffer. Saving approves the policy against the
+  current ranking policy; if scoring changes later, dry runs still run and show a warning until you save again.
+- **When it runs:** a scheduled dry run follows a clean scheduled ranking of the same library (movies, then TV), at most
+  once per minimum gap. Clean means the ranking completed in that cycle with no source failure that a rule or
+  recommendation depended on. **Run dry-run now** on `/automation` runs one at once, whatever the mode, against the
+  latest completed clean ranking within the data-freshness threshold.
+- **What it plans:** only a prefix of the preview, in its order, stopping at the item limit, before the first item that
+  would exceed the byte limit, and once the projected free space reaches the target. It never skips ahead to a smaller
+  item, so an item that is refused every time stays first; `/automation` says when that happens. An item whose stable
+  identity was deleted before is never planned again. Free space figures on dry runs are projected, never measured.
+- **When it is skipped:** every skip is recorded with its reason: automation paused, volume mode configured, ranking
+  not clean, storage measurement missing, stale, future-dated, invalid or disagreeing with the preview's by more than
+  1 GiB, no target or byte limit, target above the buffer or already met, recommendations withheld, or nothing to plan.
+- **Pause all automation** on `/automation` stops a run in progress at once and keeps automation paused across
+  restarts until you resume it. Saving a policy also stops that library's run in progress.
+- Automation runs only in single-path storage mode (`Storage:Path`, `Storage:TvPath`). With volumes configured, only
+  Off can be saved and every run is skipped; per-volume automation is not implemented.
+- Automated execution is not implemented.
 
 ### TV ranking
 
@@ -730,8 +765,8 @@ atom UiTest --pw-scenario Empty --pw-inspector true
 dotnet run --project _atom\_atom.csproj -- UiTestHeadless --pw-scenario All
 ```
 
-`--pw-scenario` accepts `Populated`, `Empty`, `ProtectedIncomplete`, `IntegrationErrors`, `Loading`, `Isolated`, or
-`All` (the default). `--pw-configuration` selects the build configuration. `UiTest` also accepts
+`--pw-scenario` accepts `Populated`, `Empty`, `ProtectedIncomplete`, `IntegrationErrors`, `Loading`, `Isolated`,
+`Automation`, or `All` (the default). `--pw-configuration` selects the build configuration. `UiTest` also accepts
 `--pw-slow-mo-milliseconds` and `--pw-inspector`.
 
 Each browser session writes a full-page screenshot, rendered HTML, Playwright trace, console/page/request logs, and a
@@ -741,8 +776,8 @@ pixel-perfect baselines; never commit them.
 ## Project status
 
 Cleanarr is not ready to manage a production library automatically. Movie and whole-series TV ranking, preview
-recommendations, explicitly confirmed deletion through Radarr or Sonarr, and an audit trail of deletion attempts are
-implemented. Seasons can be ranked for review only. Per-episode ranking, per-season and per-episode deletion, season
+recommendations, explicitly confirmed deletion through Radarr or Sonarr, an audit trail of deletion attempts, and
+automated cleanup as a dry run only are implemented. Seasons can be ranked for review only. Per-episode ranking, per-season and per-episode deletion, season
 storage previews, Sonarr import-list protection, automated cleanup execution,
 a Seerr requester watch signal, and clearing Seerr records after a deletion remain unimplemented. Access control is a single admin login by design; additional users,
 roles, or viewer accounts are not planned.

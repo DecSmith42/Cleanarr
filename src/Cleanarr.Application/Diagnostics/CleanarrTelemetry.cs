@@ -30,6 +30,35 @@ public static class CleanarrTelemetry
     public static readonly Histogram<double> RankingRunDuration =
         Meter.CreateHistogram<double>("cleanarr.ranking.run.duration", "s", "Ranking run duration.");
 
+    // Automation metrics carry the library, mode, trigger, outcome and reason only: never titles or IDs.
+    public static readonly Counter<long> AutomationRunsStarted =
+        Meter.CreateCounter<long>("cleanarr.automation.runs.started", "run", "Automation runs started.");
+
+    public static readonly Counter<long> AutomationRunsCompleted =
+        Meter.CreateCounter<long>("cleanarr.automation.runs.completed", "run", "Automation runs completed.");
+
+    public static readonly Counter<long> AutomationRunsStopped =
+        Meter.CreateCounter<long>("cleanarr.automation.runs.stopped", "run", "Automation runs stopped early.");
+
+    public static readonly Counter<long> AutomationRunsSkipped =
+        Meter.CreateCounter<long>("cleanarr.automation.runs.skipped", "run", "Automation runs skipped and recorded.");
+
+    public static readonly Counter<long> AutomationRunsFailed =
+        Meter.CreateCounter<long>("cleanarr.automation.runs.failed", "run", "Automation runs failed.");
+
+    public static readonly Counter<long> AutomationItems =
+        Meter.CreateCounter<long>("cleanarr.automation.items", "item", "Automation run items recorded.");
+
+    public static readonly Histogram<long> AutomationExpectedBytes =
+        Meter.CreateHistogram<long>("cleanarr.automation.bytes.expected",
+            "By",
+            "Expected bytes of each started automation run's plan.");
+
+    public static readonly Gauge<long> AutomationBlocked =
+        Meter.CreateGauge<long>("cleanarr.automation.blocked",
+            "attempt",
+            "Unresolved deletion attempts per library, when last read.");
+
     public static readonly Histogram<long> RankingCandidateCount =
         Meter.CreateHistogram<long>("cleanarr.ranking.candidates", "movie", "Candidates processed by ranking runs.");
 }

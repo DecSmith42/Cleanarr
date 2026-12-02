@@ -98,11 +98,15 @@ public sealed partial class AuthenticationHostTests
             .SelectMany(component => component.GetCustomAttributes<RouteAttribute>())
             .Select(route => route.Template)
             .Except(["/login", "/Error"], StringComparer.OrdinalIgnoreCase)
+            // A parameter segment is sent with a sample value, so the request reaches the real route.
+            .Select(template => Regex.Replace(template, @"\{[^}:]+:guid\}", Guid.Empty.ToString()))
             .ToList();
 
         Assert.Contains("/ranking/movies", routes);
         Assert.Contains("/deletions", routes);
         Assert.Contains("/not-found", routes);
+        Assert.Contains($"/automation/runs/{Guid.Empty}", routes);
+        Assert.DoesNotContain(routes, route => route.Contains('{'));
 
         foreach (var route in routes)
         {

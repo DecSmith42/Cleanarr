@@ -1,6 +1,6 @@
 # Design: Automated cleanup execution
 
-Status: PR 1 and PR 2 shipped; PRs 3 and 4 are not implemented. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 8,
+Status: PRs 1, 2 and 3 shipped (automation is dry-run only); PR 4 is not implemented. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 8,
 "Automated cleanup execution". It is the last and highest-risk roadmap item: it lets Cleanarr send Radarr and Sonarr
 DELETE requests without an admin confirming each one.
 
@@ -1312,6 +1312,35 @@ a pure move (reviewed as such). The only manual-path change is the same-target w
 - README documents the review flow.
 
 ### PR 3: Dry-run automation (first user-visible release)
+
+**Shipped.** As built:
+
+- `AutomationRunner` is internal and scoped, and reads each library through an internal `IAutomationLibrarySource`
+  (`MovieAutomationSource`, `TvAutomationSource`). It never references `DeletionAuditor`, a management service,
+  `DeletionTargetLocks` or a delete call. The shared revalidators are registered in DI for it; the management services
+  still build their own from the same dependencies, so the manual path is unchanged. The throwaway automated
+  `DeletionAuditContext` is never saved.
+- Pins and the per-item check: the movie ranking run store gained `GetLatestCompletedAsync`, which the clean-ranking
+  check (manual dry-run) and the per-item ranking-run pin read. The run's stop cause comes from persisted state first
+  (pause, policy version, ranking pins), then from the reason given to `IAutomationRunControl.RequestStop`.
+- A manual dry-run under an `Off` policy with no byte limit is recorded as the new skip reason `ByteLimitNotSet` rather
+  than failing in the planner. An empty plan whose first item is incomplete or over the byte limit is `NoCandidates`
+  with a fixed `SkipDetail`; an empty plan because the higher free value already meets the target is
+  `TargetAlreadyMet`.
+- A dry-run stores its projected free bytes in `EndFreeBytes`, and the pages label it projected.
+  `ExcludedAntiChurn` items are recorded after the plan's positions.
+- `GetLastStartAsync(library, DryRun)` counts manual dry-runs, so a manual dry-run also delays the next scheduled one
+  (section 9.3 as written).
+- `TriggerAutomationDryRunAsync` lives on `IAutomationScheduler`, implemented by `RankingScheduler`. The caller's token
+  bounds only the wait for the lock; the run uses the scheduler's own shutdown token. The startup sweep is started by
+  whichever comes first, the hosted service or a trigger, and runs once.
+- The movie `StorageRecommendationSet` gained `StorageTotalBytes` and `StorageAsOfUtc`; null fails the agreement check.
+- Item 4 is closed, so there is no coverage fingerprint or expectation (section 7.5 stays dormant). This PR adds no
+  migration: new enum members are stored by name.
+- `/automation`, `/automation/runs/{id}` and `/automation/settings/movies|tv`, a notice on both ranking pages, and the
+  `Automation` Playwright scenario. There are no execute runs yet, so the Acknowledge action is not shown.
+
+As planned:
 
 - `AutomationRunner` in dry-run only. There is no execute branch in this PR: the effective mode is always `DryRun`.
 - The dry-run per-item check (`CheckDryRunItemAsync`, §8.2 step 11.1). The lease is not in this PR; it ships in PR 4.

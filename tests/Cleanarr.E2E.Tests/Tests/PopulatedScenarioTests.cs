@@ -105,6 +105,18 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
 
                 await Ui.NavigateAsync(page, "TV ranking", AppRoutes.TvRanking, "TV ranking");
                 await Ui.NavigateAsync(page, "TV ranking settings", AppRoutes.TvRankingSettings, "TV ranking settings");
+                await Ui.NavigateAsync(page, "Automation", AppRoutes.Automation, "Automation");
+
+                await Ui.NavigateAsync(page,
+                    "Movie automation settings",
+                    AppRoutes.AutomationMovieSettings,
+                    "Movie automation settings");
+
+                await Ui.NavigateAsync(page,
+                    "TV automation settings",
+                    AppRoutes.AutomationTvSettings,
+                    "TV automation settings");
+
                 await Ui.NavigateAsync(page, "Deletion history", AppRoutes.DeletionHistory, "Deletion history");
                 await Ui.NavigateAsync(page, "Overview", AppRoutes.Home, "Your media library, under control.");
             });
@@ -133,6 +145,9 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                              "Movie ranking settings",
                              "TV ranking",
                              "TV ranking settings",
+                             "Automation",
+                             "Movie automation settings",
+                             "TV automation settings",
                              "Deletion history",
                          })
                     await Expect(Ui.NavigationLink(page, name))
@@ -145,7 +160,7 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                 await Expect(Ui.NavigationMenu(page)
                         .GetByRole(AriaRole.Group, new() { Name = "Cleanup", Exact = true })
                         .GetByRole(AriaRole.Link))
-                    .ToHaveTextAsync(["Movie ranking", "TV ranking", "Deletion history"]);
+                    .ToHaveTextAsync(["Movie ranking", "TV ranking", "Automation", "Deletion history"]);
 
                 var rankingLink = Ui.NavigationLink(page, "Movie ranking");
                 await rankingLink.FocusAsync();

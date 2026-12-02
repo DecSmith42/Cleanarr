@@ -259,6 +259,45 @@ public sealed class AutomationRunRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task RecordSkippedAsync_ByteLimitNotSet_RoundTripsThroughGetRecent()
+    {
+        var start = Start(mode: AutomationMode.DryRun) with
+        {
+            Trigger = AutomationRunTrigger.ManualDryRun,
+            MaxBytesPerRun = null,
+        };
+
+        var id = await Repository.RecordSkippedAsync(start, AutomationSkipReason.ByteLimitNotSet);
+
+        var run = Assert.Single(await Repository.GetRecentAsync(10));
+
+        Assert.Equal(id, run.Id);
+        Assert.Equal(AutomationRunStatus.Skipped, run.Status);
+        Assert.Equal(AutomationSkipReason.ByteLimitNotSet, run.SkipReason);
+        Assert.Null(run.SkipDetail);
+        Assert.Null(run.MaxBytesPerRun);
+    }
+
+    [Fact]
+    public async Task GetRecentAsync_ForOneLibrary_FiltersByLibraryAndSkippedNewestFirst()
+    {
+        var older = await Repository.StartRunAsync(Start(AutomationLibrary.Movies, AutomationMode.DryRun, Now.AddHours(-3)));
+        var newer = await Repository.StartRunAsync(Start(AutomationLibrary.Movies, AutomationMode.DryRun, Now.AddHours(-2)));
+        var skipped = await Repository.RecordSkippedAsync(
+            Start(AutomationLibrary.Movies, AutomationMode.DryRun, Now.AddHours(-1)),
+            AutomationSkipReason.KillSwitch);
+        await Repository.StartRunAsync(Start(AutomationLibrary.Television, AutomationMode.DryRun, Now));
+
+        var withoutSkipped = await Repository.GetRecentAsync(10, AutomationLibrary.Movies, false);
+        var withSkipped = await Repository.GetRecentAsync(10, AutomationLibrary.Movies, true);
+        var limited = await Repository.GetRecentAsync(1, AutomationLibrary.Movies, false);
+
+        Assert.Equal([newer, older], withoutSkipped.Select(run => run.Id));
+        Assert.Equal([skipped, newer, older], withSkipped.Select(run => run.Id));
+        Assert.Equal([newer], limited.Select(run => run.Id));
+    }
+
+    [Fact]
     public async Task RecordSkippedAsync_DetailOverFiveHundredCharacters_Throws()
     {
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
