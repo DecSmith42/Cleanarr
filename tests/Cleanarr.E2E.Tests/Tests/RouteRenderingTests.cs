@@ -71,3 +71,8 @@ public sealed class LoadingRouteRenderingTests(LoadingScenarioFixture fixture)
 [Collection(Collections.Automation)]
 public sealed class AutomationRouteRenderingTests(AutomationScenarioFixture fixture)
     : RouteRenderingTests<AutomationScenarioFixture>(fixture);
+
+/// <inheritdoc />
+[Collection(Collections.MultiVolume)]
+public sealed class MultiVolumeRouteRenderingTests(MultiVolumeScenarioFixture fixture)
+    : RouteRenderingTests<MultiVolumeScenarioFixture>(fixture);
