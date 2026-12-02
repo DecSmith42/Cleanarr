@@ -15,13 +15,32 @@ public static class AppRoutes
     /// <summary>The cleanup ranking page.</summary>
     public const string Ranking = "/ranking/movies";
 
-    /// <summary>The ranking settings (scoring policy and protection rules) page.</summary>
-    public const string RankingSettings = "/ranking/movies/settings";
+    /// <summary>The tabbed settings page, which opens the movie ranking tab.</summary>
+    public const string Settings = "/settings";
+
+    /// <summary>The movie ranking settings tab (scoring policy and protection rules).</summary>
+    public const string RankingSettings = "/settings/movies";
 
     public const string LegacyRanking = "/ranking";
-    public const string LegacyRankingSettings = "/ranking/settings";
     public const string TvRanking = "/ranking/tv";
-    public const string TvRankingSettings = "/ranking/tv/settings";
+
+    /// <summary>The TV ranking settings tab.</summary>
+    public const string TvRankingSettings = "/settings/tv";
+
+    /// <summary>The old movie ranking settings alias, which redirects to <see cref="RankingSettings" />.</summary>
+    public const string LegacyRankingSettings = "/ranking/settings";
+
+    /// <summary>The old movie ranking settings page, which redirects to <see cref="RankingSettings" />.</summary>
+    public const string LegacyMovieRankingSettings = "/ranking/movies/settings";
+
+    /// <summary>The old TV ranking settings page, which redirects to <see cref="TvRankingSettings" />.</summary>
+    public const string LegacyTvRankingSettings = "/ranking/tv/settings";
+
+    /// <summary>The old movie automation settings page, which redirects to <see cref="AutomationMovieSettings" />.</summary>
+    public const string LegacyAutomationMovieSettings = "/automation/settings/movies";
+
+    /// <summary>The old TV automation settings page, which redirects to <see cref="AutomationTvSettings" />.</summary>
+    public const string LegacyAutomationTvSettings = "/automation/settings/tv";
 
     /// <summary>The deletion audit trail and its Needs review section.</summary>
     public const string DeletionHistory = "/deletions";
@@ -29,11 +48,11 @@ public static class AppRoutes
     /// <summary>The automation overview, its library cards and run history.</summary>
     public const string Automation = "/automation";
 
-    /// <summary>The movie automation policy page.</summary>
-    public const string AutomationMovieSettings = "/automation/settings/movies";
+    /// <summary>The movie automation policy tab.</summary>
+    public const string AutomationMovieSettings = "/settings/automation/movies";
 
-    /// <summary>The TV automation policy page.</summary>
-    public const string AutomationTvSettings = "/automation/settings/tv";
+    /// <summary>The TV automation policy tab.</summary>
+    public const string AutomationTvSettings = "/settings/automation/tv";
 
     /// <summary>The run detail route for a run ID no scenario records, so it renders the not-found message.</summary>
     public const string AutomationUnknownRun = "/automation/runs/00000000-0000-0000-0000-000000000001";
@@ -55,15 +74,20 @@ public static class AppRoutes
         Status,
         Radarr,
         Ranking,
+        Settings,
         RankingSettings,
         LegacyRanking,
         LegacyRankingSettings,
+        LegacyMovieRankingSettings,
         TvRanking,
         TvRankingSettings,
+        LegacyTvRankingSettings,
         DeletionHistory,
         Automation,
         AutomationMovieSettings,
         AutomationTvSettings,
+        LegacyAutomationMovieSettings,
+        LegacyAutomationTvSettings,
         AutomationUnknownRun,
         Unknown,
     ];
@@ -76,13 +100,13 @@ public static class AppRoutes
             Status => "Service status",
             Radarr => "Radarr",
             Ranking or LegacyRanking => "Movie ranking",
-            RankingSettings or LegacyRankingSettings => "Movie ranking settings",
+            Settings or RankingSettings or LegacyRankingSettings or LegacyMovieRankingSettings => "Movie ranking settings",
             TvRanking => "TV ranking",
-            TvRankingSettings => "TV ranking settings",
+            TvRankingSettings or LegacyTvRankingSettings => "TV ranking settings",
             DeletionHistory => "Deletion history",
             Automation => "Automation",
-            AutomationMovieSettings => "Movie automation settings",
-            AutomationTvSettings => "TV automation settings",
+            AutomationMovieSettings or LegacyAutomationMovieSettings => "Movie automation settings",
+            AutomationTvSettings or LegacyAutomationTvSettings => "TV automation settings",
             AutomationUnknownRun => "Automation run",
             Unknown => "Not found",
             _ => throw new ArgumentOutOfRangeException(nameof(route), route, "Unknown route."),
@@ -96,16 +120,27 @@ public static class AppRoutes
             Status => "Service status",
             Radarr => "Radarr movies",
             Ranking or LegacyRanking => "Movie ranking",
-            RankingSettings or LegacyRankingSettings => "Movie ranking settings",
+            Settings or RankingSettings or LegacyRankingSettings or LegacyMovieRankingSettings => "Movie ranking settings",
             TvRanking => "TV ranking",
-            TvRankingSettings => "TV ranking settings",
+            TvRankingSettings or LegacyTvRankingSettings => "TV ranking settings",
             DeletionHistory => "Deletion history",
             Automation => "Automation",
-            AutomationMovieSettings => "Movie automation settings",
-            AutomationTvSettings => "TV automation settings",
+            AutomationMovieSettings or LegacyAutomationMovieSettings => "Movie automation settings",
+            AutomationTvSettings or LegacyAutomationTvSettings => "TV automation settings",
             AutomationUnknownRun => "Automation run",
             Unknown => "Page not found",
             _ => throw new ArgumentOutOfRangeException(nameof(route), route, "Unknown route."),
+        };
+
+    /// <summary>The route a browser ends on after loading <paramref name="route" />: an old settings route redirects to its tab.</summary>
+    public static string GetFinalRoute(string route) =>
+        route switch
+        {
+            LegacyRankingSettings or LegacyMovieRankingSettings => RankingSettings,
+            LegacyTvRankingSettings => TvRankingSettings,
+            LegacyAutomationMovieSettings => AutomationMovieSettings,
+            LegacyAutomationTvSettings => AutomationTvSettings,
+            _ => route,
         };
 
     /// <summary>A filesystem-safe artifact name for <paramref name="route" />.</summary>

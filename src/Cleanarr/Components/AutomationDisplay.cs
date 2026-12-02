@@ -212,9 +212,7 @@ public static class AutomationDisplay
     public static string RunHref(Guid runId) =>
         $"/automation/runs/{runId.ToString("D", CultureInfo.InvariantCulture)}";
 
-    /// <summary>The settings route for <paramref name="library" />.</summary>
+    /// <summary>The settings tab for <paramref name="library" />.</summary>
     public static string SettingsHref(AutomationLibrary library) =>
-        library == AutomationLibrary.Television
-            ? "/automation/settings/tv"
-            : "/automation/settings/movies";
+        SettingsRoutes.Automation(library);
 }

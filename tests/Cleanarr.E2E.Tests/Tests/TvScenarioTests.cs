@@ -20,19 +20,25 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
             AppRoutes.Home,
             async session =>
             {
-                await Ui.NavigateAsync(session.Page, "Movie ranking", AppRoutes.Ranking, "Movie ranking");
+                var page = session.Page;
 
-                await Ui.NavigateAsync(session.Page,
-                    "Movie ranking settings",
-                    AppRoutes.RankingSettings,
-                    "Movie ranking settings");
+                await Ui.NavigateAsync(page, "Movie ranking", AppRoutes.Ranking, "Movie ranking");
+                await page.GetByRole(AriaRole.Link, new() { Name = "Movie settings", Exact = true }).ClickAsync();
 
-                await Ui.NavigateAsync(session.Page, "TV ranking", AppRoutes.TvRanking, "TV ranking");
+                await Expect(page)
+                    .ToHaveURLAsync(new Regex($"{Regex.Escape(AppRoutes.RankingSettings)}$"));
 
-                await Ui.NavigateAsync(session.Page,
-                    "TV ranking settings",
-                    AppRoutes.TvRankingSettings,
-                    "TV ranking settings");
+                await Expect(Ui.Heading(page, "Movie ranking settings"))
+                    .ToBeVisibleAsync();
+
+                await Ui.NavigateAsync(page, "TV ranking", AppRoutes.TvRanking, "TV ranking");
+                await page.GetByRole(AriaRole.Link, new() { Name = "TV settings", Exact = true }).ClickAsync();
+
+                await Expect(page)
+                    .ToHaveURLAsync(new Regex($"{Regex.Escape(AppRoutes.TvRankingSettings)}$"));
+
+                await Expect(Ui.Heading(page, "TV ranking settings"))
+                    .ToBeVisibleAsync();
             });
 
     [Theory]

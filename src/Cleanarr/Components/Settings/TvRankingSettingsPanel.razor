@@ -1,5 +1,3 @@
-@page "/ranking/tv/settings"
-@rendermode InteractiveServer
 @using System.Globalization
 @using Cleanarr.Application.Television
 @implements IDisposable
@@ -8,17 +6,15 @@
 @inject IWebHostEnvironment HostEnvironment
 @inject CleanarrApplicationOptions ApplicationOptions
 
-<PageTitle>TV ranking settings</PageTitle>
-
+<UnsavedChangesGuard HasUnsavedChanges="HasUnsavedChanges" Subject="TV ranking settings">
 <MudStack Spacing="4">
-    <div>
-        <MudText Typo="Typo.h3" GutterBottom="true">TV ranking settings</MudText>
-        <MudText Color="Color.Secondary">
-            TV policies and protections are independent of movies. Saving a policy creates a new immutable TV version;
-            historical snapshots remain unchanged.
-        </MudText>
-        <MudButton Href="/ranking/tv" StartIcon="@Icons.Material.Filled.ArrowBack" Class="mt-2">TV ranking</MudButton>
-    </div>
+    <SettingsPanelHeader Title="TV ranking settings"
+                         LinkHref="/ranking/tv"
+                         LinkText="TV ranking"
+                         LinkIcon="@Icons.Material.Filled.LiveTv">
+        TV policies and protections are independent of movies. Saving a policy creates a new immutable TV version;
+        historical snapshots remain unchanged.
+    </SettingsPanelHeader>
     <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
         Recommendations are preview-only. All rules apply to the whole series, including its locally stored specials.
         Episode plays count individual plays; viewers are deduplicated across the series. No critic rating is inferred.
@@ -338,6 +334,7 @@
         </MudPaper>
     }
 </MudStack>
+</UnsavedChangesGuard>
 
 @code
 {
@@ -355,6 +352,11 @@
     private bool _savingRule;
     private string? _error;
     private string? _ruleError;
+    private readonly EditSnapshot _policySnapshot = new();
+    private readonly EditSnapshot _ruleSnapshot = new();
+
+    private bool HasUnsavedChanges() =>
+        _policySnapshot.IsChanged(_model) || _ruleSnapshot.IsChanged(_rule);
 
     private string ExternalIdLabel =>
         _rule.Kind switch
@@ -368,6 +370,8 @@
 
     protected override async Task OnInitializedAsync()
     {
+        _ruleSnapshot.Reset(_rule);
+
         try
         {
             _seerrConfigured = SettingsService.IsSeerrConfigured;
@@ -434,6 +438,8 @@
                 })
                 .ToList(),
         };
+
+        _policySnapshot.Reset(_model);
     }
 
     private async Task SavePolicyAsync()
@@ -518,11 +524,14 @@
             Role = rule.Role ?? TvCreditRole.Cast,
             SeasonNumber = rule.SeasonNumber,
         };
+
+        _ruleSnapshot.Reset(_rule);
     }
 
     private void ResetProtection()
     {
         _rule = new();
+        _ruleSnapshot.Reset(_rule);
         _ruleError = null;
     }
 

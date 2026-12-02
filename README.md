@@ -60,16 +60,20 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 | `/status` | Independent Radarr, Sonarr, Plex, and Tautulli health checks, plus an optional Seerr check |
 | `/radarr` | Radarr movie inventory joined with Tautulli watch counts and last-watched dates |
 | `/ranking/movies` | Movie ranking, credits, protection actions, preview recommendations, and confirmed Radarr deletion |
-| `/ranking/movies/settings` | Movie scoring weights, grace periods, storage policy, and protection rules |
 | `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, whole-series or season preview recommendations, confirmed Sonarr deletion, and season rows with a Protect season action |
-| `/ranking/tv/settings` | Independent TV scoring policy, normalization caps, season candidates, and protection rules |
 | `/deletions` | Audit trail of the most recent movie, series and season deletion attempts, and a Needs review section for attempts whose outcome is unknown |
 | `/automation` | Automation status per library, Pause all automation / Resume, Run dry-run now, and run history |
 | `/automation/runs/{id}` | One automation run: what it was pinned to, why it stopped, and what each item would have done |
-| `/automation/settings/movies`, `/automation/settings/tv` | Each library's automation policy: mode (Off or Dry run), limits, target, and version history |
+| `/settings` | Settings, one tab per policy. Each tab has its own route, so a link or a reload opens the same tab: `/settings/movies` (movie scoring weights, grace periods, storage policy, and protection rules; `/settings` opens this tab), `/settings/tv` (independent TV scoring policy, normalization caps, season candidates, and protection rules), and `/settings/automation/movies` and `/settings/automation/tv` (each library's automation policy: mode, Off or Dry run, limits, target, and version history) |
 | `/login` | Single-admin sign-in; the only page, with the error page, that opens without a session |
 
-Existing `/ranking` and `/ranking/settings` links remain aliases for the movie pages.
+Existing `/ranking` links remain an alias for the movie ranking page. The old settings routes redirect to their tab:
+`/ranking/settings` and `/ranking/movies/settings` to `/settings/movies`, `/ranking/tv/settings` to `/settings/tv`, and
+`/automation/settings/movies` and `/automation/settings/tv` to the matching automation tab.
+
+Each settings tab saves on its own, and every save creates a new version. A tab shows only its own settings; switching
+to another tab, or following any other link in the app, while a tab has unsaved changes asks whether to discard them. On
+a phone a **Settings section** select replaces the tab bar.
 
 The Radarr inventory page matches its display-only Tautulli statistics by title and year. The ranking workflow uses the
 more conservative stable-ID correlation described above.
@@ -147,7 +151,7 @@ order, revalidates each one exactly as a confirmed deletion would, and records w
 the reasons) or no longer match the ranked item. No request is sent to Radarr or Sonarr, no deletion audit entry is
 written, and a dry run never delays a manual delete.
 
-- **Policy:** each library has its own versioned policy on `/automation/settings/movies` and `/automation/settings/tv`:
+- **Policy:** each library has its own versioned policy on `/settings/automation/movies` and `/settings/automation/tv`:
   the mode (**Off**, the default, or **Dry run**), the most items and bytes per run (counted from the ranking's expected
   sizes), the free-space target, and the minimum gap between scheduled runs (6 hours to 30 days, 24 hours by default).
   The target must be no larger than the ranking policy's free-space buffer. Saving approves the policy against the
@@ -184,7 +188,7 @@ explicit findings, never favorable cleanup signals.
 #### Season ranking and the season preview
 
 Seasons are ranked for review and can be previewed and protected; season deletion is not available. Season ranking
-is off by default. Turn on "Rank seasons as candidates" in `/ranking/tv/settings`; the next TV run then adds a
+is off by default. Turn on "Rank seasons as candidates" in `/settings/tv`; the next TV run then adds a
 **Seasons** table to each series' details, with every season's status, season score, reclaimable bytes, plays, distinct
 viewers, last watched date, findings, and score breakdown. Season scores are comparable only with other seasons, never
 with series scores, and whole-series ranking is unchanged whether season ranking is on or off.
@@ -256,7 +260,7 @@ the series that Sonarr tags; they protect nothing on a list that has no tag.
      series already in the library. Use the same mode on every list that shares the tag: if any of them uses Sync,
      Sonarr removes the tag from series that no list still contains, including series you tagged by hand. Saving a
      list starts a sync.
-3. In `/ranking/tv/settings`, add a **Sonarr tag** protection rule with the tag's numeric ID. To find the ID, call
+3. In `/settings/tv`, add a **Sonarr tag** protection rule with the tag's numeric ID. To find the ID, call
    `GET api/v3/tag` on Sonarr with the `X-Api-Key` header; do not put the API key in a URL.
 
 Sonarr updates list tags only when it next fetches a list, every 6 to 12 hours for most list types, so a series added to
