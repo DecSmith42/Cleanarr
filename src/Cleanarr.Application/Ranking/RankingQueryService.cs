@@ -60,6 +60,14 @@ public sealed class RankingQueryService(
             .RecommendAsync(snapshots, cancellationToken)
             .ConfigureAwait(false);
 
+        // A per-volume outcome means the snapshots share one run whose fingerprint matches the layout, so its
+        // allocations describe them.
+        var allocations = recommendations.MeasurementStatus == StorageMeasurementStatus.PerVolume && snapshots.Count > 0
+            ? await snapshotStore
+                .GetAllocationsAsync(snapshots[0].RunId, cancellationToken)
+                .ConfigureAwait(false)
+            : new Dictionary<int, StorageAllocation>();
+
         var requesters = new Dictionary<int, SeerrRequestDisplay>();
 
         foreach (var snapshot in snapshots)
@@ -75,6 +83,7 @@ public sealed class RankingQueryService(
                                 snapshots.Any(snapshot => snapshot.Requests is not null) ||
                                 RunTriedSeerr(latestRun, snapshots),
             Requesters = requesters,
+            StorageAllocations = allocations,
         };
     }
 

@@ -386,6 +386,14 @@ public sealed record TvRankingOverview
     {
         UnavailableReason = "No completed TV ranking is available.",
     };
+
+    /// <summary>
+    ///     The storage allocations of <see cref="SnapshotRun" />, keyed by Sonarr series ID, read only when
+    ///     <see cref="Recommendations" /> is per volume, so they belong to a run ranked under the current storage layout;
+    ///     empty otherwise. A series missing from them is <c>storage-path-missing</c>, never allocated.
+    /// </summary>
+    public IReadOnlyDictionary<int, StorageAllocation> StorageAllocations { get; init; } =
+        new Dictionary<int, StorageAllocation>();
 }
 
 public interface ITvRankingQueryService

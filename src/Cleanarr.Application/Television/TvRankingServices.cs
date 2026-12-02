@@ -829,6 +829,15 @@ public sealed class TvRankingQueryService(
                 .GetSeasonSnapshotsAsync(completed.RunId, cancellationToken)
                 .ConfigureAwait(false);
 
+        var (recommendation, allocations) = completed is null
+            ? (new TvStorageRecommendation
+                {
+                    UnavailableReason = "No completed TV ranking is available.",
+                },
+                (IReadOnlyDictionary<int, StorageAllocation>)new Dictionary<int, StorageAllocation>())
+            : await RecommendAsync(completed, snapshots, policy, cancellationToken)
+                .ConfigureAwait(false);
+
         return new()
         {
             LatestRun = latest,
@@ -840,13 +849,10 @@ public sealed class TvRankingQueryService(
                                 true,
             Requesters = requesters,
             Seasons = TvSeasonGrouping.BySeries(seasonRows, snapshots),
-            Recommendations = completed is null
-                ? new()
-                {
-                    UnavailableReason = "No completed TV ranking is available.",
-                }
-                : await RecommendAsync(completed, snapshots, policy, cancellationToken)
-                    .ConfigureAwait(false),
+            Recommendations = recommendation,
+            StorageAllocations = recommendation.IsPerVolume
+                ? allocations
+                : new Dictionary<int, StorageAllocation>(),
             SeasonRecommendations = completed is null
                 ? new()
                 {
@@ -858,29 +864,34 @@ public sealed class TvRankingQueryService(
         };
     }
 
-    // Volume mode reads the fingerprint and allocations of the run the snapshots belong to, never the latest run.
-    private async Task<TvStorageRecommendation> RecommendAsync(
+    // Volume mode reads the fingerprint and allocations of the run the snapshots belong to, never the latest run. The
+    // allocations are returned too, so the page can show each series' volume; legacy mode returns none.
+    private async Task<(TvStorageRecommendation Recommendation, IReadOnlyDictionary<int, StorageAllocation> Allocations)>
+        RecommendAsync(
         RankingRunRecord completed,
         IReadOnlyList<TvRankingItem> snapshots,
         TvPolicySettings policy,
         CancellationToken cancellationToken)
     {
         if (storageLayout is null || storageLayout.IsLegacy)
-            return await recommendations
-                .RecommendAsync(snapshots, policy, cancellationToken)
-                .ConfigureAwait(false);
+            return (await recommendations
+                    .RecommendAsync(snapshots, policy, cancellationToken)
+                    .ConfigureAwait(false),
+                new Dictionary<int, StorageAllocation>());
 
         var allocations = await rankings
             .GetAllocationsAsync(completed.RunId, cancellationToken)
             .ConfigureAwait(false);
 
-        return await recommendations
+        var recommendation = await recommendations
             .RecommendAsync(snapshots,
                 policy,
                 new TvStorageRunContext(completed.StorageLayoutFingerprint, allocations),
                 null,
                 cancellationToken)
             .ConfigureAwait(false);
+
+        return (recommendation, allocations);
     }
 
     public Task TriggerManualRunAsync(CancellationToken cancellationToken = default) =>

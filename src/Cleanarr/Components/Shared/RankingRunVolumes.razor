@@ -1,0 +1,51 @@
+@* The per-volume storage figures a volume-mode run recorded, one row per configured volume. Renders nothing for a
+   legacy run, which records no volume rows. It shows labels and figures only, never a path. *@
+@if (Volumes.Count > 0)
+{
+    <MudText Typo="Typo.subtitle2" Class="mt-3">Storage volumes in this run</MudText>
+    <MudTable Items="Volumes" Dense="true" Elevation="0" Breakpoint="Breakpoint.Sm"
+              aria-label="Storage volumes in this run" data-testid="@TestId">
+        <HeaderContent>
+            <MudTh>Volume</MudTh>
+            <MudTh>Group</MudTh>
+            <MudTh>Status</MudTh>
+            <MudTh>Free</MudTh>
+            <MudTh>Total</MudTh>
+            <MudTh>Selected</MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="Volume">@context.VolumeName.Value</MudTd>
+            <MudTd DataLabel="Group">@(context.GroupName ?? "None")</MudTd>
+            <MudTd DataLabel="Status">
+                <MudChip T="string" Size="Size.Small"
+                         Color="@(context.Status == StorageVolumeStatus.Available
+                                    ? Color.Success
+                                    : Color.Warning)">
+                    @StorageVolumeDisplay.StatusLabel(context.Status)
+                </MudChip>
+            </MudTd>
+            <MudTd DataLabel="Free">@FormatBytes(context.FreeBytes)</MudTd>
+            <MudTd DataLabel="Total">@FormatBytes(context.TotalBytes)</MudTd>
+            <MudTd DataLabel="Selected">
+                @(context.RecommendationItemCount is { } count
+                    ? $"{count} ({FormatBytes(context.RecommendationReclaimedBytes)})"
+                    : "Not selected from")
+            </MudTd>
+        </RowTemplate>
+    </MudTable>
+}
+
+@code {
+
+    [Parameter][EditorRequired]
+    public required IReadOnlyList<RunVolumeMeasurement> Volumes { get; set; }
+
+    [Parameter][EditorRequired]
+    public required string TestId { get; set; }
+
+    private static string FormatBytes(long? bytes) =>
+        bytes is null
+            ? "Unknown"
+            : $"{bytes.Value / (1024d * 1024 * 1024):N1} GB";
+
+}

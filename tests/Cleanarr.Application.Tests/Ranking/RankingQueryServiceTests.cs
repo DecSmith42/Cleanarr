@@ -32,6 +32,9 @@ public sealed class RankingQueryServiceTests
         var replacement = Assert.Single(withoutFirst.Recommendations.Recommendations!.Items);
         Assert.Equal(2, replacement.Movie.TmdbId);
         Assert.Equal(500, replacement.CumulativeReclaimedBytes);
+
+        // Legacy mode never reads allocations: the fake snapshot store would throw.
+        Assert.Empty(all.StorageAllocations);
     }
 
     [Fact]

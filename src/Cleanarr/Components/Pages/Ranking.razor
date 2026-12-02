@@ -100,12 +100,18 @@
                     </MudItem>
                 </MudGrid>
 
+                <RankingRunVolumes Volumes="@run.VolumeMeasurements" TestId="ranking-run-volumes"/>
+
                 <RankingRunWarnings Failures="@run.Failures" DetailSelector="@GetFailureDetails"/>
             }
         </MudPaper>
 
         <MudPaper Class="pa-4" data-testid="ranking-recommendation">
-            <MudText Typo="Typo.h6" GutterBottom="true">Storage recommendation</MudText>
+            <MudText Typo="Typo.h6" GutterBottom="true">
+                @(IsPerVolume
+                    ? "Storage recommendations by volume"
+                    : "Storage recommendation")
+            </MudText>
             @switch (_overview.Recommendations.MeasurementStatus)
             {
                 case StorageMeasurementStatus.Unavailable:
@@ -134,15 +140,134 @@
                               data-testid="ranking-recommendations-withheld">
                         @_overview.Recommendations.WithheldReason Recommendations are withheld until ranking runs again.
                     </MudAlert>
+                    @if (StorageVolumeDisplay.IsLayoutMismatch(_overview.Recommendations.WithheldReason))
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2"
+                                 data-testid="ranking-layout-changed">
+                            Use "Run ranking now" to assign every movie to the configured storage volumes. No bulk delete
+                            is offered until then.
+                        </MudText>
+                    }
 
                     break;
                 case StorageMeasurementStatus.PerVolume:
-                    @* Per-volume cards and their delete-through-rank controls are not built yet: no bulk delete here. *@
-                    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined"
-                              data-testid="ranking-recommendations-per-volume">
-                        Storage volumes are configured, so recommendations are calculated per volume. This page does not
-                        show per-volume recommendations yet.
-                    </MudAlert>
+                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
+                        Each volume group has its own preview against the movie free-space buffer. A bulk delete affects
+                        only the volume group it belongs to.
+                    </MudText>
+
+                    @if (_overview.Recommendations.Volumes.Count == 0)
+                    {
+                        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+                            No ranked movies are available to recommend.
+                        </MudAlert>
+                    }
+
+                    <MudStack Spacing="3">
+                        @foreach (var group in _overview.Recommendations.Volumes)
+                        {
+                            <MudPaper Outlined="true" Class="pa-3" data-testid="@($"ranking-volume-{group.GroupName}")">
+                                <MudText Typo="Typo.subtitle1">@group.GroupName</MudText>
+                                @if (group.Members.Count > 1)
+                                {
+                                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                        One filesystem: @string.Join(", ", group.Members.Select(member => member.Value))
+                                    </MudText>
+                                }
+
+                                @if (group.Set is not { } groupSet)
+                                {
+                                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true"
+                                              Class="mt-2" data-testid="ranking-volume-withheld">
+                                        @StorageVolumeDisplay.WithheldMessage(group.Status, group.FailureCategory)
+                                    </MudAlert>
+                                }
+                                else
+                                {
+                                    <MudGrid Class="mt-1">
+                                        <MudItem xs="6" md="3">
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">Current free space</MudText>
+                                            <MudText>@FormatBytes(groupSet.CurrentFreeBytes)</MudText>
+                                        </MudItem>
+                                        <MudItem xs="6" md="3">
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">Free-space buffer target</MudText>
+                                            <MudText>@FormatBytes(groupSet.FreeSpaceBufferBytes)</MudText>
+                                        </MudItem>
+                                        <MudItem xs="6" md="3">
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">Projected free space</MudText>
+                                            <MudText>@FormatBytes(groupSet.ProjectedFreeBytes)</MudText>
+                                        </MudItem>
+                                        <MudItem xs="6" md="3">
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">Meets buffer</MudText>
+                                            <MudChip T="string" Size="Size.Small" Color="@(groupSet.MeetsBuffer
+                                                                                             ? Color.Success
+                                                                                             : Color.Warning)">
+                                                @(groupSet.MeetsBuffer
+                                                    ? "Yes"
+                                                    : "No")
+                                            </MudChip>
+                                        </MudItem>
+                                    </MudGrid>
+
+                                    @if (group.IdenticalFiguresWarning)
+                                    {
+                                        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true"
+                                                  Class="mt-2" data-testid="ranking-volume-identical">
+                                            Another volume group reports exactly the same free and total space. If they
+                                            are one filesystem, the previews overlap.
+                                        </MudAlert>
+                                    }
+
+                                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+                                        @groupSet.Items.Count selected candidate(s) on this volume group.
+                                    </MudText>
+
+                                    @if (groupSet.Items.Count > 0)
+                                    {
+                                        <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2" Class="flex-wrap mt-2">
+                                            <MudNumericField T="int"
+                                                             Label="Delete through rank"
+                                                             Min="1"
+                                                             Max="@groupSet.Items.Count"
+                                                             Variant="Variant.Outlined"
+                                                             Value="@GetDeleteThroughRank(group.GroupName)"
+                                                             ValueChanged="@(value => _deleteThroughRankByGroup[group.GroupName] = value)"
+                                                             Style="max-width: 12rem"
+                                                             data-testid="@($"delete-through-rank-{group.GroupName}")"/>
+                                            <MudButton Variant="Variant.Filled"
+                                                       Color="Color.Error"
+                                                       StartIcon="@Icons.Material.Filled.DeleteSweep"
+                                                       Disabled="@(_deleteInProgress || !HasBulkDeletionTargets(group.GroupName))"
+                                                       OnClick="@(() => ConfirmDeleteThroughRankAsync(group))"
+                                                       data-testid="@($"delete-recommendations-{group.GroupName}")">
+                                                Delete recommendations
+                                            </MudButton>
+                                        </MudStack>
+
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2">
+                                            Permanently deletes every movie recommended on this volume group from rank 1
+                                            through the selected rank, including its media files.
+                                        </MudText>
+                                    }
+                                }
+                            </MudPaper>
+                        }
+                    </MudStack>
+
+                    @if (_overview.Recommendations.Unallocated.Count > 0)
+                    {
+                        <MudExpansionPanels Class="mt-3" Elevation="0" Outlined="true">
+                            <MudExpansionPanel Text="@($"Not counted on any volume ({_overview.Recommendations.Unallocated.Count})")"
+                                               data-testid="ranking-unallocated">
+                                @foreach (var item in _overview.Recommendations.Unallocated)
+                                {
+                                    <MudText Typo="Typo.body2" data-testid="ranking-unallocated-item">
+                                        @GetMovieLabel(item.TmdbId): @GetNotCountedMessage(item.TmdbId, item.Code)
+                                    </MudText>
+                                }
+                            </MudExpansionPanel>
+                        </MudExpansionPanels>
+                    }
 
                     break;
                 case StorageMeasurementStatus.Available:
@@ -244,8 +369,15 @@
                             viewers
                         </MudTableSortLabel>
                     </MudTh>
+                    @if (IsPerVolume)
+                    {
+                        <MudTh>
+                            <MudTableSortLabel SortBy="new Func<SnapshotRow, object>(r => r.VolumeSortKey)">Volume
+                            </MudTableSortLabel>
+                        </MudTh>
+                    }
                     <MudTh>
-                        <MudTableSortLabel SortBy="new Func<SnapshotRow, object>(r => r.RecommendationRank)">
+                        <MudTableSortLabel SortBy="new Func<SnapshotRow, object>(r => r.RecommendationSortKey)">
                             Recommended
                         </MudTableSortLabel>
                     </MudTh>
@@ -304,11 +436,30 @@
                             : "No plays in lookback"))</MudTd>
                     <MudTd
                         DataLabel="Distinct viewers">@(context.Snapshot.DistinctViewersInLookback?.ToString() ?? "Unknown")</MudTd>
+                    @if (IsPerVolume)
+                    {
+                        <MudTd DataLabel="Volume">
+                            @if (context.VolumeGroup is { } volumeGroup)
+                            {
+                                <MudText Typo="Typo.body2" data-testid="ranking-row-volume">@volumeGroup</MudText>
+                            }
+                            else
+                            {
+                                <MudTooltip Text="@GetNotCountedMessage(context.Snapshot.Movie.TmdbId, null)">
+                                    <MudChip T="string" Size="Size.Small" Color="Color.Warning"
+                                             data-testid="ranking-row-unallocated">Unallocated</MudChip>
+                                </MudTooltip>
+                            }
+                        </MudTd>
+                    }
                     <MudTd DataLabel="Recommended">
                         @if (context.IsRecommended)
                         {
-                            <MudChip T="string" Size="Size.Small" Color="Color.Success">
-                                #@context.RecommendationRank</MudChip>
+                            <MudChip T="string" Size="Size.Small" Color="Color.Success"
+                                     data-testid="ranking-row-rank">
+                                @(context.RecommendationGroup is { } rankGroup
+                                    ? $"{rankGroup} #{context.RecommendationRank}"
+                                    : $"#{context.RecommendationRank}")</MudChip>
 
                             <MudText Typo="Typo.caption"
                                      Color="Color.Secondary">@FormatBytes(context.CumulativeReclaimedBytes!.Value) cumulative
@@ -333,7 +484,7 @@
                     @if (IsExpanded(context))
                     {
                         <MudTr id="@GetRowDetailsId(context)" data-testid="ranking-row-details">
-                            <MudTd colspan="9" Class="pa-4">
+                            <MudTd colspan="@(IsPerVolume ? 10 : 9)" Class="pa-4">
                                 <div class="d-flex align-center gap-2 flex-wrap mb-3">
                                     <MudText Typo="Typo.subtitle2">Protect this movie</MudText>
                                     <MudButton Size="Size.Small"
@@ -466,6 +617,7 @@
     private bool _triggering;
     private bool _deleteInProgress;
     private int _deleteThroughRank = 1;
+    private readonly Dictionary<string, int> _deleteThroughRankByGroup = new(StringComparer.Ordinal);
     private string? _error;
     private RankingProgressSnapshot? _progress;
     private Task? _progressMonitor;
@@ -552,36 +704,93 @@
         await RefreshAsync();
     }
 
+    private bool IsPerVolume => _overview?.Recommendations.MeasurementStatus == StorageMeasurementStatus.PerVolume;
+
+    /// <summary>
+    ///     Builds the table rows. A movie is recommended by the single preview, or, in volume mode, by at most one
+    ///     volume group, whose name it carries with its rank. In volume mode each row also carries the group its
+    ///     allocated volume belongs to, or null when it is not allocated.
+    /// </summary>
     private static IReadOnlyList<SnapshotRow> BuildRows(RankingOverview overview)
     {
-        var recommendationByTmdbId = new Dictionary<int, (int Rank, long CumulativeBytes)>();
-        var items = overview.Recommendations.Recommendations?.Items;
+        var recommendationByTmdbId = new Dictionary<int, (string? Group, int Rank, long CumulativeBytes, int SortKey)>();
+        var groupByVolume = new Dictionary<StorageVolumeName, string>();
 
-        if (items is not null)
+        if (overview.Recommendations.Recommendations?.Items is { } items)
         {
             for (var i = 0; i < items.Count; i++)
-                recommendationByTmdbId[items[i].Movie.TmdbId] = (i + 1, items[i].CumulativeReclaimedBytes);
+                recommendationByTmdbId[items[i].Movie.TmdbId] = (null, i + 1, items[i].CumulativeReclaimedBytes, i + 1);
         }
+
+        for (var groupIndex = 0; groupIndex < overview.Recommendations.Volumes.Count; groupIndex++)
+        {
+            var group = overview.Recommendations.Volumes[groupIndex];
+
+            foreach (var member in group.Members)
+                groupByVolume[member] = group.GroupName;
+
+            if (group.Set is null)
+                continue;
+
+            for (var i = 0; i < group.Set.Items.Count; i++)
+                recommendationByTmdbId[group.Set.Items[i].Movie.TmdbId] =
+                    (group.GroupName, i + 1, group.Set.Items[i].CumulativeReclaimedBytes,
+                        ((groupIndex + 1) * 1_000_000) + i + 1);
+        }
+
+        var perVolume = overview.Recommendations.MeasurementStatus == StorageMeasurementStatus.PerVolume;
 
         return overview
             .Snapshots
             .Select(snapshot =>
             {
                 var isRecommended = recommendationByTmdbId.TryGetValue(snapshot.Movie.TmdbId, out var info);
+                string? volumeGroup = null;
+
+                if (perVolume &&
+                    overview.StorageAllocations.GetValueOrDefault(snapshot.Movie.TmdbId) is
+                        { Code: StorageAllocationCode.Allocated, Volume: { } volume })
+                    volumeGroup = groupByVolume.GetValueOrDefault(volume) ?? volume.Value;
 
                 return new SnapshotRow
                 {
                     Snapshot = snapshot,
+                    RecommendationGroup = isRecommended
+                        ? info.Group
+                        : null,
                     RecommendationRank = isRecommended
                         ? info.Rank
                         : 0,
                     CumulativeReclaimedBytes = isRecommended
                         ? info.CumulativeBytes
                         : null,
+                    VolumeGroup = volumeGroup,
+                    RecommendationSortKey = isRecommended
+                        ? info.SortKey
+                        : 0,
                 };
             })
             .ToList();
     }
+
+    /// <summary>
+    ///     Why a movie is not counted on any volume group, from its stored allocation. With none stored, the outcome's
+    ///     code is used when it names a finding, and otherwise the movie counts as <c>storage-path-missing</c>.
+    /// </summary>
+    private string GetNotCountedMessage(int tmdbId, StorageAllocationCode? code)
+    {
+        var allocation = _overview?.StorageAllocations.GetValueOrDefault(tmdbId);
+
+        if (allocation is null && code is { } outcomeCode && outcomeCode != StorageAllocationCode.Allocated)
+            allocation = StorageAllocation.NotAllocated(outcomeCode);
+
+        return StorageVolumeDisplay.NotCountedMessage(allocation);
+    }
+
+    private string GetMovieLabel(int tmdbId) =>
+        _overview?.Snapshots.FirstOrDefault(snapshot => snapshot.Movie.TmdbId == tmdbId) is { } snapshot
+            ? GetMovieLabel(snapshot)
+            : $"TMDb #{tmdbId}";
 
     private bool IsExpanded(SnapshotRow row) =>
         _expandedTmdbIds.Contains(row.Snapshot.Movie.TmdbId);
@@ -637,6 +846,12 @@
     private IReadOnlyList<string> GetFailureDetails(RankingRunSourceFailure failure)
     {
         if (_overview?.LatestRun is not { } run || (_overview.Snapshots.Any() && _overview.Snapshots[0].RunId != run.RunId))
+            return [];
+
+        // Storage failures name a volume, or count unallocated movies that the "Not counted on any volume" list shows,
+        // so they list no movies here.
+        if (string.Equals(failure.Source, StorageSourceNames.Storage, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(failure.Source, StorageSourceNames.StorageAllocation, StringComparison.OrdinalIgnoreCase))
             return [];
 
         var source = failure.Source.Equals("Tmdb", StringComparison.OrdinalIgnoreCase)
@@ -763,6 +978,9 @@
     private Task ConfirmDeleteThroughRankAsync() =>
         RunExclusiveDeleteAsync(DeleteThroughRankAsync);
 
+    private Task ConfirmDeleteThroughRankAsync(VolumeGroupRecommendation group) =>
+        RunExclusiveDeleteAsync(() => DeleteThroughRankAsync(group.GroupName, group.Members));
+
     // A confirmation that cannot be shown or answered (JS error, disconnected circuit) is not a confirmation.
     private async Task<bool> ConfirmInBrowserAsync(string message)
     {
@@ -855,6 +1073,12 @@
         if (!confirmed)
             return;
 
+        await DeleteTargetsAsync(targets);
+    }
+
+    /// <summary>Deletes the confirmed bulk targets one at a time, in rank order, and reports the outcome.</summary>
+    private async Task DeleteTargetsAsync(IReadOnlyList<SnapshotRow> targets)
+    {
         var deletedTmdbIds = new HashSet<int>();
         var failures = new List<string>();
 
@@ -889,6 +1113,87 @@
         }
     }
 
+    /// <summary>
+    ///     Deletes one volume group's recommendations through the selected rank. The overview is reloaded first, and
+    ///     nothing is sent unless the reloaded outcome is still per volume (which needs the snapshots' run to match the
+    ///     current storage layout) and the group is still present, available, and made of the same volumes. Targets come
+    ///     from the reloaded group only, so another group's movies are never deleted.
+    /// </summary>
+    private async Task DeleteThroughRankAsync(string groupName, IReadOnlyList<StorageVolumeName> members)
+    {
+        var throughRank = GetDeleteThroughRank(groupName);
+
+        try
+        {
+            await LoadOverviewAsync();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Unable to confirm the current recommendations: {ex.Message}", Severity.Error);
+
+            return;
+        }
+
+        if (_overview!.Recommendations.MeasurementStatus != StorageMeasurementStatus.PerVolume)
+        {
+            Snackbar.Add("Per-volume recommendations are no longer available, so nothing was deleted.", Severity.Warning);
+
+            return;
+        }
+
+        var group = _overview.Recommendations.Volumes.FirstOrDefault(volume => volume.GroupName == groupName);
+
+        if (group is not { Status: StorageVolumeStatus.Available, Set: { } set } ||
+            !group.Members.SequenceEqual(members))
+        {
+            Snackbar.Add($"Recommendations for volume {groupName} are no longer available, so nothing was deleted.",
+                Severity.Warning);
+
+            return;
+        }
+
+        var rowsByTmdbId = _rows.ToDictionary(row => row.Snapshot.Movie.TmdbId);
+
+        var targets = set
+            .Items
+            .Take(throughRank)
+            .Select(item => rowsByTmdbId.GetValueOrDefault(item.Movie.TmdbId))
+            .OfType<SnapshotRow>()
+            .Where(row => row.RecommendationGroup == groupName)
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            Snackbar.Add("No remaining recommendations exist within the selected rank.", Severity.Warning);
+
+            return;
+        }
+
+        if (targets.Any(row => row.Snapshot.Movie.RadarrId is null))
+        {
+            Snackbar.Add("The selected recommendations cannot be deleted because a Radarr identity is missing.", Severity.Error);
+
+            return;
+        }
+
+        var highestRank = targets[^1].RecommendationRank;
+        var reclaimedBytes = targets[^1].CumulativeReclaimedBytes ?? 0;
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended movie(s) on volume {groupName}, ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to " + $"{FormatBytes(reclaimedBytes)} on that volume? This removes every selected Radarr record and all media files. " + "The movies will not be added to Radarr's import exclusion list.");
+
+        if (!confirmed)
+            return;
+
+        await DeleteTargetsAsync(targets);
+    }
+
+    private int GetDeleteThroughRank(string groupName) =>
+        _deleteThroughRankByGroup.GetValueOrDefault(groupName, 1);
+
+    private bool HasBulkDeletionTargets(string groupName) =>
+        _rows.Any(row => row.RecommendationGroup == groupName &&
+                         row.IsRecommended &&
+                         row.RecommendationRank <= GetDeleteThroughRank(groupName));
+
     /// <summary>Names the bulk-deletion targets so a rank shift after a rebuild cannot go unnoticed.</summary>
     private static string FormatTargetLabels(IReadOnlyList<SnapshotRow> targets)
     {
@@ -902,7 +1207,7 @@
     }
 
     private bool HasBulkDeletionTargets() =>
-        _rows.Any(row => row.IsRecommended && row.RecommendationRank <= _deleteThroughRank);
+        _rows.Any(row => row.IsRecommended && row.RecommendationGroup is null && row.RecommendationRank <= _deleteThroughRank);
 
     private static IReadOnlyList<MoviePersonCredit> GetDirectors(RankingSnapshot snapshot) =>
         snapshot
@@ -934,7 +1239,21 @@
     {
         public required RankingSnapshot Snapshot { get; init; }
 
+        /// <summary>The volume group whose preview recommends the movie; null in the single preview.</summary>
+        public string? RecommendationGroup { get; init; }
+
         public required int RecommendationRank { get; init; }
+
+        /// <summary>In volume mode, the group the movie's allocated volume belongs to; null when it is not allocated.</summary>
+        public string? VolumeGroup { get; init; }
+
+        public object VolumeSortKey => VolumeGroup ?? string.Empty;
+
+        /// <summary>
+        ///     Orders recommended rows by group, then rank, after the rows that are not recommended: the rank alone in the
+        ///     single preview, and the group's position in the outcome times a million plus the rank in volume mode.
+        /// </summary>
+        public required int RecommendationSortKey { get; init; }
 
         public long? CumulativeReclaimedBytes { get; init; }
 

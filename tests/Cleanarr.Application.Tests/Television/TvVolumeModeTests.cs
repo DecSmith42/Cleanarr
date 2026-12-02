@@ -639,6 +639,9 @@ public sealed class TvVolumeModeTests
         Assert.Equal([1, 2], recommendation.Volumes[0].Items.Select(item => item.SonarrId));
         Assert.Equal([3], recommendation.Volumes[1].Items.Select(item => item.SonarrId));
         Assert.Empty(recommendation.Unallocated);
+
+        // The page reads each series' volume from the completed run's allocations, never the failed run's.
+        Assert.Equal(stores.Allocations[completed.RunId], overview.StorageAllocations);
     }
 
     [Fact]
@@ -667,6 +670,8 @@ public sealed class TvVolumeModeTests
         var overview = await Query(stores, layout, new ForbiddenVolumeMeasurementService()).GetOverviewAsync();
 
         AssertWithheld(overview.Recommendations, StorageVolumeMode.RankingPredatesLayoutReason);
+        Assert.True(StorageVolumeDisplay.IsLayoutMismatch(overview.Recommendations.UnavailableReason));
+        Assert.Empty(overview.StorageAllocations);
     }
 
     /// <summary>Runs one volume-mode TV ranking over series 1 to 4 and returns its stored run.</summary>
