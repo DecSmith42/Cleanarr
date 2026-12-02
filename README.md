@@ -63,7 +63,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 | `/ranking/movies/settings` | Movie scoring weights, grace periods, storage policy, and protection rules |
 | `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, whole-series or season preview recommendations, confirmed Sonarr deletion, and season rows with a Protect season action |
 | `/ranking/tv/settings` | Independent TV scoring policy, normalization caps, season candidates, and protection rules |
-| `/deletions` | Audit trail of the most recent movie and series deletion attempts, and a Needs review section for attempts whose outcome is unknown |
+| `/deletions` | Audit trail of the most recent movie, series and season deletion attempts, and a Needs review section for attempts whose outcome is unknown |
 | `/automation` | Automation status per library, Pause all automation / Resume, Run dry-run now, and run history |
 | `/automation/runs/{id}` | One automation run: what it was pinned to, why it stopped, and what each item would have done |
 | `/automation/settings/movies`, `/automation/settings/tv` | Each library's automation policy: mode (Off or Dry run), limits, target, and version history |
@@ -128,6 +128,13 @@ more conservative stable-ID correlation described above.
   section lists every unresolved attempt however old, even ones beyond the 200 rows the history table shows.
 - **Upgrade note:** pending and failed-after-sending attempts recorded by earlier versions appear in Needs review, and
   raise the banner, straight after upgrading. Review each one once.
+- The audit trail can also record season attempts, ready for season deletion, which no page can start yet. A season
+  entry shows "Sonarr #id, season N", the monitoring choice, a step summary such as "Unmonitored 12 episodes; deleted 3
+  of 5 files; 1 failed; 1 not attempted", what Sonarr reported afterwards, and an expandable list of each request with
+  its Sonarr file ID, size, state, failure and time (never a path). A season entry is **Incomplete** when some files
+  were deleted and some were not, or an outcome is unknown; Incomplete entries, pending ones, and failed ones after a
+  file deletion was sent appear in Needs review. A failed or refused season attempt that sent no file deletion needs no
+  review, even if it unmonitored episodes.
 - Protecting a movie, or a person in a role, removes affected movies from the current recommendations immediately.
   Movie recommendations are withheld until ranking runs again when the scoring policy changed, the ranking is older
   than the data-freshness threshold or future-dated, or a company or Radarr-tag rule was added or updated after the

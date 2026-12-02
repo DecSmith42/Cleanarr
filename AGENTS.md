@@ -16,7 +16,9 @@ other users, roles, or stores of users.
 
 TV runs can also rank every season of every series for review (design 06 PR 2), off by default, and preview seasons
 as an alternative to the whole-series preview (design 06 PR 3). The season preview is preview only. Season protection
-rules protect one season and block whole-series deletion of its series. Per-season/per-episode deletion, Sonarr
+rules protect one season and block whole-series deletion of its series. The season deletion foundation (design 06 PR 4)
+exists with no UI trigger: the Sonarr file-level writes, the stepped audit model and `DeletionAuditor.ExecuteStepsAsync`,
+and the `/deletions` display of season attempts. Per-season/per-episode deletion from a page, Sonarr
 import-list protection, the Seerr requester watch signal, clearing Seerr records after a deletion, and automated cleanup
 execution are not implemented. Automated cleanup is dry-run only (design 08 PR 3): each library's versioned automation
 policy is Off or DryRun, and a dry-run records what automation would delete within its limits and sends nothing.
@@ -72,7 +74,7 @@ deletion are not implemented.
 | `/ranking/movies/settings` | Versioned movie scoring policy and protection-rule editing |
 | `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations with a Whole series / Seasons toggle (the season preview has no delete action), confirmed Sonarr deletion, and season tables with a Protect season action in the details |
 | `/ranking/tv/settings` | Independent TV policy, normalization caps, season-candidate settings, and protection-rule editing, Season rules included |
-| `/deletions` | Deletion audit trail (most recent attempts first), with a Needs review section and review dialog |
+| `/deletions` | Deletion audit trail (most recent attempts first), with a Needs review section and review dialog; season attempts show their target season, a step summary, the post-check and an expandable step list |
 | `/automation` | Automation overview: per-library status and blockers, Pause all / Resume, Run dry-run now, run history |
 | `/automation/runs/{id}` | One automation run: pinned versions, limits, start measurement, stop reason, and its items |
 | `/automation/settings/movies`, `/automation/settings/tv` | Versioned automation policy per library (Off or DryRun only) |
@@ -94,7 +96,8 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   application-owned models.
 - `Cleanarr.Persistence` stores immutable policy versions, ranking runs, source failures, snapshots, score contributions,
   eligibility/protection findings, source timestamps, identity mappings, and the append-only deletion audit trail in
-  SQLite. Snapshots may hold a Seerr request count, the latest request date, and the latest requester's opaque Seerr
+  SQLite, with a season attempt's steps in `DeletionAuditSteps` (file IDs, sizes and an episode count; never a path,
+  title or episode ID). Snapshots may hold a Seerr request count, the latest request date, and the latest requester's opaque Seerr
   user ID (owner decision). They never hold a requester name or email, and `EntitySafetyTests` allows exactly that one
   ID property on each snapshot entity. Requester display names live only in the in-memory `ISeerrRequesterDirectory`,
   replaced when a run completes and empty after a restart. They appear only in the ranking details: never in the table
@@ -239,6 +242,23 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   that write fails, `DeletionAuditUnavailableException` blocks the DELETE. After the request, the entry records deleted
   or failed; if that last write fails it stays pending, meaning the media may have been deleted. Callers state whether
   the request came from a single row or a bulk action.
+- Season attempts (design 06 PR 4, no caller yet) use `DeletionAuditor.ExecuteStepsAsync`, never `ExecuteAsync`, which
+  movies and whole series keep unchanged. It refuses any kind but `Season` and any automated context before the lock.
+  Revalidation returns a `DeletionPlan` (at most one unmonitor step, first, then at least one file step, each file
+  once, matching the monitoring choice; anything else is audited Failed with nothing sent), then the session gate runs
+  once. The write-ahead (`AddWithStepsAsync`) saves the Pending entry with `DeleteRequestSent=false` and every step
+  Planned. Before each step: cancellation, then the delegate's recheck for a file step (`DeletionRefusedException` stops
+  with `ConditionsChanged`, any other throw with its usual category), then `SeasonAttemptMaxDuration` (10 minutes from
+  `RevalidationStartedUtc`, `TimeLimitReached`). Each step is written Planned to Sent before it is sent and Sent to its
+  result after; the first file step's Planned-to-Sent write also sets `DeleteRequestSent` one way. A failed Sent write
+  sends nothing more; a failed result write leaves the step Sent and stops; a throw from the send delegate is
+  `Unknown`. Remaining steps become NotAttempted best-effort. The post-check runs only after a file DELETE, and
+  `DeletionStepOutcomes.Decide` is the one statement of the outcome rules: Refused (a recheck or cap stop before any
+  file step was sent, with one fixed reason from `DeletionStepRefusals`), Deleted, Incomplete, or Failed. Stops after
+  the write-ahead are returned in a `DeletionStepsResult`, not thrown. The store enforces every step and entry
+  transition with one conditional write (see `IDeletionAuditStore`): `CompleteAsync` takes only Deleted or Failed and
+  only entries with no steps; `CompleteStepsAsync` and `CompleteRefusedAsync` take only entries with steps, and Refused
+  only while `DeleteRequestSent` is false.
 - `DeletionAuditor` calls `IDeletionSessionGate` after revalidation and before the pending audit write, inside the same
   try, because a bulk delete is one event handler that the circuit guard never sees again. A refusal is audited as
   Refused with `DeleteRequestSent=false`, per item. Never call the gate inside the DELETE try: the pending row already
@@ -253,7 +273,8 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   `IMovieDeletionRevalidator` and `ISeriesDeletionRevalidator`); the management services only delegate to them. New
   revalidation checks go in the revalidators, not the services, and any new deletion path calls the same revalidator
   rather than a copy.
-- `DeletionTargetLocks` is the only deletion lock: a singleton keyed by library and Radarr movie or Sonarr series ID.
+- `DeletionTargetLocks` is the only deletion lock: a singleton keyed by library and Radarr movie or Sonarr series ID. A
+  season attempt shares its series' key, so it and a whole-series attempt of that series contend.
   `DeletionAuditor` takes it before revalidation and holds it until the attempt's final audit write, for every trigger,
   so attempts on one target run one at a time and the later one revalidates against what the earlier one left.
   Attempts on different targets never wait for each other. A wait over 30 seconds throws
@@ -261,14 +282,15 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   no source call. It is not a veto, although it derives from `DeletionRefusedException`; anything that counts vetoes
   must check for it first. An uncontended lock is taken without checking the caller's token; a contended one queues.
 - `ILiveDeletionAttempts` holds the audit IDs of attempts still running in this process. The auditor registers an
-  attempt inside the lock just before the pending write and removes it after the final audit write, so a pending entry
+  attempt inside the lock just before the pending write (or a season attempt's write-ahead, for all of its steps) and
+  removes it after the final audit write, so a pending entry
   that is not live belongs to an attempt that ended without recording its outcome. Only `DeletionReviewService` reads
   it.
 - Unresolved attempts (design 08 X4): a Pending entry not held by a live attempt (whatever its age, with no threshold),
-  or a Failed entry with `DeleteRequestSent=true`, with no review. `DeletionAttemptResolution.MayNeedReview` states the
-  outcome rule and `DeletionAuditRepository` repeats it in SQL; keep them in step. `DeletionAttemptResolution.KindsFor`
-  maps a library to media kinds (TV is `Series`), and the D17 exclusion reads with it too; when design 06 adds
-  `Season` and `Incomplete`, both must be extended so TV covers `Season` and every `Incomplete` entry is unresolved. `IDeletionAuditStore.GetUnresolvedSentAttemptsAsync`
+  any Incomplete entry, or a Failed entry with `DeleteRequestSent=true`, with no review. A Failed or Refused season entry
+  with `DeleteRequestSent=false` is resolved even when its unmonitor step was sent. `DeletionAttemptResolution.MayNeedReview`
+  states the outcome rule and `DeletionAuditRepository` repeats it in SQL; keep them in step. `DeletionAttemptResolution.KindsFor`
+  maps a library to media kinds (TV is `Series` and `Season`), and the D17 exclusion reads with it too. `IDeletionAuditStore.GetUnresolvedSentAttemptsAsync`
   returns raw rows with no limit; every reader goes through `IDeletionReviewService`, which drops live Pending entries
   using a live-set snapshot taken after the query. The `/deletions` Needs review section and the layout banner use only
   that service, and the banner reads only the database, never Radarr or Sonarr.
@@ -276,8 +298,9 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   per audit entry by primary key, with no free-text column. It never changes the audit row and never retries anything.
   `AddReviewAsync` checks and inserts in one transaction and refuses an entry that needs no review or already has one;
   the service also refuses a live attempt. Review hints read each manager's catalog once, only when the section is not
-  empty, and any failure is "could not check". `HasDeletedIdentityAsync` (anti-churn, for automation) counts a Deleted
-  outcome or a `ConfirmedDeleted` review on an entry of the asked media kind.
+  empty, and any failure is "could not check"; a season entry's hint reads its series record. `HasDeletedIdentityAsync`
+  (anti-churn, for automation) counts a Deleted outcome or a `ConfirmedDeleted` review on an entry of the asked media
+  kind, so a deleted season never counts as a deleted series.
 - `DeletionTrigger.Automated` exists for design 08's runner. The public `DeletionAuditContext` constructor, so both
   public delete methods, and `DeletionAuditor.ExecuteAsync` refuse it with `ArgumentException` before the lock, any
   source call or any audit write. Only the internal context constructor sets `AutomationRunId` and
@@ -564,7 +587,17 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   value, as queued too. History season and episode indexes read a missing, empty, negative, or unparsable value as
   null. Children metadata skips at most one show entry with no rating key and no type (Plex's "All episodes") and
   rejects any other unverifiable child, including an empty list. The E2E Tautulli fake serves configured children
-  metadata; the other fakes throw `NotSupportedException` for the methods nothing uses yet.
+  metadata and the E2E Sonarr fake serves the settings and the queue; unit-test doubles throw `NotSupportedException`
+  for the methods their tests do not use.
+- Sonarr writes for season cleanup (design 06 PR 4): `ISonarrClient.DeleteEpisodeFileAsync` (`DELETE
+  api/v3/episodefile/{id}`, 404 alone is `NotFound`) and `SetEpisodesMonitoredAsync` (`PUT api/v3/episode/monitor`,
+  refusing an empty, repeated or non-positive ID list before sending, and rejecting a response that does not list
+  exactly the requested episodes, each with the requested flag). Each sends exactly one request and never retries.
+  Other failure statuses keep `HttpRequestException.StatusCode`; a transport failure or timeout has none, because
+  Sonarr may have applied it. Only the client, the E2E fake and the auditor reference them until design 06 PR 5
+  (`SeasonWrites_AreReachableFromNoPageOrService` enforces it). `FakeSonarrClient` records file deletes and monitoring
+  changes (later reads reflect them), serves a configured queue and media-management settings, and injects faults:
+  `FileDeleteFaults` (Fail, TimeOut or NotFound on the Nth file DELETE) and `MonitorException`.
 - `/status` must continue checking Radarr, Sonarr, Plex, and Tautulli independently, and Seerr when it is configured;
   an unconfigured Seerr shows "Not configured" and is never called.
 - Seerr is the only optional client. Its rules:

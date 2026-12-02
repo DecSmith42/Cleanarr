@@ -1,7 +1,8 @@
 # Design: per-season TV cleanup (and when to go per-episode)
 
-Status: in progress. PRs 1-3 (section 15) are implemented: read-only season source data, preview-only season
-ranking, and season protections with the season preview. PRs 4 and 5 are not. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 6,
+Status: in progress. PRs 1-4 (section 15) are implemented: read-only season source data, preview-only season
+ranking, season protections with the season preview, and the audit and Sonarr write foundation with no UI trigger.
+PR 5 is not. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 6,
 "Per-season and per-episode TV cleanup". It covers season-level candidates in full. Episode-level candidates are out of
 scope, and [section 14](#14-episode-level-candidates-what-would-trigger-them) says what evidence would justify them.
 
@@ -1234,6 +1235,38 @@ Tests:
 - `DeletionTargetLocks`: a season attempt and a whole-series attempt of the same series share one key, so the second
   waits and then gets the `Busy` refusal (audited, `DeleteRequestSent = false`, not a veto). Attempts on different series
   do not contend.
+
+As shipped in PR 4 (where the code differs from the sections above):
+
+- **Order.** Design 08 PR 2 had landed, so this PR did the X4 reconciliation: `MayNeedReview` and its SQL twin treat
+  every `Incomplete` entry as unresolved, `KindsFor(Television)` is `Series` and `Season`, and the D17 exclusion
+  covers season attempts through it with no other change. `DeletionAuditStepRepositoryTests` holds the unresolved-query
+  test, beside the transition tests.
+- **Store methods.** `CompleteAsync` is not extended. It now accepts only `Deleted` or `Failed`, and only for an entry
+  with no steps, so the single-request paths cannot record `Incomplete` or `Refused` after sending. Stepped entries
+  complete through `CompleteStepsAsync` (`Deleted`, `Incomplete` or `Failed`, with the post-check counts) and
+  `CompleteRefusedAsync` (the `Pending -> Refused` transition with its one reason row, only while
+  `DeleteRequestSent` is false). The step transitions are `AddWithStepsAsync`, `MarkStepSentAsync` (the repository
+  sets `DeleteRequestSent` from the step's kind in the same transaction, not from a caller flag),
+  `RecordStepResultAsync` and `MarkStepsNotAttemptedAsync`. `AddAsync` refuses an entry with steps.
+- **Auditor.** `ExecuteStepsAsync` refuses any media kind but `Season`, and an automated context, before the lock. It
+  validates the plan after revalidation (at most one unmonitor step, first; at least one file step; each file once; the
+  steps match the monitoring choice), so a plan that would be vacuously `Deleted` is audited `Failed` with nothing
+  sent. A throw from the step delegate records the step `Unknown`, never `Failed`, because the request may have been
+  applied; only an explicit `Failed` result is `Failed`. The post-check runs only after a file DELETE was sent.
+  NotAttempted steps carry the stop's category for every stop. It returns a `DeletionStepsResult` (the outcome,
+  whether the final write succeeded, the stop category, the steps and the post-check). The outcome rules live in
+  `DeletionStepOutcomes.Decide` and the fixed reasons in `DeletionStepRefusals`.
+- **Client.** `SetEpisodesMonitoredAsync` also refuses an empty, repeated or non-positive ID list before sending, and
+  rejects a response episode whose `monitored` is missing. A timeout or transport failure is an
+  `HttpRequestException` with no `StatusCode`, and a failure status keeps it, so PR 5 can tell "Sonarr answered with
+  an error" (`Failed`) from "no answer" (`Unknown`).
+- **`/deletions`.** The step list is an ordered list (request, state and failure, time) inside an expansion panel,
+  not a table, so it wraps in the Details column and on phones. A season entry's review hint reads its series record
+  and says to check the season's files.
+- **Acceptance guard.** `TvScenarioTests.SeasonWrites_AreReachableFromNoPageOrService` fails if anything in `src`
+  besides the client, the E2E fake and the auditor references the new writes or `ExecuteStepsAsync`; PR 5 updates it.
+- **Migration.** `AddSeasonDeletionAudit` adds six nullable `DeletionAudits` columns and the `DeletionAuditSteps` table.
 
 ### PR 5: Single-row season deletion
 
