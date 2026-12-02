@@ -228,7 +228,7 @@ public sealed class TvScenarioTests
     }
 
     [Fact]
-    public async Task FakeIntegrations_ExposeOnlyWholeSeriesDeletionAndRetainAllOwnedSeasonsAndSpecials()
+    public async Task FakeIntegrations_ExposeSeriesAndFileDeletionOnlyAndRetainAllOwnedSeasonsAndSpecials()
     {
         await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Populated);
         var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
@@ -241,10 +241,63 @@ public sealed class TvScenarioTests
         Assert.Equal(2, episodes.Count(episode => episode.EpisodeFileId == files[0].Id));
         Assert.Equal(3, tautulli.ShowMetadata.Count);
 
-        Assert.Equal([nameof(ISonarrClient.DeleteSeriesAsync)],
+        // Design 06 PR 4 adds the file-level DELETE for season cleanup; nothing deletes individual episodes.
+        Assert.Equal([nameof(ISonarrClient.DeleteEpisodeFileAsync), nameof(ISonarrClient.DeleteSeriesAsync)],
             typeof(ISonarrClient)
                 .GetMethods()
                 .Where(method => method.Name.Contains("Delete", StringComparison.OrdinalIgnoreCase))
-                .Select(method => method.Name));
+                .Select(method => method.Name)
+                .Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void SeasonWrites_AreReachableFromNoPageOrService()
+    {
+        // Design 06 PR 4 acceptance: no page can start a season deletion yet. The file DELETE, the monitoring change and
+        // the stepped auditor are called only by their own definitions and the E2E fake until PR 5 adds the service.
+        string[] allowed =
+        [
+            Path.Combine("Cleanarr.Sonarr", "ISonarrClient.cs"),
+            Path.Combine("Cleanarr.Sonarr", "SonarrClient.cs"),
+            Path.Combine("Cleanarr.E2EHost", "Fakes", "FakeSonarrClient.cs"),
+            Path.Combine("Cleanarr.Application", "Deletion", "DeletionAuditor.cs"),
+            Path.Combine("Cleanarr.Application", "Deletion", "DeletionSteps.cs"),
+            Path.Combine("Cleanarr.Application", "Deletion", "DeletionAuditEntry.cs"),
+        ];
+
+        var source = SourceDirectory();
+
+        var callers = Directory
+            .EnumerateFiles(source, "*.*", SearchOption.AllDirectories)
+            .Where(path => path.EndsWith(".cs", StringComparison.Ordinal) ||
+                           path.EndsWith(".razor", StringComparison.Ordinal))
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}",
+                               StringComparison.Ordinal) &&
+                           !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}",
+                               StringComparison.Ordinal))
+            .Where(path => !allowed.Contains(Path.GetRelativePath(source, path)))
+            .Where(path =>
+            {
+                var text = File.ReadAllText(path);
+
+                return text.Contains(nameof(ISonarrClient.DeleteEpisodeFileAsync), StringComparison.Ordinal) ||
+                       text.Contains(nameof(ISonarrClient.SetEpisodesMonitoredAsync), StringComparison.Ordinal) ||
+                       text.Contains("ExecuteStepsAsync", StringComparison.Ordinal);
+            })
+            .Select(path => Path.GetRelativePath(source, path))
+            .ToList();
+
+        Assert.Empty(callers);
+    }
+
+    private static string SourceDirectory()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "Cleanarr.slnx")))
+                return Path.Combine(directory.FullName, "src");
+        }
+
+        throw new DirectoryNotFoundException("The repository root was not found above the test output.");
     }
 }

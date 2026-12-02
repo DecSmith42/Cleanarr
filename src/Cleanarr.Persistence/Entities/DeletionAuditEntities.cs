@@ -3,7 +3,9 @@ namespace Cleanarr.Persistence.Entities;
 /// <summary>
 ///     EF Core entity for one deletion attempt's audit record. Enums are stored as member names for readability and
 ///     migration stability. The ranking run is referenced by value, not a foreign key, so audit rows never depend on
-///     ranking history being retained. Rows are append-only: only a pending row's outcome is ever updated, once.
+///     ranking history being retained. Rows are append-only: only a pending row's outcome (with a season attempt's
+///     post-check counts) is ever updated, once, and a season attempt's <see cref="DeleteRequestSent" /> may change
+///     once from false to true with its first file step.
 /// </summary>
 public sealed class DeletionAuditEntity
 {
@@ -47,9 +49,50 @@ public sealed class DeletionAuditEntity
 
     public string? FailureCategory { get; set; }
 
+    /// <summary>The Sonarr season number of a season attempt; null for every other row.</summary>
+    public int? SeasonNumber { get; set; }
+
+    /// <summary>A <c>DeletionMonitoringChoice</c> member name, for a season attempt.</summary>
+    public string? MonitoringChoice { get; set; }
+
+    public bool? SonarrAutoUnmonitor { get; set; }
+
+    public bool? RecycleBinConfigured { get; set; }
+
+    public int? PostCheckRemainingFileCount { get; set; }
+
+    public int? PostCheckNewFileCount { get; set; }
+
     public List<DeletionAuditReasonEntity> RefusalReasons { get; set; } = [];
 
     public List<DeletionAuditContributionEntity> Contributions { get; set; } = [];
+
+    public List<DeletionAuditStepEntity> Steps { get; set; } = [];
+}
+
+/// <summary>
+///     One step of a season attempt: a Sonarr file ID and size, or an episode count, and the step's state. Never a path,
+///     a title, or episode IDs. A step only moves forward, by conditional update.
+/// </summary>
+public sealed class DeletionAuditStepEntity
+{
+    public Guid AuditId { get; set; }
+
+    public int Position { get; set; }
+
+    public string Kind { get; set; } = string.Empty;
+
+    public int? EpisodeFileId { get; set; }
+
+    public int? EpisodeCount { get; set; }
+
+    public long? SizeBytes { get; set; }
+
+    public string State { get; set; } = string.Empty;
+
+    public string? FailureCategory { get; set; }
+
+    public DateTimeOffset UpdatedUtc { get; set; }
 }
 
 public sealed class DeletionAuditReasonEntity

@@ -48,6 +48,7 @@ public sealed class EntitySafetyTests
         typeof(DeletionAuditEntity),
         typeof(DeletionAuditReasonEntity),
         typeof(DeletionAuditContributionEntity),
+        typeof(DeletionAuditStepEntity),
         typeof(RankingSnapshotStorageAllocationEntity),
         typeof(TvSnapshotStorageAllocationEntity),
         typeof(RankingRunVolumeMeasurementEntity),
@@ -98,6 +99,7 @@ public sealed class EntitySafetyTests
     [InlineData(typeof(DeletionAuditReasonEntity))]
     [InlineData(typeof(DeletionAuditContributionEntity))]
     [InlineData(typeof(DeletionAuditReviewEntity))]
+    [InlineData(typeof(DeletionAuditStepEntity))]
     [InlineData(typeof(MovieAutomationPolicyEntity))]
     [InlineData(typeof(TvAutomationPolicyEntity))]
     [InlineData(typeof(AutomationControlEventEntity))]
@@ -187,5 +189,30 @@ public sealed class EntitySafetyTests
             .ToList();
 
         Assert.Equal([nameof(DeletionAuditReviewEntity.Resolution)], strings);
+    }
+
+    /// <summary>
+    ///     A season attempt's step records a Sonarr file ID and size or an episode count, and enum member names: never a
+    ///     path, a title, episode IDs, or free text.
+    /// </summary>
+    [Fact]
+    public void DeletionAuditStepEntity_StoresIdsCountsAndEnumNamesOnly()
+    {
+        var properties = typeof(DeletionAuditStepEntity)
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .ToList();
+
+        Assert.DoesNotContain(properties,
+            p => new[] { "path", "title", "name", "episodeid" }.Any(f =>
+                p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)));
+
+        Assert.Equal([
+                nameof(DeletionAuditStepEntity.Kind),
+                nameof(DeletionAuditStepEntity.State),
+                nameof(DeletionAuditStepEntity.FailureCategory),
+            ],
+            properties
+                .Where(p => p.PropertyType == typeof(string))
+                .Select(p => p.Name));
     }
 }

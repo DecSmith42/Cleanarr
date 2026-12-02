@@ -177,7 +177,9 @@ and 06 both follow this.
     snapshot tables, and the read-only Seasons table); 06 PR 3, the Season protection kind (series and season vetoes,
     settings and "Protect season"), the season preview with its disjointness guard and the Whole series / Seasons
     toggle, and the 06-D17 changed-series exclusion in the single-path, per-volume and season previews, with the season
-    preview withheld in volume mode.
+    preview withheld in volume mode; 06 PR 4, the audit and Sonarr write foundation with no UI trigger (the stepped
+    audit model and `ExecuteStepsAsync`, the Sonarr file-delete and monitor writes, the X4 reconciliation with
+    `Incomplete` and `Season`, and the `/deletions` display of season attempts).
 11. 07 PRs 1-6, after 01 PR 3. Done: 07 PRs 1-5. 07 PR 1, volume identity and the shared `StorageVolumeMeasurer`; 07 PR 2,
     storage layout configuration and startup validation, with volume mode withholding every preview; 07 PR 3, Radarr
     and Sonarr paths, allocation during movie and TV runs, and the `AddMultiVolumeStorage` migration (fingerprints,

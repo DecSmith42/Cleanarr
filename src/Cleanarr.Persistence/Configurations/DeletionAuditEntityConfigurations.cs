@@ -58,6 +58,17 @@ internal static class DeletionAuditEntityConfigurations
             .HasMaxLength(30);
 
         audit
+            .Property(a => a.MonitoringChoice)
+            .HasMaxLength(30);
+
+        audit
+            .HasMany(a => a.Steps)
+            .WithOne()
+            .HasForeignKey(s => s.AuditId)
+            .HasPrincipalKey(a => a.Id)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        audit
             .HasMany(a => a.RefusalReasons)
             .WithOne()
             .HasForeignKey(r => r.AuditId)
@@ -100,5 +111,26 @@ internal static class DeletionAuditEntityConfigurations
         contribution
             .Property(c => c.DisplayName)
             .HasMaxLength(200);
+
+        var step = model.Entity<DeletionAuditStepEntity>();
+        step.ToTable("DeletionAuditSteps");
+
+        step.HasKey(s => new
+        {
+            s.AuditId,
+            s.Position,
+        });
+
+        step
+            .Property(s => s.Kind)
+            .HasMaxLength(30);
+
+        step
+            .Property(s => s.State)
+            .HasMaxLength(30);
+
+        step
+            .Property(s => s.FailureCategory)
+            .HasMaxLength(30);
     }
 }

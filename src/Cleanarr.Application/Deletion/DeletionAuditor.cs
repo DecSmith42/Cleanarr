@@ -24,9 +24,20 @@ namespace Cleanarr.Application.Deletion;
 ///         <see cref="DeletionTargetBusyException" /> and nothing is sent. From just before the pending entry until
 ///         the final audit write the attempt is registered in <see cref="ILiveDeletionAttempts" />.
 ///     </para>
+///     <para>
+///         <see cref="ExecuteStepsAsync" /> runs a multi-step season attempt (design 06 sections 11.3 and 12) on the
+///         same core: the same lock, session gate, live registration and stopped-attempt audit, with a write-ahead
+///         that records every step as Planned and a conditional write before and after each step.
+///     </para>
 /// </summary>
 public sealed class DeletionAuditor
 {
+    /// <summary>
+    ///     The longest a season attempt may run, measured from when its revalidation began. No step is sent after it.
+    ///     A step already sent is never interrupted. A code constant, not configuration (design 06 owner decision).
+    /// </summary>
+    public static readonly TimeSpan SeasonAttemptMaxDuration = TimeSpan.FromMinutes(10);
+
     private readonly IClock _clock;
     private readonly ILiveDeletionAttempts _liveAttempts;
     private readonly ILogger<DeletionAuditor> _logger;
@@ -72,14 +83,104 @@ public sealed class DeletionAuditor
             throw new ArgumentException("An automated deletion attempt cannot use the manual deletion path.",
                 nameof(audit));
 
+        // A season attempt has steps, so it must use ExecuteStepsAsync and never a single request.
+        if (audit.MediaKind == DeletionMediaKind.Season)
+            throw new ArgumentException("A season attempt runs in steps.", nameof(audit));
+
         var id = Guid.NewGuid();
         var attemptedUtc = _clock.UtcNow;
-        IAsyncDisposable targetLock;
 
+        var targetLock = await AcquireTargetLockAsync(audit, id, attemptedUtc, cancellationToken)
+            .ConfigureAwait(false);
+
+        // Released only after the attempt's final audit write.
+        await using (targetLock.ConfigureAwait(false))
+        {
+            await ExecuteLockedAsync(audit, id, attemptedUtc, revalidateAsync, deleteAsync, cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    ///     Runs one explicitly confirmed season attempt: revalidation, one session-gate check, a write-ahead that
+    ///     records every step as Planned, then each step in order, a best-effort post-check, and the outcome.
+    /// </summary>
+    /// <param name="audit">The attempt's audit facts. The media kind must be <see cref="DeletionMediaKind.Season" />.</param>
+    /// <param name="revalidateAsync">
+    ///     Execution-time revalidation. It returns the plan only when the attempt may proceed, and otherwise throws, as
+    ///     for <see cref="ExecuteAsync" />. Nothing is sent when it throws.
+    /// </param>
+    /// <param name="recheckStepAsync">
+    ///     The cheap recheck before each file step. It throws <see cref="DeletionRefusedException" /> when a condition
+    ///     changed, which stops the attempt with <see cref="DeletionFailureCategory.ConditionsChanged" />; any other
+    ///     exception stops it with that exception's usual category. It sends nothing.
+    /// </param>
+    /// <param name="executeStepAsync">
+    ///     Sends one step and classifies the answer. It should send with no cancellation, so a request is never
+    ///     abandoned half-sent. A throw leaves the step <see cref="DeletionStepState.Unknown" />.
+    /// </param>
+    /// <param name="postCheckAsync">The read-only post-check, run only when a file DELETE was sent. A throw is no post-check.</param>
+    /// <param name="cancellationToken">
+    ///     The caller's token. It is checked before each step; a step already sent is never cancelled.
+    /// </param>
+    /// <returns>
+    ///     What the attempt did once its write-ahead was saved. Stops before that are thrown, as for
+    ///     <see cref="ExecuteAsync" />: refused, identity changed, failed revalidation, and an unavailable audit.
+    /// </returns>
+    public async Task<DeletionStepsResult> ExecuteStepsAsync(
+        DeletionAuditContext audit,
+        Func<Task<DeletionPlan>> revalidateAsync,
+        Func<DeletionStep, Task> recheckStepAsync,
+        Func<DeletionStep, Task<DeletionStepResult>> executeStepAsync,
+        Func<Task<DeletionPostCheck?>> postCheckAsync,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(audit);
+        ArgumentNullException.ThrowIfNull(revalidateAsync);
+        ArgumentNullException.ThrowIfNull(recheckStepAsync);
+        ArgumentNullException.ThrowIfNull(executeStepAsync);
+        ArgumentNullException.ThrowIfNull(postCheckAsync);
+
+        // No automation runner exists, and a season attempt must pass the manual session gate.
+        if (audit.Trigger == DeletionTrigger.Automated || audit.AutomationRunId is not null)
+            throw new ArgumentException("An automated deletion attempt cannot use the manual deletion path.",
+                nameof(audit));
+
+        // Movies and whole series keep their single-request path.
+        if (audit.MediaKind != DeletionMediaKind.Season)
+            throw new ArgumentException("Only a season attempt runs in steps.", nameof(audit));
+
+        var id = Guid.NewGuid();
+        var attemptedUtc = _clock.UtcNow;
+
+        var targetLock = await AcquireTargetLockAsync(audit, id, attemptedUtc, cancellationToken)
+            .ConfigureAwait(false);
+
+        // Released only after the attempt's final audit write.
+        await using (targetLock.ConfigureAwait(false))
+        {
+            return await ExecuteStepsLockedAsync(audit,
+                    id,
+                    attemptedUtc,
+                    revalidateAsync,
+                    recheckStepAsync,
+                    executeStepAsync,
+                    postCheckAsync,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
+    private async Task<IAsyncDisposable> AcquireTargetLockAsync(
+        DeletionAuditContext audit,
+        Guid id,
+        DateTimeOffset attemptedUtc,
+        CancellationToken cancellationToken)
+    {
         try
         {
             // Before revalidation, so a later attempt on the same target revalidates only after this one has ended.
-            targetLock = await _targetLocks
+            return await _targetLocks
                 .AcquireAsync(DeletionTargetKey.For(audit.MediaKind, audit.ManagerId), cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -92,14 +193,438 @@ public sealed class DeletionAuditor
 
             throw;
         }
+    }
 
-        // Released only after the attempt's final audit write.
-        await using (targetLock.ConfigureAwait(false))
+    private async Task<DeletionStepsResult> ExecuteStepsLockedAsync(
+        DeletionAuditContext audit,
+        Guid id,
+        DateTimeOffset attemptedUtc,
+        Func<Task<DeletionPlan>> revalidateAsync,
+        Func<DeletionStep, Task> recheckStepAsync,
+        Func<DeletionStep, Task<DeletionStepResult>> executeStepAsync,
+        Func<Task<DeletionPostCheck?>> postCheckAsync,
+        CancellationToken cancellationToken)
+    {
+        DeletionPlan plan;
+
+        try
         {
-            await ExecuteLockedAsync(audit, id, attemptedUtc, revalidateAsync, deleteAsync, cancellationToken)
+            plan = await revalidateAsync()
+                .ConfigureAwait(false);
+
+            ValidatePlan(audit, plan, attemptedUtc, _clock.UtcNow);
+
+            // Once per attempt, after revalidation and before the write-ahead, as for a single request.
+            await _sessionGate
+                .EnsureActiveAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
+        catch (Exception exception)
+        {
+            await TryAddAsync(DescribeStoppedAttempt(audit.ToEntry(id, attemptedUtc, DeletionAuditOutcome.Failed),
+                    exception,
+                    cancellationToken))
+                .ConfigureAwait(false);
+
+            throw;
+        }
+
+        // Live from before the write-ahead until after the final write, across every step.
+        using var live = _liveAttempts.Register(id);
+
+        var plannedUtc = _clock.UtcNow;
+
+        var steps = plan
+            .Steps
+            .Select((step, position) => new DeletionAuditStep
+            {
+                Position = position,
+                Kind = step.Kind,
+                EpisodeFileId = step.EpisodeFileId,
+                EpisodeCount = step.Kind == DeletionStepKind.UnmonitorEpisodes
+                    ? step.EpisodeIds.Count
+                    : null,
+                SizeBytes = step.SizeBytes,
+                State = DeletionStepState.Planned,
+                UpdatedUtc = plannedUtc,
+            })
+            .ToArray();
+
+        // No file DELETE is sent yet; the first file step sets the flag.
+        var pending = audit.ToEntry(id, attemptedUtc, DeletionAuditOutcome.Pending) with
+        {
+            DeleteRequestSent = false,
+
+            // A copy: the loop below updates its own array as the steps run.
+            Steps = steps.ToArray(),
+        };
+
+        try
+        {
+            await _store
+                .AddWithStepsAsync(pending, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            var cancelled = exception is OperationCanceledException && cancellationToken.IsCancellationRequested;
+
+            // Reusing the ID keeps one entry per attempt even if the interrupted write was in fact committed.
+            await TryAddAsync(pending with
+                {
+                    Outcome = DeletionAuditOutcome.Failed,
+                    Steps = [],
+                    FailureCategory = cancelled
+                        ? DeletionFailureCategory.Cancelled
+                        : DeletionFailureCategory.AuditUnavailable,
+                    CompletedUtc = _clock.UtcNow,
+                })
+                .ConfigureAwait(false);
+
+            if (cancelled)
+                throw;
+
+            _logger.LogError("Deletion audit entry {AuditId} could not be saved ({ExceptionType}); deletion blocked.",
+                id,
+                exception.GetType()
+                    .Name);
+
+            throw new DeletionAuditUnavailableException(exception);
+        }
+
+        DeletionFailureCategory? stop = null;
+        var stopAt = steps.Length;
+        var fileDeleteSent = false;
+
+        for (var position = 0; position < steps.Length; position++)
+        {
+            var step = plan.Steps[position];
+
+            // Every stop check runs before anything is written for the step.
+            stop = await CheckBeforeStepAsync(step, plan.RevalidationStartedUtc, recheckStepAsync, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (stop is not null)
+            {
+                stopAt = position;
+
+                break;
+            }
+
+            var sentUtc = _clock.UtcNow;
+
+            try
+            {
+                // Conditional and one way; a file step also sets DeleteRequestSent in the same transaction.
+                await _store
+                    .MarkStepSentAsync(id, position, sentUtc, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                LogStepWriteFailure(id, position, DeletionStepState.Sent, exception);
+                stop = DeletionFailureCategory.AuditUnavailable;
+                stopAt = position;
+
+                break;
+            }
+
+            steps[position] = steps[position] with
+            {
+                State = DeletionStepState.Sent,
+                UpdatedUtc = sentUtc,
+            };
+
+            fileDeleteSent |= step.Kind == DeletionStepKind.DeleteEpisodeFile;
+
+            var result = await SendStepAsync(step, executeStepAsync)
+                .ConfigureAwait(false);
+
+            var resultUtc = _clock.UtcNow;
+
+            try
+            {
+                await _store
+                    .RecordStepResultAsync(id,
+                        position,
+                        result.State,
+                        result.FailureCategory,
+                        resultUtc,
+                        CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                // The step stays Sent, which records it as sent with an unknown result. Cleanarr must not keep writing
+                // to Sonarr once it can no longer record what it did.
+                LogStepWriteFailure(id, position, result.State, exception);
+                stop = DeletionFailureCategory.AuditUnavailable;
+                stopAt = position + 1;
+
+                break;
+            }
+
+            steps[position] = steps[position] with
+            {
+                State = result.State,
+                FailureCategory = result.FailureCategory,
+                UpdatedUtc = resultUtc,
+            };
+
+            if (result.State is not (DeletionStepState.Succeeded or DeletionStepState.AlreadyAbsent))
+            {
+                stop = result.FailureCategory ?? DeletionFailureCategory.Unexpected;
+                stopAt = position + 1;
+
+                break;
+            }
+        }
+
+        if (stop is { } stopCategory && stopAt < steps.Length)
+            await MarkNotAttemptedAsync(id, steps, stopAt, stopCategory)
+                .ConfigureAwait(false);
+
+        var postCheck = fileDeleteSent
+            ? await TryPostCheckAsync(id, postCheckAsync)
+                .ConfigureAwait(false)
+            : null;
+
+        var outcome = DeletionStepOutcomes.Decide(steps, stop, postCheck);
+
+        var recorded = outcome == DeletionAuditOutcome.Refused
+            ? await TryCompleteRefusedAsync(id, stop!.Value)
+                .ConfigureAwait(false)
+            : await TryCompleteStepsAsync(id, outcome, stop, postCheck)
+                .ConfigureAwait(false);
+
+        return new(id, outcome, recorded, stop, Array.AsReadOnly(steps), postCheck);
     }
+
+    /// <summary>
+    ///     A plan the auditor cannot run safely is a programming error, audited as Failed with nothing sent. Zero file
+    ///     steps would otherwise count as a complete deletion.
+    /// </summary>
+    private static void ValidatePlan(
+        DeletionAuditContext audit,
+        DeletionPlan? plan,
+        DateTimeOffset attemptedUtc,
+        DateTimeOffset nowUtc)
+    {
+        if (plan?.Steps is not { } steps)
+            throw new ArgumentException("Revalidation returned no deletion plan.");
+
+        // The duration cap is measured from this instant, so the auditor checks it rather than trusting it: a start in
+        // the future would switch the cap off.
+        if (plan.RevalidationStartedUtc < attemptedUtc || plan.RevalidationStartedUtc > nowUtc)
+            throw new ArgumentException("The plan's revalidation start is outside the attempt.");
+
+        if (steps.Any(step => step is null))
+            throw new ArgumentException("The deletion plan has a missing step.");
+
+        var monitorPositions = steps
+            .Select((step, position) => (step, position))
+            .Where(pair => pair.step.Kind == DeletionStepKind.UnmonitorEpisodes)
+            .Select(pair => pair.position)
+            .ToList();
+
+        if (monitorPositions.Count > 1 || monitorPositions is [not 0])
+            throw new ArgumentException("A deletion plan may have one unmonitor step, and only first.");
+
+        var fileIds = steps
+            .Where(step => step.Kind == DeletionStepKind.DeleteEpisodeFile)
+            .Select(step => step.EpisodeFileId)
+            .ToList();
+
+        if (fileIds.Count == 0)
+            throw new ArgumentException("A deletion plan needs at least one file step.");
+
+        if (fileIds.Distinct().Count() != fileIds.Count)
+            throw new ArgumentException("A deletion plan may delete each file once.");
+
+        if (steps.Count != monitorPositions.Count + fileIds.Count)
+            throw new ArgumentException("The deletion plan has a step of an unknown kind.");
+
+        var expectsMonitor = audit.MonitoringChoice switch
+        {
+            DeletionMonitoringChoice.UnmonitorSeasonEpisodes => true,
+            DeletionMonitoringChoice.LeaveUnchanged => false,
+            _ => throw new ArgumentException("A season attempt needs a monitoring choice."),
+        };
+
+        if (expectsMonitor != (monitorPositions.Count == 1))
+            throw new ArgumentException("The deletion plan does not match the monitoring choice.");
+    }
+
+    /// <summary>
+    ///     The stop checks before a step, in order: cancellation, the step recheck (file steps only), then the duration
+    ///     cap, so the cap is the last check before the Planned-to-Sent write. Returns the stop category, or null.
+    /// </summary>
+    private async Task<DeletionFailureCategory?> CheckBeforeStepAsync(
+        DeletionStep step,
+        DateTimeOffset revalidationStartedUtc,
+        Func<DeletionStep, Task> recheckStepAsync,
+        CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return DeletionFailureCategory.Cancelled;
+
+        if (step.Kind == DeletionStepKind.DeleteEpisodeFile)
+            try
+            {
+                await recheckStepAsync(step)
+                    .ConfigureAwait(false);
+            }
+            catch (DeletionRefusedException)
+            {
+                return DeletionFailureCategory.ConditionsChanged;
+            }
+            catch (Exception exception)
+            {
+                return Categorize(exception, cancellationToken);
+            }
+
+        return _clock.UtcNow - revalidationStartedUtc > SeasonAttemptMaxDuration
+            ? DeletionFailureCategory.TimeLimitReached
+            : null;
+    }
+
+    private static async Task<DeletionStepResult> SendStepAsync(
+        DeletionStep step,
+        Func<DeletionStep, Task<DeletionStepResult>> executeStepAsync)
+    {
+        DeletionStepResult? result;
+
+        try
+        {
+            result = await executeStepAsync(step)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            // The request may have been applied, so a throw is never a plain failure.
+            return DeletionStepResult.Unknown(Categorize(exception, CancellationToken.None));
+        }
+
+        // AlreadyAbsent describes a file; anything Cleanarr cannot read counts as unknown.
+        return result switch
+        {
+            null => DeletionStepResult.Unknown(DeletionFailureCategory.Unexpected),
+            { State: DeletionStepState.AlreadyAbsent } when step.Kind != DeletionStepKind.DeleteEpisodeFile =>
+                DeletionStepResult.Unknown(DeletionFailureCategory.Unexpected),
+            _ => result,
+        };
+    }
+
+    private async Task MarkNotAttemptedAsync(
+        Guid id,
+        DeletionAuditStep[] steps,
+        int fromPosition,
+        DeletionFailureCategory category)
+    {
+        var utc = _clock.UtcNow;
+
+        try
+        {
+            await _store
+                .MarkStepsNotAttemptedAsync(id, fromPosition, category, utc, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            // Best-effort: a Planned step was never sent either way.
+            LogStepWriteFailure(id, fromPosition, DeletionStepState.NotAttempted, exception);
+
+            return;
+        }
+
+        for (var position = fromPosition; position < steps.Length; position++)
+            if (steps[position].State == DeletionStepState.Planned)
+                steps[position] = steps[position] with
+                {
+                    State = DeletionStepState.NotAttempted,
+                    FailureCategory = category,
+                    UpdatedUtc = utc,
+                };
+    }
+
+    private async Task<DeletionPostCheck?> TryPostCheckAsync(Guid id, Func<Task<DeletionPostCheck?>> postCheckAsync)
+    {
+        try
+        {
+            return await postCheckAsync()
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning("The post-check of deletion attempt {AuditId} failed ({ExceptionType}).",
+                id,
+                exception.GetType()
+                    .Name);
+
+            return null;
+        }
+    }
+
+    private async Task<bool> TryCompleteStepsAsync(
+        Guid id,
+        DeletionAuditOutcome outcome,
+        DeletionFailureCategory? category,
+        DeletionPostCheck? postCheck)
+    {
+        try
+        {
+            await _store
+                .CompleteStepsAsync(id, outcome, category, postCheck, _clock.UtcNow, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            return true;
+        }
+        catch (Exception exception)
+        {
+            LogCompleteFailure(id, outcome, exception);
+
+            return false;
+        }
+    }
+
+    private async Task<bool> TryCompleteRefusedAsync(Guid id, DeletionFailureCategory category)
+    {
+        var reason = category == DeletionFailureCategory.TimeLimitReached
+            ? DeletionStepRefusals.TimeLimit
+            : DeletionStepRefusals.ChangedDuringAttempt;
+
+        try
+        {
+            await _store
+                .CompleteRefusedAsync(id, category, reason, _clock.UtcNow, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            return true;
+        }
+        catch (Exception exception)
+        {
+            LogCompleteFailure(id, DeletionAuditOutcome.Refused, exception);
+
+            return false;
+        }
+    }
+
+    private void LogStepWriteFailure(Guid id, int position, DeletionStepState state, Exception exception) =>
+        _logger.LogError("Deletion audit entry {AuditId} could not record step {Position} as {State} " +
+                         "({ExceptionType}); the attempt stops.",
+            id,
+            position,
+            state,
+            exception.GetType()
+                .Name);
+
+    private void LogCompleteFailure(Guid id, DeletionAuditOutcome outcome, Exception exception) =>
+        _logger.LogError("Deletion audit entry {AuditId} could not record outcome {Outcome} ({ExceptionType}); " +
+                         "it remains pending.",
+            id,
+            outcome,
+            exception.GetType()
+                .Name);
 
     private async Task ExecuteLockedAsync(
         DeletionAuditContext audit,
@@ -222,6 +747,10 @@ public sealed class DeletionAuditor
 
             // HttpClient reports its own timeout as a cancellation the caller did not request.
             OperationCanceledException or TimeoutException => DeletionFailureCategory.Timeout,
+
+            // A client that hides its timeout behind a status-less HttpRequestException marks it this way.
+            HttpRequestException { StatusCode: null, InnerException: TimeoutException } =>
+                DeletionFailureCategory.Timeout,
             JsonException or InvalidDataException => DeletionFailureCategory.InvalidResponse,
             HttpRequestException or IOException => DeletionFailureCategory.ServiceUnavailable,
             _ => DeletionFailureCategory.Unexpected,
