@@ -204,8 +204,9 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   library, a snapshots' run with no or another layout fingerprint, and each existing outdated-ranking check. The
   movie outcome is `StorageMeasurementStatus.PerVolume` with `Volumes` and `Unallocated`; the TV preview has
   `IsPerVolume`, `Volumes` and `Unallocated`, with `IsAvailable` false and no items. Anything that needs a single
-  available preview therefore refuses, so neither ranking page offers a bulk delete in volume mode until the
-  per-volume page work lands. The TV query passes the completed run's fingerprint and allocations
+  available preview therefore refuses; each ranking page instead shows one card per group, with that group's own
+  delete-through-rank, and lists the items no group counts. Both overviews carry the snapshots' run allocations
+  (`StorageAllocations`) only when the outcome is per volume, for the pages' Volume column. The TV query passes the completed run's fingerprint and allocations
   (`TvStorageRunContext`); the two-argument TV `RecommendAsync` withholds in volume mode. Runs plan from their own
   in-memory allocations, because a run's stored allocations are not readable until it completes, store one volume row
   per configured volume, and leave the single storage and recommendation columns null. The TV volume branch applies
@@ -231,7 +232,11 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   movie recommendations are withheld when the ranking used another policy version, is stale or future-dated, or predates
   an added or updated company or Radarr-tag rule. Delete actions on each ranking page run one at a time. Before a bulk
   delete, both ranking pages reload the overview, excluding items deleted in that page session, and refuse with no
-  request sent unless the reloaded preview is available; the confirmation names the reloaded targets. There is no
+  request sent unless the reloaded preview is available; the confirmation names the reloaded targets. In volume mode
+  each group has its own bulk delete: it refuses with no request sent unless the reloaded outcome is still per volume
+  (which needs the snapshots' run to carry the current layout fingerprint) and the group is still present, available,
+  and made of the same member volumes, and its targets come from that reloaded group only, so another group's items are
+  never deleted. There is no
   automated cleanup execution: automation is dry-run only.
 - Both management services run each attempt through `DeletionAuditor`, which writes one `IDeletionAuditStore` entry per
   attempt. Refused, identity-changed (`DeletionIdentityChangedException`), and failed attempts are recorded best-effort
@@ -421,7 +426,7 @@ atom UiTest --pw-scenario Empty --pw-inspector true
 ```
 
 `--pw-scenario` accepts `Populated`, `Empty`, `ProtectedIncomplete`, `IntegrationErrors`, `Loading`, `Isolated`,
-`Automation`, or `All`.
+`Automation`, `MultiVolume`, or `All`.
 Both targets accept `--pw-configuration`; only `UiTest` consumes `--pw-slow-mo-milliseconds` and `--pw-inspector`. The
 Atom wrapper currently filters by scenario, not an arbitrary xUnit test expression.
 
@@ -643,7 +648,7 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   top-billed people displayed in the UI. TV critic scoring and automatic import-list protection are not implemented.
 - TV and movie storage previews are independent alternatives, not additive savings. In volume mode each item is
   allocated to a volume at ranking time and each library previews per volume group; movie and TV selections never
-  mix, and the ranking pages do not show the per-volume previews yet. TV deletion is whole-series only, through
+  mix. TV deletion is whole-series only, through
   `SonarrSeriesManagementService`.
 - The season preview (`RecommendSeasonsAsync`, design 06 section 9) is an alternative to the whole-series preview,
   never added to it, and preview only: the page shows one at a time and offers no season delete. It runs the same
