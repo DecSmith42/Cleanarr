@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Cleanarr.E2E.Tests.Infrastructure;
 using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
@@ -125,7 +126,7 @@ public sealed class AutomationScenarioTests(AutomationScenarioFixture fixture)
             });
 
     [Fact]
-    public Task Settings_SwitchLibraryWhenNavigatingBetweenTheTwoRoutes() =>
+    public Task Settings_SwitchLibraryWhenSwitchingBetweenTheTwoTabs() =>
         RunAsync(Viewport.Desktop,
             AppRoutes.AutomationMovieSettings,
             async session =>
@@ -135,11 +136,14 @@ public sealed class AutomationScenarioTests(AutomationScenarioFixture fixture)
                 await Expect(page.GetByTestId("automation-policy-history"))
                     .ToContainTextAsync("Dry run");
 
-                // Both routes share one component, so an in-app move reuses it and must reload the other library.
-                await Ui.NavigateAsync(page,
-                    "TV automation settings",
-                    AppRoutes.AutomationTvSettings,
-                    "TV automation settings");
+                // Each library has its own tab and panel, so the switch must show the other library's policy.
+                await Ui.SelectTabAsync(page, "TV automation");
+
+                await Expect(page)
+                    .ToHaveURLAsync(new Regex($"{Regex.Escape(AppRoutes.AutomationTvSettings)}$"));
+
+                await Expect(Ui.Heading(page, "TV automation settings"))
+                    .ToBeVisibleAsync();
 
                 await Expect(page.GetByTestId("automation-ranking-buffer"))
                     .ToContainTextAsync("The TV ranking policy is v");
@@ -147,10 +151,10 @@ public sealed class AutomationScenarioTests(AutomationScenarioFixture fixture)
                 await Expect(page.GetByLabel("Free-space target (GB)"))
                     .ToHaveValueAsync(string.Empty);
 
-                await Ui.NavigateAsync(page,
-                    "Movie automation settings",
-                    AppRoutes.AutomationMovieSettings,
-                    "Movie automation settings");
+                await Ui.SelectTabAsync(page, "Movie automation");
+
+                await Expect(Ui.Heading(page, "Movie automation settings"))
+                    .ToBeVisibleAsync();
 
                 await Expect(page.GetByLabel("Free-space target (GB)"))
                     .ToHaveValueAsync("250");
@@ -160,6 +164,8 @@ public sealed class AutomationScenarioTests(AutomationScenarioFixture fixture)
     [InlineData(AppRoutes.Automation)]
     [InlineData(AppRoutes.AutomationMovieSettings)]
     [InlineData(AppRoutes.AutomationTvSettings)]
+    [InlineData(AppRoutes.LegacyAutomationMovieSettings)]
+    [InlineData(AppRoutes.LegacyAutomationTvSettings)]
     [InlineData(AppRoutes.AutomationUnknownRun)]
     public Task AnonymousAutomationRoute_RedirectsToLoginWithReturnUrl(string route) =>
         RunAnonymousAsync(Fixture.Browser,

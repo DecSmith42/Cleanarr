@@ -1,0 +1,47 @@
+@* Asks before an in-app navigation, a settings tab switch included, would drop a tab's unsaved edits. *@
+@inject NavigationManager Navigation
+@inject IDialogService Dialogs
+
+<NavigationLock OnBeforeInternalNavigation="ConfirmAsync"/>
+
+@code
+{
+    /// <summary>True while the form holds edits that have not been saved.</summary>
+    [Parameter]
+    [EditorRequired]
+    public Func<bool> HasUnsavedChanges { get; set; } = () => false;
+
+    /// <summary>What the edits belong to, in sentence case, for example "movie ranking settings".</summary>
+    [Parameter]
+    [EditorRequired]
+    public string Subject { get; set; } = string.Empty;
+
+    private async Task ConfirmAsync(LocationChangingContext context)
+    {
+        if (!HasUnsavedChanges())
+            return;
+
+        var target = PathOf(Navigation.ToBaseRelativePath(Navigation.ToAbsoluteUri(context.TargetLocation).ToString()));
+
+        // The same page with another query or fragment keeps the form. A sign-in redirect means the session has
+        // ended, and the form could not be saved anyway.
+        if (string.Equals(target, PathOf(Navigation.ToBaseRelativePath(Navigation.Uri)), StringComparison.OrdinalIgnoreCase) ||
+            target.Equals("login", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var discard = await Dialogs.ShowMessageBoxAsync("Discard unsaved changes?",
+            $"The {Subject} have changes that are not saved. Leaving now discards them.",
+            yesText: "Discard changes",
+            cancelText: "Keep editing");
+
+        if (discard != true)
+            context.PreventNavigation();
+    }
+
+    private static string PathOf(string relative)
+    {
+        var end = relative.IndexOfAny(['?', '#']);
+
+        return (end < 0 ? relative : relative[..end]).TrimEnd('/');
+    }
+}

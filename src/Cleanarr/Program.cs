@@ -102,6 +102,7 @@ app
     .AddInteractiveServerRenderMode();
 
 app.MapCleanarrAccountEndpoints();
+app.MapCleanarrLegacySettingsRedirects();
 
 app.Run();
 

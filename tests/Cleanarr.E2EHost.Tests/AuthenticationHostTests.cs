@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Cleanarr.Authentication;
 using Cleanarr.Components;
+using Cleanarr.Components.Settings;
 using Cleanarr.E2EHost.Fakes;
 using Cleanarr.E2EHost.Scenarios;
 using Microsoft.AspNetCore.Authorization;
@@ -104,6 +105,7 @@ public sealed partial class AuthenticationHostTests
 
         Assert.Contains("/ranking/movies", routes);
         Assert.Contains("/deletions", routes);
+        Assert.Contains("/settings/automation/tv", routes);
         Assert.Contains("/not-found", routes);
         Assert.Contains($"/automation/runs/{Guid.Empty}", routes);
         Assert.DoesNotContain(routes, route => route.Contains('{'));
@@ -115,6 +117,44 @@ public sealed partial class AuthenticationHostTests
             Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
             AssertRedirectsToLoginWithReturnUrl(response, route);
         }
+    }
+
+    [Fact]
+    public async Task LegacySettingsRoutes_AnonymousRedirectToLoginWithTheOldRoute()
+    {
+        await using var host = await StartHostAsync();
+        using var client = new TestClient(host);
+
+        Assert.Equal(5, SettingsRoutes.LegacyRedirects.Count);
+
+        foreach (var route in SettingsRoutes.LegacyRedirects.Keys)
+        {
+            using var response = await client.Http.GetAsync(route);
+
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            AssertRedirectsToLoginWithReturnUrl(response, route);
+        }
+    }
+
+    [Theory]
+    [InlineData("/ranking/settings", "/settings/movies")]
+    [InlineData("/ranking/movies/settings", "/settings/movies")]
+    [InlineData("/ranking/tv/settings", "/settings/tv")]
+    [InlineData("/automation/settings/movies", "/settings/automation/movies")]
+    [InlineData("/automation/settings/tv", "/settings/automation/tv")]
+    public async Task LegacySettingsRoutes_SignedInRedirectRelativelyToTheirTab(string route, string tab)
+    {
+        await using var host = await StartHostAsync();
+        using var client = await TestClient.SignedInAsync(host);
+
+        using var response = await client.Http.GetAsync(route);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal(tab, Location(response));
+
+        using var target = await client.Http.GetAsync(tab);
+
+        Assert.Equal(HttpStatusCode.OK, target.StatusCode);
     }
 
     [Fact]

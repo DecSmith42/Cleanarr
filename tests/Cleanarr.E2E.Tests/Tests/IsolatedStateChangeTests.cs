@@ -236,10 +236,7 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
                         })
                     .ClickAsync();
 
-                await Ui.NavigateAsync(page,
-                    "Movie ranking settings",
-                    AppRoutes.RankingSettings,
-                    "Movie ranking settings");
+                await Ui.NavigateAsync(page, "Settings", AppRoutes.Settings, "Movie ranking settings");
 
                 var protectionTable = page.GetByTestId("protection-rules-table");
 

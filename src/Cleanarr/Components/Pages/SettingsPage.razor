@@ -1,0 +1,163 @@
+@page "/settings"
+@page "/settings/movies"
+@page "/settings/tv"
+@page "/settings/automation/movies"
+@page "/settings/automation/tv"
+@rendermode InteractiveServer
+@implements IDisposable
+@inject NavigationManager Navigation
+
+<PageTitle>@Tabs[_index].Title</PageTitle>
+
+<MudStack Spacing="4">
+    <div>
+        <MudText Typo="Typo.h3" GutterBottom="true">Settings</MudText>
+        <MudText Color="Color.Secondary">
+            Ranking and automation policies for each library. Each tab saves on its own, and every save creates a new
+            immutable version.
+        </MudText>
+    </div>
+
+    @* The URL is the only source of the active tab: a tab click navigates, and the location change selects the tab,
+       so the unsaved-changes prompt can stop both the navigation and the switch. Only the active tab is rendered.
+       A phone gets a select instead of the tab bar, because four tabs do not fit and a scrolled bar hides the active one. *@
+    <MudSelect @key="_selectKey"
+               T="int"
+               Value="_index"
+               ValueChanged="SelectSection"
+               Label="Settings section"
+               Variant="Variant.Outlined"
+               Class="d-sm-none"
+               ToStringFunc="@(index => Tabs[index].Label)"
+               data-testid="settings-section-select">
+        @for (var i = 0; i < Tabs.Length; i++)
+        {
+            var index = i;
+            <MudSelectItem T="int" Value="@index">@Tabs[index].Label</MudSelectItem>
+        }
+    </MudSelect>
+    <MudTabs ActivePanelIndex="_index"
+             OnPreviewInteraction="OnTabInteractionAsync"
+             Elevation="0"
+             MinimumTabWidth="0"
+             TabHeaderClass="d-none d-sm-flex"
+             TabPanelsClass="pt-sm-4"
+             data-testid="settings-tabs">
+        @for (var i = 0; i < Tabs.Length; i++)
+        {
+            var index = i;
+            var tab = Tabs[index];
+
+            <MudTabPanel Text="@tab.Label">
+                @if (index == _index)
+                {
+                    @switch (tab.Kind)
+                    {
+                        case SettingsTabKind.MovieRanking:
+                            <MovieRankingSettingsPanel/>
+                            break;
+                        case SettingsTabKind.TvRanking:
+                            <TvRankingSettingsPanel/>
+                            break;
+                        case SettingsTabKind.MovieAutomation:
+                            <AutomationSettingsPanel @key="AutomationLibrary.Movies" Library="AutomationLibrary.Movies"/>
+                            break;
+                        case SettingsTabKind.TvAutomation:
+                            <AutomationSettingsPanel @key="AutomationLibrary.Television" Library="AutomationLibrary.Television"/>
+                            break;
+                    }
+                }
+            </MudTabPanel>
+        }
+    </MudTabs>
+</MudStack>
+
+@code
+{
+    private static readonly SettingsTab[] Tabs =
+    [
+        new(SettingsTabKind.MovieRanking, SettingsRoutes.MovieRanking, "Movie ranking", "Movie ranking settings"),
+        new(SettingsTabKind.TvRanking, SettingsRoutes.TvRanking, "TV ranking", "TV ranking settings"),
+        new(SettingsTabKind.MovieAutomation, SettingsRoutes.MovieAutomation, "Movie automation",
+            "Movie automation settings"),
+        new(SettingsTabKind.TvAutomation, SettingsRoutes.TvAutomation, "TV automation", "TV automation settings"),
+    ];
+
+    private int _index;
+
+    // Recreates the phone select after each choice, so a navigation the unsaved-changes prompt stops shows the
+    // current section again rather than the refused one.
+    private int _selectKey;
+
+    protected override void OnInitialized()
+    {
+        _index = IndexFromUrl();
+
+        // Every tab route maps to this component, which has no parameters, so moving between them reuses this
+        // instance without calling OnParametersSet. Only the URL tells the tabs apart.
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) =>
+        _ = InvokeAsync(() =>
+        {
+            var index = IndexFromUrl();
+
+            if (index == _index)
+                return;
+
+            _index = index;
+            StateHasChanged();
+        });
+
+    private Task OnTabInteractionAsync(TabInteractionEventArgs args)
+    {
+        if (args.InteractionType != TabInteractionType.Activate || args.PanelIndex == IndexFromUrl())
+            return Task.CompletedTask;
+
+        args.Cancel = true;
+
+        if (args.PanelIndex >= 0 && args.PanelIndex < Tabs.Length)
+            Navigation.NavigateTo(Tabs[args.PanelIndex].Href);
+
+        return Task.CompletedTask;
+    }
+
+    private void SelectSection(int index)
+    {
+        _selectKey++;
+
+        if (index != IndexFromUrl() && index >= 0 && index < Tabs.Length)
+            Navigation.NavigateTo(Tabs[index].Href);
+    }
+
+    private int IndexFromUrl()
+    {
+        var path = Navigation.ToBaseRelativePath(Navigation.Uri);
+        var end = path.IndexOfAny(['?', '#']);
+
+        path = "/" + (end < 0 ? path : path[..end]).TrimEnd('/');
+
+        var index = Array.FindIndex(Tabs, tab => string.Equals(tab.Href, path, StringComparison.OrdinalIgnoreCase));
+
+        // "/settings" itself opens the first tab.
+        return Math.Max(index, 0);
+    }
+
+    public void Dispose() =>
+        Navigation.LocationChanged -= OnLocationChanged;
+
+    private enum SettingsTabKind
+    {
+        MovieRanking,
+        TvRanking,
+        MovieAutomation,
+        TvAutomation,
+    }
+
+    private sealed record SettingsTab(
+        SettingsTabKind Kind,
+        string Href,
+        string Label,
+        string Title);
+}

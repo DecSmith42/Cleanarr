@@ -44,6 +44,38 @@ internal static class Ui
                     Exact = true,
                 });
 
+    /// <summary>
+    ///     A tab header, such as one of the settings page tabs, by its accessible name. Hidden headers count too: a phone
+    ///     hides the settings tab bar but keeps its selection state.
+    /// </summary>
+    public static ILocator Tab(IPage page, string name) =>
+        page.GetByRole(AriaRole.Tab,
+            new()
+            {
+                Name = name,
+                Exact = true,
+                IncludeHidden = true,
+            });
+
+    /// <summary>
+    ///     Opens the settings section named <paramref name="name" /> as a user would: by its tab, or on a phone, where
+    ///     the tab bar is hidden, through the section select.
+    /// </summary>
+    public static async Task SelectTabAsync(IPage page, string name)
+    {
+        var tab = Tab(page, name);
+
+        if (await tab.IsVisibleAsync())
+        {
+            await tab.ClickAsync();
+
+            return;
+        }
+
+        await page.GetByTestId("settings-section-select").ClickAsync();
+        await page.GetByRole(AriaRole.Option, new() { Name = name, Exact = true }).ClickAsync();
+    }
+
     /// <summary>A page heading by its text.</summary>
     public static ILocator Heading(IPage page, string text) =>
         page.GetByRole(AriaRole.Heading,
