@@ -1,0 +1,34 @@
+@* The heading of one settings tab: its title, what it configures, and a link to the page it affects. *@
+<div class="d-flex justify-space-between align-start gap-4 flex-wrap">
+    <div>
+        <MudText Typo="Typo.h4" GutterBottom="true">@Title</MudText>
+        <MudText Color="Color.Secondary">@ChildContent</MudText>
+    </div>
+    <MudButton Href="@LinkHref" Variant="Variant.Outlined" StartIcon="@LinkIcon">@LinkText</MudButton>
+</div>
+
+@code
+{
+    /// <summary>The tab's heading, which also names the settings in the document title.</summary>
+    [Parameter]
+    [EditorRequired]
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary>The page these settings apply to.</summary>
+    [Parameter]
+    [EditorRequired]
+    public string LinkHref { get; set; } = string.Empty;
+
+    /// <summary>The link's text.</summary>
+    [Parameter]
+    [EditorRequired]
+    public string LinkText { get; set; } = string.Empty;
+
+    /// <summary>The link's icon.</summary>
+    [Parameter]
+    public string? LinkIcon { get; set; }
+
+    /// <summary>The description under the heading.</summary>
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}

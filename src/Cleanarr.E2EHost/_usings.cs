@@ -8,6 +8,7 @@ global using Cleanarr.Application.Settings;
 global using Cleanarr.Application.Storage;
 global using Cleanarr.Application.Television;
 global using Cleanarr.Authentication;
+global using Cleanarr.Components.Settings;
 global using Cleanarr.Components;
 global using Cleanarr.Domain.Eligibility;
 global using Cleanarr.Domain.Movies;
