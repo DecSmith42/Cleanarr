@@ -141,6 +141,7 @@ public static class CleanarrE2EHostFactory
             .AddInteractiveServerRenderMode();
 
         app.MapCleanarrAccountEndpoints();
+        app.MapCleanarrLegacySettingsRedirects();
         options.MapTestEndpoints?.Invoke(app);
 
         app

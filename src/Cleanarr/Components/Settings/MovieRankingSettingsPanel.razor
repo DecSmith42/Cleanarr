@@ -1,25 +1,18 @@
-@page "/ranking/settings"
-@page "/ranking/movies/settings"
 @using Cleanarr.Application.Scoring
-@rendermode InteractiveServer
 @inject IWebHostEnvironment HostEnvironment
 @inject CleanarrApplicationOptions ApplicationOptions
 @inject IRankingSettingsService SettingsService
 @inject ISnackbar Snackbar
 
-<PageTitle>Movie ranking settings</PageTitle>
-
+<UnsavedChangesGuard HasUnsavedChanges="HasUnsavedChanges" Subject="movie ranking settings">
 <MudStack Spacing="4">
-    <div>
-        <MudText Typo="Typo.h3" GutterBottom="true">Movie ranking settings</MudText>
-        <MudText Color="Color.Secondary">
-            Configure the scoring policy and protection rules used by the next ranking run. Saving the policy always
-            creates a new immutable version so past ranking snapshots remain traceable to the policy that produced them.
-        </MudText>
-        <MudButton Href="/ranking/movies" StartIcon="@Icons.Material.Filled.ArrowBack" Class="mt-2">
-            Movie ranking
-        </MudButton>
-    </div>
+    <SettingsPanelHeader Title="Movie ranking settings"
+                         LinkHref="/ranking/movies"
+                         LinkText="Movie ranking"
+                         LinkIcon="@Icons.Material.Filled.Leaderboard">
+        Configure the scoring policy and protection rules used by the next ranking run. Saving the policy always
+        creates a new immutable version so past ranking snapshots remain traceable to the policy that produced them.
+    </SettingsPanelHeader>
 
     @if (_loading)
     {
@@ -249,6 +242,7 @@
         </div>
     </MudPaper>
 </MudStack>
+</UnsavedChangesGuard>
 
 @code
 {
@@ -266,9 +260,17 @@
     private PolicyEditModel _policyModel = new();
     private IReadOnlyList<ProtectionRuleDefinition> _protectionRules = [];
     private RuleFormModel _ruleForm = new();
+    private readonly EditSnapshot _policySnapshot = new();
+    private readonly EditSnapshot _ruleSnapshot = new();
 
-    protected override async Task OnInitializedAsync() =>
+    private bool HasUnsavedChanges() =>
+        _policySnapshot.IsChanged(_policyModel) || _ruleSnapshot.IsChanged(_ruleForm);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _ruleSnapshot.Reset(_ruleForm);
         await LoadAsync();
+    }
 
     private async Task LoadAsync()
     {
@@ -320,6 +322,8 @@
                     })
                 .ToList(),
         };
+
+        _policySnapshot.Reset(_policyModel);
     }
 
     private async Task SavePolicyAsync()
@@ -379,12 +383,15 @@
                 ? role
                 : null,
         };
+
+        _ruleSnapshot.Reset(_ruleForm);
     }
 
     private void ResetRuleForm()
     {
         _ruleError = null;
         _ruleForm = new();
+        _ruleSnapshot.Reset(_ruleForm);
     }
 
     private async Task SaveRuleAsync()

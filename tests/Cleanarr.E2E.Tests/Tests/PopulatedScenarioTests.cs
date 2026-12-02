@@ -97,25 +97,9 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                 await Ui.NavigateAsync(page, "Service status", AppRoutes.Status, "Service status");
                 await Ui.NavigateAsync(page, "Radarr", AppRoutes.Radarr, "Radarr movies");
                 await Ui.NavigateAsync(page, "Movie ranking", AppRoutes.Ranking, "Movie ranking");
-
-                await Ui.NavigateAsync(page,
-                    "Movie ranking settings",
-                    AppRoutes.RankingSettings,
-                    "Movie ranking settings");
-
                 await Ui.NavigateAsync(page, "TV ranking", AppRoutes.TvRanking, "TV ranking");
-                await Ui.NavigateAsync(page, "TV ranking settings", AppRoutes.TvRankingSettings, "TV ranking settings");
                 await Ui.NavigateAsync(page, "Automation", AppRoutes.Automation, "Automation");
-
-                await Ui.NavigateAsync(page,
-                    "Movie automation settings",
-                    AppRoutes.AutomationMovieSettings,
-                    "Movie automation settings");
-
-                await Ui.NavigateAsync(page,
-                    "TV automation settings",
-                    AppRoutes.AutomationTvSettings,
-                    "TV automation settings");
+                await Ui.NavigateAsync(page, "Settings", AppRoutes.Settings, "Movie ranking settings");
 
                 await Ui.NavigateAsync(page, "Deletion history", AppRoutes.DeletionHistory, "Deletion history");
                 await Ui.NavigateAsync(page, "Overview", AppRoutes.Home, "Your media library, under control.");
@@ -142,19 +126,16 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                              "Service status",
                              "Radarr",
                              "Movie ranking",
-                             "Movie ranking settings",
                              "TV ranking",
-                             "TV ranking settings",
                              "Automation",
-                             "Movie automation settings",
-                             "TV automation settings",
                              "Deletion history",
+                             "Settings",
                          })
                     await Expect(Ui.NavigationLink(page, name))
                         .ToBeVisibleAsync();
 
                 await Expect(Ui.NavigationMenu(page).GetByTestId("nav-section"))
-                    .ToHaveTextAsync(["Libraries", "Cleanup", "Settings", "System"]);
+                    .ToHaveTextAsync(["Libraries", "Cleanup", "System"]);
 
                 // Each heading names its links' group for assistive technology.
                 await Expect(Ui.NavigationMenu(page)
@@ -469,6 +450,206 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
 
                 await Expect(protectionTable)
                     .ToContainTextAsync("Manual");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task Settings_TabsFollowTheUrl(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Settings,
+            async session =>
+            {
+                var page = session.Page;
+
+                await Expect(Ui.Heading(page, "Settings"))
+                    .ToBeVisibleAsync();
+
+                await Expect(Ui.Tab(page, "Movie ranking"))
+                    .ToHaveAttributeAsync("aria-selected", "true");
+
+                foreach (var (tab, route, heading) in new[]
+                         {
+                             ("TV ranking", AppRoutes.TvRankingSettings, "TV ranking settings"),
+                             ("Movie automation", AppRoutes.AutomationMovieSettings, "Movie automation settings"),
+                             ("TV automation", AppRoutes.AutomationTvSettings, "TV automation settings"),
+                             ("Movie ranking", AppRoutes.RankingSettings, "Movie ranking settings"),
+                         })
+                {
+                    await Ui.SelectTabAsync(page, tab);
+
+                    await Expect(page)
+                        .ToHaveURLAsync(new Regex($"{Regex.Escape(route)}$"));
+
+                    await Expect(page)
+                        .ToHaveTitleAsync(heading);
+
+                    await Expect(Ui.Tab(page, tab))
+                        .ToHaveAttributeAsync("aria-selected", "true");
+
+                    await Expect(Ui.Heading(page, heading))
+                        .ToBeVisibleAsync();
+                }
+
+                // Only the active tab is rendered, so each tab's test IDs stay unique on the page.
+                await Expect(page.GetByTestId("protection-rules-table"))
+                    .ToHaveCountAsync(1);
+
+                // The browser's back button returns to the previous tab.
+                await page.GoBackAsync();
+
+                await Expect(page)
+                    .ToHaveURLAsync(new Regex($"{Regex.Escape(AppRoutes.AutomationTvSettings)}$"));
+
+                await Expect(Ui.Heading(page, "TV automation settings"))
+                    .ToBeVisibleAsync();
+
+                // A reload keeps the tab.
+                await page.ReloadAsync();
+                await session.WaitForInteractiveAsync();
+
+                await Expect(Ui.Tab(page, "TV automation"))
+                    .ToHaveAttributeAsync("aria-selected", "true");
+            });
+
+    [Theory]
+    [InlineData(AppRoutes.LegacyTvRankingSettings, "TV ranking", AppRoutes.TvRankingSettings)]
+    [InlineData(AppRoutes.LegacyAutomationMovieSettings, "Movie automation", AppRoutes.AutomationMovieSettings)]
+    public Task Settings_OldRouteLandsOnItsTab(string legacyRoute, string tab, string route) =>
+        RunAsync(Viewport.Desktop,
+            legacyRoute,
+            async session =>
+            {
+                var page = session.Page;
+
+                await Expect(page)
+                    .ToHaveURLAsync(new Regex($"{Regex.Escape(route)}$"));
+
+                await Expect(Ui.Tab(page, tab))
+                    .ToHaveAttributeAsync("aria-selected", "true");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task Settings_AskBeforeATabSwitchDropsUnsavedEdits(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.RankingSettings,
+            async session =>
+            {
+                var page = session.Page;
+                var grace = page.GetByLabel("Post-release grace period (days)");
+
+                await Expect(page.GetByTestId("movie-policy-version"))
+                    .ToBeVisibleAsync();
+
+                var original = await grace.InputValueAsync();
+                var edited = original == "45" ? "46" : "45";
+
+                // Switching with nothing edited needs no confirmation.
+                await Ui.SelectTabAsync(page, "TV ranking");
+                await Expect(page).ToHaveURLAsync(new Regex($"{Regex.Escape(AppRoutes.TvRankingSettings)}$"));
+                await Ui.SelectTabAsync(page, "Movie ranking");
+                await Expect(page).ToHaveURLAsync(new Regex($"{Regex.Escape(AppRoutes.RankingSettings)}$"));
+
+                await Ui.FillFieldAsync(grace, edited);
+
+                await Ui.SelectTabAsync(page, "TV ranking");
+
+                var dialog = page.GetByRole(AriaRole.Dialog);
+
+                await Expect(dialog)
+                    .ToContainTextAsync("Discard unsaved changes?");
+
+                await dialog.GetByRole(AriaRole.Button, new() { Name = "Keep editing", Exact = true }).ClickAsync();
+
+                await Expect(dialog)
+                    .ToBeHiddenAsync();
+
+                await Expect(page)
+                    .ToHaveURLAsync(new Regex($"{Regex.Escape(AppRoutes.RankingSettings)}$"));
+
+                await Expect(Ui.Tab(page, "Movie ranking"))
+                    .ToHaveAttributeAsync("aria-selected", "true");
+
+                await Expect(grace)
+                    .ToHaveValueAsync(edited);
+
+                // A phone switches sections through a select, which must show the section that stayed open.
+                if (viewport == Viewport.Mobile)
+                    await Expect(page.GetByTestId("settings-section-select"))
+                        .ToHaveValueAsync("Movie ranking");
+
+                // A drawer link is stopped the same way.
+                await Ui.OpenNavigationAsync(page);
+                await Ui.NavigationLink(page, "Service status").ClickAsync();
+
+                await Expect(dialog)
+                    .ToContainTextAsync("Discard unsaved changes?");
+
+                await dialog.GetByRole(AriaRole.Button, new() { Name = "Keep editing", Exact = true }).ClickAsync();
+
+                await Expect(page)
+                    .ToHaveURLAsync(new Regex($"{Regex.Escape(AppRoutes.RankingSettings)}$"));
+
+                await Ui.SelectTabAsync(page, "TV ranking");
+
+                await dialog.GetByRole(AriaRole.Button, new() { Name = "Discard changes", Exact = true }).ClickAsync();
+
+                await Expect(page)
+                    .ToHaveURLAsync(new Regex($"{Regex.Escape(AppRoutes.TvRankingSettings)}$"));
+
+                await Expect(Ui.Heading(page, "TV ranking settings"))
+                    .ToBeVisibleAsync();
+
+                // Nothing was saved: the movie tab loads the stored policy again.
+                await Ui.SelectTabAsync(page, "Movie ranking");
+
+                await Expect(grace)
+                    .ToHaveValueAsync(original);
+            });
+
+    [Fact]
+    public Task Settings_BackAsksForAnEditStillInAFocusedField() =>
+        RunAsync(Viewport.Desktop,
+            AppRoutes.TvRankingSettings,
+            async session =>
+            {
+                var page = session.Page;
+                var dialog = page.GetByRole(AriaRole.Dialog);
+
+                await Ui.SelectTabAsync(page, "Movie ranking");
+
+                await Expect(page.GetByTestId("movie-policy-version"))
+                    .ToBeVisibleAsync();
+
+                var grace = page.GetByLabel("Post-release grace period (days)");
+                var edited = await grace.InputValueAsync() == "45" ? "46" : "45";
+
+                // No Tab: the field keeps focus, so its value has not reached the model yet.
+                await grace.ClickAsync();
+                await grace.FillAsync(edited);
+                await page.EvaluateAsync("() => history.back()");
+
+                await Expect(dialog)
+                    .ToContainTextAsync("Discard unsaved changes?");
+
+                // A second Back replaces the pending navigation, and with it the first prompt.
+                await page.EvaluateAsync("() => history.back()");
+
+                await Expect(dialog)
+                    .ToHaveCountAsync(1);
+
+                await dialog.GetByRole(AriaRole.Button, new() { Name = "Keep editing", Exact = true }).ClickAsync();
+
+                await Expect(dialog)
+                    .ToHaveCountAsync(0);
+
+                await Expect(page)
+                    .ToHaveURLAsync(new Regex($"{Regex.Escape(AppRoutes.RankingSettings)}$"));
+
+                await Expect(grace)
+                    .ToHaveValueAsync(edited);
             });
 
     /// <summary>Extracts the TMDb identifier from a ranking table's movie cell (e.g. "TMDb #100001").</summary>

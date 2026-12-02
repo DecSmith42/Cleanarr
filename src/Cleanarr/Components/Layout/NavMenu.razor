@@ -36,31 +36,16 @@
         </MudNavLink>
     </div>
 
-    <div role="group" aria-labelledby="nav-section-settings">
-        <MudText Typo="Typo.overline" Class="cleanarr-nav-section" id="nav-section-settings" data-testid="nav-section">Settings</MudText>
-        <MudNavLink Href="/ranking/movies/settings"
-                    Icon="@Icons.Material.Filled.Tune">
-            Movie ranking settings
-        </MudNavLink>
-        <MudNavLink Href="/ranking/tv/settings"
-                    Icon="@Icons.Material.Filled.Tune">
-            TV ranking settings
-        </MudNavLink>
-        <MudNavLink Href="/automation/settings/movies"
-                    Icon="@Icons.Material.Filled.SettingsSuggest">
-            Movie automation settings
-        </MudNavLink>
-        <MudNavLink Href="/automation/settings/tv"
-                    Icon="@Icons.Material.Filled.SettingsSuggest">
-            TV automation settings
-        </MudNavLink>
-    </div>
-
     <div role="group" aria-labelledby="nav-section-system">
         <MudText Typo="Typo.overline" Class="cleanarr-nav-section" id="nav-section-system" data-testid="nav-section">System</MudText>
         <MudNavLink Href="/status"
                     Icon="@Icons.Material.Filled.CloudDone">
             Service status
+        </MudNavLink>
+        <MudNavLink Href="@SettingsRoutes.Root"
+                    Match="NavLinkMatch.Prefix"
+                    Icon="@Icons.Material.Filled.Settings">
+            Settings
         </MudNavLink>
     </div>
 </MudNavMenu>

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Cleanarr.E2E.Tests.Infrastructure;
 using static Microsoft.Playwright.Assertions;
 
@@ -30,6 +31,10 @@ public abstract class RouteRenderingTests<TFixture> : ScenarioTestBase<TFixture>
                 // legitimately carries a 404 while rendering the application's not-found page.
                 if (route == AppRoutes.Unknown)
                     session.ExpectStatusCode(404);
+
+                // An old settings route redirects to its tab, so the browser must end on the tab route.
+                await Expect(session.Page)
+                    .ToHaveURLAsync(new Regex($"{Regex.Escape(AppRoutes.GetFinalRoute(route))}$"));
 
                 await Expect(session.Page)
                     .ToHaveTitleAsync(AppRoutes.GetExpectedTitle(route));

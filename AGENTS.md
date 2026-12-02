@@ -54,7 +54,7 @@ policy is Off or DryRun, and a dry-run records what automation would delete with
 
 `Cleanarr.Seerr` is a read-only client for Seerr's status and request history. It is optional. Request protection is
 implemented: each library's versioned policy carries a flag (off by default) and a window (90 days by default), both
-editable on the settings pages, and ranking and deletion revalidation read Seerr through
+editable on the settings page, and ranking and deletion revalidation read Seerr through
 `ISeerrRequestHistoryProvider`. The ranking details show each item's request date, count and requester through the
 shared `SeerrRequestDetails` component, whose text comes from `SeerrRequestDescription`. The ranking query services
 look requesters up in `ISeerrRequesterDirectory` for the snapshot run only, and show the block only when Seerr is
@@ -69,13 +69,14 @@ deletion are not implemented.
 | `/status` | Independent Radarr, Sonarr, Plex, and Tautulli checks, plus an optional Seerr check |
 | `/radarr` | Radarr movies with display-only Tautulli watch statistics matched by title/year |
 | `/ranking/movies` | Movie ranking, credits/protection actions, preview recommendations, and confirmed Radarr deletion |
-| `/ranking/movies/settings` | Versioned movie scoring policy and protection-rule editing |
 | `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations with a Whole series / Seasons toggle (the season preview has no delete action), confirmed Sonarr deletion, and season tables with a Protect season action in the details |
-| `/ranking/tv/settings` | Independent TV policy, normalization caps, season-candidate settings, and protection-rule editing, Season rules included |
 | `/deletions` | Deletion audit trail (most recent attempts first), with a Needs review section and review dialog |
 | `/automation` | Automation overview: per-library status and blockers, Pause all / Resume, Run dry-run now, run history |
 | `/automation/runs/{id}` | One automation run: pinned versions, limits, start measurement, stop reason, and its items |
-| `/automation/settings/movies`, `/automation/settings/tv` | Versioned automation policy per library (Off or DryRun only) |
+| `/settings`, `/settings/movies` | Settings page, one tab per route; both open the movie tab: versioned movie scoring policy and protection-rule editing |
+| `/settings/tv` | Settings tab: independent TV policy, normalization caps, season-candidate settings, and protection-rule editing, Season rules included |
+| `/settings/automation/movies`, `/settings/automation/tv` | Settings tabs: versioned automation policy per library (Off or DryRun only) |
+| `/ranking/settings`, `/ranking/movies/settings`, `/ranking/tv/settings`, `/automation/settings/movies`, `/automation/settings/tv` | `GET` endpoints that redirect, path-relative, to the matching settings tab |
 | `/login` | Static sign-in page, anonymous, no circuit |
 | `POST /account/login` | Credential check; anonymous, rate limited, explicit antiforgery |
 | `POST /account/logout` | Ends every session; anonymous route that acts only for a signed-in caller with a valid token |
@@ -83,7 +84,7 @@ deletion are not implemented.
 
 TMDb participates in ranking but has no `/status` card. The ranking workflow correlates stable TMDb/IMDb identities; the
 separate `/radarr` display page uses title/year matching.
-`/ranking` and `/ranking/settings` remain aliases for the movie pages.
+`/ranking` remains an alias for the movie ranking page.
 Every route not marked anonymous above requires a session. An anonymous request for one, including an unknown URL, gets
 a redirect to `/login`; anonymous `/_blazor` requests get `401`.
 
@@ -127,6 +128,19 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
 - Seerr is optional. `SeerrRegistration.AddCleanarrSeerr` registers the real client only when `Seerr:BaseUrl` or
   `Seerr:ApiKey` is set, and must run before `AddCleanarrApplication`, whose `TryAddSingleton` fallback registers
   `UnconfiguredSeerrClient`. That fallback fails closed: every call throws `SeerrNotConfiguredException`.
+- Settings live on one page, `Components/Pages/SettingsPage.razor`, with a literal `@page` per tab. The URL is the only
+  source of the active tab: a tab click (or, below the `sm` breakpoint, the section select that replaces the tab bar)
+  navigates, and `LocationChanged` selects the tab. Only the active tab is rendered, so test IDs stay unique. Each tab is
+  a panel in `Components/Settings` (`MovieRankingSettingsPanel`, `TvRankingSettingsPanel`, `AutomationSettingsPanel`
+  with a `Library` parameter) that keeps its own load and save logic. `UnsavedChangesGuard` (a `NavigationLock` that
+  wraps the panel) asks before any in-app navigation, Back included, drops edits: typing not yet committed by a change
+  event, or a model that `EditSnapshot` finds different from the last loaded or saved one. A newer navigation closes an
+  open prompt. It lets a navigation to `/login` through and does not prompt on reload or close. `SettingsRoutes` holds the tab routes and maps
+  the old settings routes as `GET` endpoints that redirect path-relatively to their tab, under the fallback policy; both
+  hosts call `MapCleanarrLegacySettingsRedirects`. A component redirect would not do: `NavigateTo` during static
+  rendering emits an absolute `Location`.
+- `App.razor` gives `HeadOutlet` the same render mode as `Routes`, so a `PageTitle` change during interactive navigation
+  (a settings tab switch included) reaches the document title.
 - Authentication is deny-by-default: a fallback authorization policy covers every endpoint, including the hub and any
   future route, and `Components/Pages/_Imports.razor` adds `[Authorize]` to pages. The anonymous allowlist is exactly:
   static assets, `GET /login`, `/Error`, `POST /account/login`, `POST /account/logout`, and `/_e2e/ready` in the E2E host
