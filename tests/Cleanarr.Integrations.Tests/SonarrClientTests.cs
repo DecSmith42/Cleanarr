@@ -106,6 +106,216 @@ public sealed class SonarrClientTests
         Assert.Equal(ApiKey, request.Header("X-Api-Key"));
     }
 
+    [Fact]
+    public async Task DeleteEpisodeFileAsync_SendsOneDeleteAndReportsDeleted()
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(HttpStatusCode.OK);
+        await using var provider = CreateProvider(handler);
+
+        var result = await provider
+            .GetRequiredService<ISonarrClient>()
+            .DeleteEpisodeFileAsync(7001);
+
+        Assert.Equal(SonarrEpisodeFileDeleteResult.Deleted, result);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Delete, request.Method);
+        Assert.Equal("https://sonarr.example/proxy/sonarr/api/v3/episodefile/7001", request.Uri.ToString());
+        Assert.Equal(ApiKey, request.Header("X-Api-Key"));
+    }
+
+    [Fact]
+    public async Task DeleteEpisodeFileAsync_404_IsNotFound()
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(HttpStatusCode.NotFound);
+        await using var provider = CreateProvider(handler);
+
+        var result = await provider
+            .GetRequiredService<ISonarrClient>()
+            .DeleteEpisodeFileAsync(7001);
+
+        Assert.Equal(SonarrEpisodeFileDeleteResult.NotFound, result);
+        Assert.Single(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Conflict)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.BadGateway)]
+    [InlineData(HttpStatusCode.Gone)]
+    public async Task DeleteEpisodeFileAsync_OtherFailureStatus_ThrowsWithTheStatusAfterExactlyOneRequest(
+        HttpStatusCode status)
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(status);
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => provider
+            .GetRequiredService<ISonarrClient>()
+            .DeleteEpisodeFileAsync(7001));
+
+        Assert.Equal(status, exception.StatusCode);
+        Assert.DoesNotContain("sonarr.example", exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task DeleteEpisodeFileAsync_TransportFailure_ThrowsWithNoStatusAfterExactlyOneRequest()
+    {
+        var handler = SnapshotHttpMessageHandler.Throwing(
+            new("Connection reset by https://sonarr.example/proxy/sonarr/api/v3/episodefile/7001"));
+
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => provider
+            .GetRequiredService<ISonarrClient>()
+            .DeleteEpisodeFileAsync(7001));
+
+        Assert.Null(exception.StatusCode);
+        Assert.DoesNotContain("sonarr.example", exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task DeleteEpisodeFileAsync_Timeout_ThrowsWithNoStatusAfterExactlyOneRequest()
+    {
+        var handler = new SnapshotHttpMessageHandler((_, _) =>
+            Task.FromException<HttpResponseMessage>(new TaskCanceledException("The request timed out.")));
+
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => provider
+            .GetRequiredService<ISonarrClient>()
+            .DeleteEpisodeFileAsync(7001));
+
+        Assert.Null(exception.StatusCode);
+        Assert.Single(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task DeleteEpisodeFileAsync_RejectsANonPositiveIdWithoutSending(int episodeFileId)
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(HttpStatusCode.OK);
+        await using var provider = CreateProvider(handler);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => provider
+            .GetRequiredService<ISonarrClient>()
+            .DeleteEpisodeFileAsync(episodeFileId));
+
+        Assert.Empty(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SetEpisodesMonitoredAsync_SendsOnePutWithExactlyTheRequestedEpisodes(bool monitored)
+    {
+        var flag = monitored
+            ? "true"
+            : "false";
+
+        var handler = SnapshotHttpMessageHandler.Returning(
+            $$"""[{"id":11,"monitored":{{flag}},"seasonNumber":2},{"id":12,"monitored":{{flag}}}]""",
+            HttpStatusCode.Accepted);
+
+        await using var provider = CreateProvider(handler);
+
+        await provider
+            .GetRequiredService<ISonarrClient>()
+            .SetEpisodesMonitoredAsync([11, 12], monitored);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Put, request.Method);
+        Assert.Equal("https://sonarr.example/proxy/sonarr/api/v3/episode/monitor", request.Uri.ToString());
+        Assert.Equal(ApiKey, request.Header("X-Api-Key"));
+
+        using var body = JsonDocument.Parse(Assert.IsType<string>(request.Body));
+        Assert.Equal([11, 12],
+            body.RootElement
+                .GetProperty("episodeIds")
+                .EnumerateArray()
+                .Select(id => id.GetInt32()));
+
+        Assert.Equal(monitored,
+            body.RootElement
+                .GetProperty("monitored")
+                .GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("""[{"monitored":false},{"id":12,"monitored":false}]""")] // an episode with no ID
+    [InlineData("""[{"id":11,"monitored":false}]""")] // a requested episode missing
+    [InlineData("""[{"id":11,"monitored":false},{"id":12,"monitored":false},{"id":13,"monitored":false}]""")]
+    [InlineData("""[{"id":11,"monitored":false},{"id":11,"monitored":false}]""")] // repeated, one missing
+    [InlineData("""[{"id":11,"monitored":false},{"id":12,"monitored":true}]""")] // not changed
+    [InlineData("""[{"id":11,"monitored":false},{"id":12}]""")] // flag missing
+    [InlineData("""[{"id":11,"monitored":false},null]""")]
+    [InlineData("""[]""")]
+    [InlineData("""{"id":11}""")]
+    [InlineData("""[{"id":11,""")]
+    public async Task SetEpisodesMonitoredAsync_RejectsAResponseThatDoesNotConfirmTheChange(string json)
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(json, HttpStatusCode.Accepted);
+        await using var provider = CreateProvider(handler);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => provider
+            .GetRequiredService<ISonarrClient>()
+            .SetEpisodesMonitoredAsync([11, 12], false));
+
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task SetEpisodesMonitoredAsync_FailureStatus_ThrowsWithTheStatusAfterExactlyOneRequest()
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(HttpStatusCode.InternalServerError);
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => provider
+            .GetRequiredService<ISonarrClient>()
+            .SetEpisodesMonitoredAsync([11, 12], false));
+
+        Assert.Equal(HttpStatusCode.InternalServerError, exception.StatusCode);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task SetEpisodesMonitoredAsync_TransportFailure_ThrowsWithNoStatusAfterExactlyOneRequest()
+    {
+        var handler = SnapshotHttpMessageHandler.Throwing(new("Connection reset."));
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => provider
+            .GetRequiredService<ISonarrClient>()
+            .SetEpisodesMonitoredAsync([11, 12], false));
+
+        Assert.Null(exception.StatusCode);
+        Assert.Single(handler.Requests);
+    }
+
+    public static TheoryData<int[]> InvalidEpisodeIdLists =>
+        new()
+        {
+            Array.Empty<int>(),
+            new[] { 11, 11 },
+            new[] { 11, 0 },
+            new[] { -3 },
+        };
+
+    [Theory]
+    [MemberData(nameof(InvalidEpisodeIdLists))]
+    public async Task SetEpisodesMonitoredAsync_RejectsAnInvalidListWithoutSending(int[] episodeIds)
+    {
+        var handler = SnapshotHttpMessageHandler.Returning("[]", HttpStatusCode.Accepted);
+        await using var provider = CreateProvider(handler);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => provider
+            .GetRequiredService<ISonarrClient>()
+            .SetEpisodesMonitoredAsync(episodeIds, false));
+
+        Assert.Empty(handler.Requests);
+    }
+
     private static ServiceProvider CreateProvider(SnapshotHttpMessageHandler handler) =>
         IntegrationTestServices.Build<ISonarrClient>(handler,
             services => services.AddSonarrClient(options =>

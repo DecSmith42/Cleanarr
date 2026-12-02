@@ -460,6 +460,18 @@ internal sealed class TvSonarrClient : ISonarrClient
         return Task.CompletedTask;
     }
 
+    // Nothing in the whole-series path writes episode files or monitoring; a call here would be a regression.
+    public Task<SonarrEpisodeFileDeleteResult> DeleteEpisodeFileAsync(
+        int episodeFileId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Whole-series deletion must never delete episode files one by one.");
+
+    public Task SetEpisodesMonitoredAsync(
+        IReadOnlyList<int> episodeIds,
+        bool monitored,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Whole-series deletion must never change episode monitoring.");
+
     public Task<SonarrSystemStatus> GetSystemStatusAsync(CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();
 }

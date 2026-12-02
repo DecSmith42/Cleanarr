@@ -12,11 +12,265 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
     {
         ArgumentNullException.ThrowIfNull(entry);
 
+        // Steps exist only through the write-ahead, so their states start where the transitions expect them.
+        if (entry.Steps.Count > 0)
+            throw new ArgumentException("An entry with steps is saved with AddWithStepsAsync.", nameof(entry));
+
         await using var db = await factory
             .CreateDbContextAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        db.Add(new DeletionAuditEntity
+        db.Add(ToEntity(entry));
+
+        await db
+            .SaveChangesAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task AddWithStepsAsync(DeletionAuditEntry entry, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+
+        if (entry.Outcome != DeletionAuditOutcome.Pending ||
+            entry.DeleteRequestSent ||
+            entry.CompletedUtc is not null ||
+            entry.Steps.Count == 0 ||
+            entry.Steps.Any(step => step.State != DeletionStepState.Planned) ||
+            !entry
+                .Steps
+                .Select(step => step.Position)
+                .SequenceEqual(Enumerable.Range(0, entry.Steps.Count)))
+            throw new ArgumentException(
+                "A write-ahead is a Pending entry with no DELETE sent and every step Planned, in position order.",
+                nameof(entry));
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        // One SaveChanges is one transaction: the entry and every step land together, or nothing does.
+        db.Add(ToEntity(entry));
+
+        await db
+            .SaveChangesAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task MarkStepSentAsync(
+        Guid auditId,
+        int position,
+        DateTimeOffset updatedUtc,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        await using var transaction = await db
+            .Database
+            .BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var pending = nameof(DeletionAuditOutcome.Pending);
+        var planned = nameof(DeletionStepState.Planned);
+        var sent = nameof(DeletionStepState.Sent);
+        var deleteFile = nameof(DeletionStepKind.DeleteEpisodeFile);
+
+        var isFileStep = await db
+            .Set<DeletionAuditStepEntity>()
+            .AnyAsync(s => s.AuditId == auditId && s.Position == position && s.Kind == deleteFile,
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        // The first file step sets the flag, one way; a later file step finds it already set and leaves it.
+        if (isFileStep)
+            await db
+                .Set<DeletionAuditEntity>()
+                .Where(a => a.Id == auditId && a.Outcome == pending && !a.DeleteRequestSent)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(a => a.DeleteRequestSent, true),
+                    cancellationToken)
+                .ConfigureAwait(false);
+
+        var updated = await db
+            .Set<DeletionAuditStepEntity>()
+            .Where(s => s.AuditId == auditId && s.Position == position && s.State == planned)
+            .Where(s => db
+                .Set<DeletionAuditEntity>()
+                .Any(a => a.Id == s.AuditId && a.Outcome == pending && (a.DeleteRequestSent || !isFileStep)))
+            .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(s => s.State, sent)
+                    .SetProperty(s => s.UpdatedUtc, updatedUtc),
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        if (updated != 1)
+            throw new InvalidOperationException(
+                $"Step {position} of deletion audit entry '{auditId}' is not a planned step of a pending entry.");
+
+        await transaction
+            .CommitAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task RecordStepResultAsync(
+        Guid auditId,
+        int position,
+        DeletionStepState state,
+        DeletionFailureCategory? failureCategory,
+        DateTimeOffset updatedUtc,
+        CancellationToken cancellationToken = default)
+    {
+        if (state is not (DeletionStepState.Succeeded
+            or DeletionStepState.AlreadyAbsent
+            or DeletionStepState.Failed
+            or DeletionStepState.Unknown))
+            throw new ArgumentOutOfRangeException(nameof(state), state, "A step result is required.");
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var sent = nameof(DeletionStepState.Sent);
+        var stateName = state.ToString();
+        var categoryName = failureCategory?.ToString();
+
+        var updated = await db
+            .Set<DeletionAuditStepEntity>()
+            .Where(s => s.AuditId == auditId && s.Position == position && s.State == sent)
+            .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(s => s.State, stateName)
+                    .SetProperty(s => s.FailureCategory, categoryName)
+                    .SetProperty(s => s.UpdatedUtc, updatedUtc),
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        if (updated != 1)
+            throw new InvalidOperationException(
+                $"Step {position} of deletion audit entry '{auditId}' does not exist or is not sent.");
+    }
+
+    public async Task<int> MarkStepsNotAttemptedAsync(
+        Guid auditId,
+        int fromPosition,
+        DeletionFailureCategory? failureCategory,
+        DateTimeOffset updatedUtc,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var planned = nameof(DeletionStepState.Planned);
+        var notAttempted = nameof(DeletionStepState.NotAttempted);
+        var categoryName = failureCategory?.ToString();
+
+        return await db
+            .Set<DeletionAuditStepEntity>()
+            .Where(s => s.AuditId == auditId && s.Position >= fromPosition && s.State == planned)
+            .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(s => s.State, notAttempted)
+                    .SetProperty(s => s.FailureCategory, categoryName)
+                    .SetProperty(s => s.UpdatedUtc, updatedUtc),
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task CompleteStepsAsync(
+        Guid id,
+        DeletionAuditOutcome outcome,
+        DeletionFailureCategory? failureCategory,
+        DeletionPostCheck? postCheck,
+        DateTimeOffset completedUtc,
+        CancellationToken cancellationToken = default)
+    {
+        if (outcome is not (DeletionAuditOutcome.Deleted or DeletionAuditOutcome.Incomplete
+            or DeletionAuditOutcome.Failed))
+            throw new ArgumentOutOfRangeException(nameof(outcome),
+                outcome,
+                "A stepped attempt completes as Deleted, Incomplete, or Failed.");
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var pending = nameof(DeletionAuditOutcome.Pending);
+        var outcomeName = outcome.ToString();
+        var categoryName = failureCategory?.ToString();
+        var remaining = postCheck?.RemainingFileCount;
+        var added = postCheck?.NewFileCount;
+
+        var updated = await db
+            .Set<DeletionAuditEntity>()
+            .Where(a => a.Id == id && a.Outcome == pending && a.Steps.Any())
+            .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(a => a.Outcome, outcomeName)
+                    .SetProperty(a => a.FailureCategory, categoryName)
+                    .SetProperty(a => a.PostCheckRemainingFileCount, remaining)
+                    .SetProperty(a => a.PostCheckNewFileCount, added)
+                    .SetProperty(a => a.CompletedUtc, completedUtc),
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        if (updated != 1)
+            throw new InvalidOperationException(
+                $"Deletion audit entry '{id}' does not exist, has no steps, or is not pending.");
+    }
+
+    public async Task CompleteRefusedAsync(
+        Guid id,
+        DeletionFailureCategory failureCategory,
+        string reason,
+        DateTimeOffset completedUtc,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        await using var transaction = await db
+            .Database
+            .BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var pending = nameof(DeletionAuditOutcome.Pending);
+        var refused = nameof(DeletionAuditOutcome.Refused);
+        var categoryName = failureCategory.ToString();
+
+        // Only while no file DELETE was sent: once one was, the attempt may have deleted something.
+        var updated = await db
+            .Set<DeletionAuditEntity>()
+            .Where(a => a.Id == id && a.Outcome == pending && !a.DeleteRequestSent && a.Steps.Any())
+            .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(a => a.Outcome, refused)
+                    .SetProperty(a => a.FailureCategory, categoryName)
+                    .SetProperty(a => a.CompletedUtc, completedUtc),
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        if (updated != 1)
+            throw new InvalidOperationException(
+                $"Deletion audit entry '{id}' does not exist, has no steps, is not pending, or sent a file DELETE.");
+
+        db.Add(new DeletionAuditReasonEntity
+        {
+            AuditId = id,
+            Position = 0,
+            Reason = reason,
+        });
+
+        await db
+            .SaveChangesAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        await transaction
+            .CommitAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static DeletionAuditEntity ToEntity(DeletionAuditEntry entry) =>
+        new()
         {
             Id = entry.Id,
             MediaKind = entry.MediaKind.ToString(),
@@ -36,6 +290,27 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
             Outcome = entry.Outcome.ToString(),
             DeleteRequestSent = entry.DeleteRequestSent,
             FailureCategory = entry.FailureCategory?.ToString(),
+            SeasonNumber = entry.SeasonNumber,
+            MonitoringChoice = entry.MonitoringChoice?.ToString(),
+            SonarrAutoUnmonitor = entry.SonarrAutoUnmonitor,
+            RecycleBinConfigured = entry.RecycleBinConfigured,
+            PostCheckRemainingFileCount = entry.PostCheckRemainingFileCount,
+            PostCheckNewFileCount = entry.PostCheckNewFileCount,
+            Steps = entry
+                .Steps
+                .Select(step => new DeletionAuditStepEntity
+                {
+                    AuditId = entry.Id,
+                    Position = step.Position,
+                    Kind = step.Kind.ToString(),
+                    EpisodeFileId = step.EpisodeFileId,
+                    EpisodeCount = step.EpisodeCount,
+                    SizeBytes = step.SizeBytes,
+                    State = step.State.ToString(),
+                    FailureCategory = step.FailureCategory?.ToString(),
+                    UpdatedUtc = step.UpdatedUtc,
+                })
+                .ToList(),
             RefusalReasons = entry
                 .RefusalReasons
                 .Select((reason, position) => new DeletionAuditReasonEntity
@@ -57,12 +332,7 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
                     WeightedValue = contribution.WeightedValue,
                 })
                 .ToList(),
-        });
-
-        await db
-            .SaveChangesAsync(cancellationToken)
-            .ConfigureAwait(false);
-    }
+        };
 
     public async Task CompleteAsync(
         Guid id,
@@ -71,8 +341,10 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
         DateTimeOffset completedUtc,
         CancellationToken cancellationToken = default)
     {
-        if (outcome == DeletionAuditOutcome.Pending)
-            throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "A completed outcome is required.");
+        // A single request either went through or failed. Refused and IdentityChanged are written straight as final
+        // before anything is sent, and Incomplete belongs to stepped attempts.
+        if (outcome is not (DeletionAuditOutcome.Deleted or DeletionAuditOutcome.Failed))
+            throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "A single request completes as Deleted or Failed.");
 
         await using var db = await factory
             .CreateDbContextAsync(cancellationToken)
@@ -85,7 +357,7 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
         // A single conditional UPDATE keeps the pending-to-final transition atomic and one-way.
         var updated = await db
             .Set<DeletionAuditEntity>()
-            .Where(a => a.Id == id && a.Outcome == pending)
+            .Where(a => a.Id == id && a.Outcome == pending && !a.Steps.Any())
             .ExecuteUpdateAsync(setters => setters
                     .SetProperty(a => a.Outcome, outcomeName)
                     .SetProperty(a => a.FailureCategory, categoryName)
@@ -94,7 +366,8 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
             .ConfigureAwait(false);
 
         if (updated != 1)
-            throw new InvalidOperationException($"Deletion audit entry '{id}' does not exist or is not pending.");
+            throw new InvalidOperationException(
+                $"Deletion audit entry '{id}' does not exist, has steps, or is not pending.");
     }
 
     public async Task<IReadOnlyList<DeletionAuditEntry>> GetRecentAsync(
@@ -113,6 +386,7 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
             .AsSplitQuery()
             .Include(a => a.RefusalReasons)
             .Include(a => a.Contributions)
+            .Include(a => a.Steps)
             .OrderByDescending(a => a.AttemptedUtc)
             .ThenByDescending(a => a.Sequence)
             .Take(limit)
@@ -144,6 +418,7 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
             .AsSplitQuery()
             .Include(a => a.RefusalReasons)
             .Include(a => a.Contributions)
+            .Include(a => a.Steps)
             .OrderBy(a => a.AttemptedUtc)
             .ThenBy(a => a.Sequence)
             .ToListAsync(cancellationToken)
@@ -288,17 +563,20 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
     }
 
     /// <summary>
-    ///     The SQL form of <see cref="DeletionAttemptResolution.MayNeedReview" />: Pending, or Failed with the DELETE
-    ///     sent. Keep the two in step.
+    ///     The SQL form of <see cref="DeletionAttemptResolution.MayNeedReview" />: Pending, Incomplete, or Failed with
+    ///     the DELETE sent. Keep the two in step.
     /// </summary>
     private static IQueryable<DeletionAuditEntity> MayNeedReview(CleanarrDbContext db)
     {
         var pending = nameof(DeletionAuditOutcome.Pending);
+        var incomplete = nameof(DeletionAuditOutcome.Incomplete);
         var failed = nameof(DeletionAuditOutcome.Failed);
 
         return db
             .Set<DeletionAuditEntity>()
-            .Where(a => a.Outcome == pending || (a.Outcome == failed && a.DeleteRequestSent));
+            .Where(a => a.Outcome == pending ||
+                        a.Outcome == incomplete ||
+                        (a.Outcome == failed && a.DeleteRequestSent));
     }
 
     private static async Task<IReadOnlyList<DeletionAuditEntry>> ToEntriesAsync(
@@ -373,6 +651,31 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
                 .RefusalReasons
                 .OrderBy(r => r.Position)
                 .Select(r => r.Reason)
+                .ToList(),
+            SeasonNumber = entity.SeasonNumber,
+            MonitoringChoice = entity.MonitoringChoice is null
+                ? null
+                : Enum.Parse<DeletionMonitoringChoice>(entity.MonitoringChoice),
+            SonarrAutoUnmonitor = entity.SonarrAutoUnmonitor,
+            RecycleBinConfigured = entity.RecycleBinConfigured,
+            PostCheckRemainingFileCount = entity.PostCheckRemainingFileCount,
+            PostCheckNewFileCount = entity.PostCheckNewFileCount,
+            Steps = entity
+                .Steps
+                .OrderBy(s => s.Position)
+                .Select(s => new DeletionAuditStep
+                {
+                    Position = s.Position,
+                    Kind = Enum.Parse<DeletionStepKind>(s.Kind),
+                    EpisodeFileId = s.EpisodeFileId,
+                    EpisodeCount = s.EpisodeCount,
+                    SizeBytes = s.SizeBytes,
+                    State = Enum.Parse<DeletionStepState>(s.State),
+                    FailureCategory = s.FailureCategory is null
+                        ? null
+                        : Enum.Parse<DeletionFailureCategory>(s.FailureCategory),
+                    UpdatedUtc = s.UpdatedUtc,
+                })
                 .ToList(),
         };
 }

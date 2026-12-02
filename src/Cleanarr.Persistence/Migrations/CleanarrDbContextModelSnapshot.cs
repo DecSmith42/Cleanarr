@@ -15,7 +15,7 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201141156_AddSeasonProtections";
+    public override string LastMigrationId => "20261202053339_AddSeasonDeletionAudit";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -298,10 +298,20 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(30)
                     .HasColumnType("TEXT");
 
+                b.Property<string>("MonitoringChoice")
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("Outcome")
                     .IsRequired()
                     .HasMaxLength(30)
                     .HasColumnType("TEXT");
+
+                b.Property<int?>("PostCheckNewFileCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("PostCheckRemainingFileCount")
+                    .HasColumnType("INTEGER");
 
                 b.Property<int?>("RankingPolicyVersion")
                     .HasColumnType("INTEGER");
@@ -312,7 +322,16 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.Property<double?>("RankingTotalScore")
                     .HasColumnType("REAL");
 
+                b.Property<bool?>("RecycleBinConfigured")
+                    .HasColumnType("INTEGER");
+
                 b.Property<int?>("RevalidationPolicyVersion")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("SeasonNumber")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool?>("SonarrAutoUnmonitor")
                     .HasColumnType("INTEGER");
 
                 b.Property<string>("Title")
@@ -378,6 +397,45 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("AuditId");
 
                 b.ToTable("DeletionAuditReviews");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditStepEntity", b =>
+            {
+                b.Property<Guid>("AuditId")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("Position")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("EpisodeCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("EpisodeFileId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("FailureCategory")
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Kind")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("SizeBytes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("State")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTimeOffset>("UpdatedUtc")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("AuditId", "Position");
+
+                b.ToTable("DeletionAuditSteps");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.EligibilityFindingEntity", b =>
@@ -1911,6 +1969,16 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditStepEntity", b =>
+            {
+                b.HasOne("Cleanarr.Persistence.Entities.DeletionAuditEntity", null)
+                    .WithMany("Steps")
+                    .HasForeignKey("AuditId")
+                    .HasPrincipalKey("Id")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Cleanarr.Persistence.Entities.EligibilityFindingEntity", b =>
             {
                 b.HasOne("Cleanarr.Persistence.Entities.RankingSnapshotEntity", "Snapshot")
@@ -2199,6 +2267,8 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Contributions");
 
                 b.Navigation("RefusalReasons");
+
+                b.Navigation("Steps");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.RankingRunEntity", b =>

@@ -4,7 +4,8 @@ internal sealed record HttpRequestSnapshot(
     HttpMethod Method,
     Uri Uri,
     IReadOnlyDictionary<string, string[]> Headers,
-    CancellationToken CancellationToken
+    CancellationToken CancellationToken,
+    string? Body = null
 )
 {
     public string Header(string name) =>
@@ -81,7 +82,12 @@ internal sealed class SnapshotHttpMessageHandler(
                 static header => header.Value.ToArray(),
                 StringComparer.OrdinalIgnoreCase);
 
-        var snapshot = new HttpRequestSnapshot(request.Method, uri, headers, cancellationToken);
+        // The content is buffered, so reading it here leaves it readable for nothing else that needs it.
+        var body = request.Content?.ReadAsStringAsync(cancellationToken)
+            .GetAwaiter()
+            .GetResult();
+
+        var snapshot = new HttpRequestSnapshot(request.Method, uri, headers, cancellationToken, body);
 
         lock (requests)
         {
