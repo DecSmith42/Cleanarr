@@ -91,7 +91,7 @@
 
     protected override void OnInitialized()
     {
-        _index = IndexFromUrl();
+        _index = Math.Max(IndexFromUrl(), 0);
 
         // Every tab route maps to this component, which has no parameters, so moving between them reuses this
         // instance without calling OnParametersSet. Only the URL tells the tabs apart.
@@ -103,7 +103,8 @@
         {
             var index = IndexFromUrl();
 
-            if (index == _index)
+            // A move to another page fires this too, before the router replaces this one. It must not pick a tab.
+            if (index < 0 || index == _index)
                 return;
 
             _index = index;
@@ -138,10 +139,10 @@
 
         path = "/" + (end < 0 ? path : path[..end]).TrimEnd('/');
 
-        var index = Array.FindIndex(Tabs, tab => string.Equals(tab.Href, path, StringComparison.OrdinalIgnoreCase));
-
-        // "/settings" itself opens the first tab.
-        return Math.Max(index, 0);
+        // "/settings" itself opens the first tab. Any other route is not a tab: -1.
+        return string.Equals(path, SettingsRoutes.Root, StringComparison.OrdinalIgnoreCase)
+            ? 0
+            : Array.FindIndex(Tabs, tab => string.Equals(tab.Href, path, StringComparison.OrdinalIgnoreCase));
     }
 
     public void Dispose() =>
