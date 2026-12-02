@@ -610,7 +610,8 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   refusing an empty, repeated or non-positive ID list before sending, and rejecting a response that does not list
   exactly the requested episodes, each with the requested flag). Each sends exactly one request and never retries.
   Other failure statuses keep `HttpRequestException.StatusCode`; a transport failure or timeout has none, because
-  Sonarr may have applied it. In `src`, only the client, the E2E fake and the auditor reference them until design 06 PR 5
+  Sonarr may have applied it, and a timeout carries an inner `TimeoutException`, which `DeletionAuditor` records as
+  `Timeout`. In `src`, only the client, the E2E fake and the auditor reference them until design 06 PR 5
   (`SeasonWrites_AreReachableFromNoPageOrService` enforces it). `FakeSonarrClient` records file deletes and monitoring
   changes (later reads reflect them), serves a configured queue and media-management settings, and injects faults:
   `FileDeleteFaults` (Fail, TimeOut or NotFound on the Nth file DELETE) and `MonitorException`.

@@ -189,7 +189,7 @@ public sealed class FakeSonarrClient(
                             null,
                             HttpStatusCode.InternalServerError)),
                     FakeSonarrFileFault.TimeOut => Task.FromException<SonarrEpisodeFileDeleteResult>(
-                        new HttpRequestException("The Sonarr request timed out.")),
+                        new HttpRequestException("The Sonarr request timed out.", new TimeoutException())),
                     _ => Task.FromResult(SonarrEpisodeFileDeleteResult.NotFound),
                 };
 

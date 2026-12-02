@@ -747,6 +747,10 @@ public sealed class DeletionAuditor
 
             // HttpClient reports its own timeout as a cancellation the caller did not request.
             OperationCanceledException or TimeoutException => DeletionFailureCategory.Timeout,
+
+            // A client that hides its timeout behind a status-less HttpRequestException marks it this way.
+            HttpRequestException { StatusCode: null, InnerException: TimeoutException } =>
+                DeletionFailureCategory.Timeout,
             JsonException or InvalidDataException => DeletionFailureCategory.InvalidResponse,
             HttpRequestException or IOException => DeletionFailureCategory.ServiceUnavailable,
             _ => DeletionFailureCategory.Unexpected,

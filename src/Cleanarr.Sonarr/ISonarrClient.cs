@@ -46,7 +46,7 @@ public interface ISonarrClient
     /// <exception cref="HttpRequestException">
     ///     Sonarr answered with another unsuccessful status, which <see cref="HttpRequestException.StatusCode" />
     ///     carries; or no answer arrived (a transport failure or timeout), in which case it is null and the file may or
-    ///     may not have been deleted.
+    ///     may not have been deleted. A timeout's inner exception is a <see cref="TimeoutException" />.
     /// </exception>
     Task<SonarrEpisodeFileDeleteResult> DeleteEpisodeFileAsync(
         int episodeFileId,

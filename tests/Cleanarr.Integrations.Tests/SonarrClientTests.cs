@@ -187,6 +187,25 @@ public sealed class SonarrClientTests
             .DeleteEpisodeFileAsync(7001));
 
         Assert.Null(exception.StatusCode);
+        var timeout = Assert.IsType<TimeoutException>(exception.InnerException);
+        Assert.DoesNotContain("sonarr.example", timeout.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task SetEpisodesMonitoredAsync_Timeout_ThrowsWithNoStatusAndATimeoutMarker()
+    {
+        var handler = new SnapshotHttpMessageHandler((_, _) =>
+            Task.FromException<HttpResponseMessage>(new TaskCanceledException("The request timed out.")));
+
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => provider
+            .GetRequiredService<ISonarrClient>()
+            .SetEpisodesMonitoredAsync([11], false));
+
+        Assert.Null(exception.StatusCode);
+        Assert.IsType<TimeoutException>(exception.InnerException);
         Assert.Single(handler.Requests);
     }
 

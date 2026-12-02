@@ -191,6 +191,24 @@ public sealed class DeletionAuditorStepsTests
             _store.Single().Steps.Select(step => step.State));
     }
 
+    [Theory]
+    [InlineData(true, DeletionFailureCategory.Timeout)]
+    [InlineData(false, DeletionFailureCategory.ServiceUnavailable)]
+    public async Task AStatuslessClientError_IsUnknownAndATimeoutMarkerIsRecordedAsTimeout(
+        bool timedOut,
+        DeletionFailureCategory expected)
+    {
+        var result = await RunAsync(Plan(false, 7001),
+            Context(DeletionMonitoringChoice.LeaveUnchanged),
+            execute: _ => throw new HttpRequestException("The Sonarr request failed.",
+                timedOut
+                    ? new TimeoutException()
+                    : null));
+
+        Assert.Equal(expected, result.FailureCategory);
+        Assert.Equal(DeletionStepState.Unknown, _store.Single().Steps[0].State);
+    }
+
     [Fact]
     public async Task TheFirstFileFailing_IsFailedWithTheDeleteRecordedAsSent()
     {

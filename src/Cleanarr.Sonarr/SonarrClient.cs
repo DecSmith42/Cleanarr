@@ -280,7 +280,8 @@ public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
     /// <summary>
     ///     Sends one write request and translates its failures without exposing the URI or response text. An
     ///     unsuccessful status keeps its <see cref="HttpRequestException.StatusCode" />; a transport failure or timeout
-    ///     has none, because Sonarr may or may not have applied the request.
+    ///     has none, because Sonarr may or may not have applied the request. A timeout also carries a
+    ///     <see cref="TimeoutException" /> with no message as its inner exception, so a caller can record it as one.
     /// </summary>
     private static async Task<T> SendWriteAsync<T>(
         Func<CancellationToken, Task<T>> send,
@@ -301,7 +302,7 @@ public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
         }
         catch (OperationCanceledException)
         {
-            throw new HttpRequestException("The Sonarr request timed out.");
+            throw new HttpRequestException("The Sonarr request timed out.", new TimeoutException());
         }
         catch (JsonException)
         {
