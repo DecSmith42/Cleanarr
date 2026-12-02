@@ -658,6 +658,7 @@
     {
         _overview = await RankingQueryService.GetOverviewAsync(_deletedTmdbIds);
         _rows = BuildRows(_overview);
+        _snapshotsByTmdbId = _overview.Snapshots.DistinctBy(snapshot => snapshot.Movie.TmdbId).ToDictionary(snapshot => snapshot.Movie.TmdbId);
         var protectionRules = await SettingsService.GetActiveProtectionRulesAsync();
         _activeProtectionKeys.Clear();
         _activeProtectionKeys.UnionWith(protectionRules.Select(GetProtectionKey));
@@ -787,8 +788,11 @@
         return StorageVolumeDisplay.NotCountedMessage(allocation);
     }
 
+    // Indexed once per load, so listing many uncounted movies stays linear.
+    private IReadOnlyDictionary<int, RankingSnapshot> _snapshotsByTmdbId = new Dictionary<int, RankingSnapshot>();
+
     private string GetMovieLabel(int tmdbId) =>
-        _overview?.Snapshots.FirstOrDefault(snapshot => snapshot.Movie.TmdbId == tmdbId) is { } snapshot
+        _snapshotsByTmdbId.GetValueOrDefault(tmdbId) is { } snapshot
             ? GetMovieLabel(snapshot)
             : $"TMDb #{tmdbId}";
 
@@ -1163,7 +1167,7 @@
             return;
         }
 
-        var rowsByTmdbId = _rows.ToDictionary(row => row.Snapshot.Movie.TmdbId);
+        var rowsByTmdbId = _rows.DistinctBy(row => row.Snapshot.Movie.TmdbId).ToDictionary(row => row.Snapshot.Movie.TmdbId);
 
         var targets = set
             .Items

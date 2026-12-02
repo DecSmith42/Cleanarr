@@ -762,6 +762,7 @@
         var protections = await SettingsService.GetActiveProtectionRulesAsync(_lifetime.Token);
 
         _overview = overview;
+        _seriesBySonarrId = overview.Snapshots.DistinctBy(item => item.SonarrId).ToDictionary(item => item.SonarrId);
         _protections = protections;
 
         _rows = overview
@@ -1228,7 +1229,7 @@
             return;
         }
 
-        var rowsBySonarrId = _rows.ToDictionary(item => item.SonarrId);
+        var rowsBySonarrId = _rows.DistinctBy(item => item.SonarrId).ToDictionary(item => item.SonarrId);
 
         var targets = group
             .Items
@@ -1343,8 +1344,11 @@
         return StorageVolumeDisplay.NotCountedMessage(allocation);
     }
 
+    // Indexed once per load, so listing many uncounted series stays linear.
+    private IReadOnlyDictionary<int, TvRankingItem> _seriesBySonarrId = new Dictionary<int, TvRankingItem>();
+
     private string GetSeriesLabel(int sonarrId) =>
-        _overview?.Snapshots.FirstOrDefault(item => item.SonarrId == sonarrId) is { } series
+        _seriesBySonarrId.GetValueOrDefault(sonarrId) is { } series
             ? SeriesLabel(series)
             : $"Sonarr #{sonarrId}";
 
