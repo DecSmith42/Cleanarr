@@ -1097,6 +1097,14 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                 await Expect(dialog.GetByRole(AriaRole.Radio))
                     .ToHaveCountAsync(2);
 
+                // The required group is named by its heading, so screen readers announce its purpose.
+                await Expect(dialog.GetByRole(AriaRole.Radiogroup,
+                        new()
+                        {
+                            Name = "Monitoring after deletion",
+                        }))
+                    .ToBeVisibleAsync();
+
                 foreach (var radio in await dialog
                              .GetByRole(AriaRole.Radio)
                              .AllAsync())

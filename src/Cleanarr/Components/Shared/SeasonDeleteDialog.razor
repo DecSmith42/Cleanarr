@@ -42,8 +42,9 @@
             }
 
             <div>
-                <MudText Typo="Typo.subtitle2">Monitoring after deletion</MudText>
-                <MudRadioGroup T="DeletionMonitoringChoice?" @bind-Value="_monitoring"
+                <MudText Typo="Typo.subtitle2" id="season-delete-monitoring-label">Monitoring after deletion</MudText>
+                <MudRadioGroup T="DeletionMonitoringChoice?" @bind-Value="_monitoring" role="radiogroup"
+                               aria-labelledby="season-delete-monitoring-label" aria-required="true"
                                data-testid="season-delete-monitoring">
                     <MudRadio T="DeletionMonitoringChoice?" Color="Color.Primary"
                               Value="@((DeletionMonitoringChoice?)DeletionMonitoringChoice.UnmonitorSeasonEpisodes)"
