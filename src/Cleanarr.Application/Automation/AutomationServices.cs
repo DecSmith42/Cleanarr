@@ -37,6 +37,28 @@ public static class AutomationAcknowledgement
                run.StopReason is AutomationStopReason.TargetProjected or AutomationStopReason.PlanExhausted
                    or AutomationStopReason.MaxItemsReached or AutomationStopReason.MaxBytesReached;
     }
+
+    /// <summary>
+    ///     Whether an acknowledged dry-run ran with <paramref name="limits" /> and <paramref name="target" />: the item
+    ///     limit, byte limit and target a run copies. Execute may be saved only with limits some such dry-run matches.
+    /// </summary>
+    public static bool Matches(AutomationRunRecord run, AutomationLimits limits, long? target)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(limits);
+
+        return Matches(run, limits.MaxItemsPerRun, limits.MaxBytesPerRun, target);
+    }
+
+    /// <inheritdoc cref="Matches(AutomationRunRecord, AutomationLimits, long?)" />
+    public static bool Matches(AutomationRunRecord run, int maxItemsPerRun, long? maxBytesPerRun, long? target)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+
+        return run.MaxItemsPerRun == maxItemsPerRun &&
+               run.MaxBytesPerRun == maxBytesPerRun &&
+               run.TargetFreeBytes == target;
+    }
 }
 
 /// <summary>Fixed, code-authored text that automation stores or shows. None of it ever names media.</summary>
@@ -298,10 +320,16 @@ public sealed record AutomationSettingsView
     public string? ExecuteBlockedReason { get; init; }
 
     /// <summary>
-    ///     The latest acknowledged dry-run of the library from the last 7 days, whose limits and target a save in
-    ///     Execute must match (design 08 O3), or null when there is none.
+    ///     The acknowledged dry-run that matches the saved limits and target, else the newest of
+    ///     <see cref="AcknowledgedDryRuns" />, or null when there is none (design 08 O3).
     /// </summary>
     public AutomationRunRecord? AcknowledgedDryRun { get; init; }
+
+    /// <summary>
+    ///     Every acknowledged dry-run of the library that can unlock Execute (from the last 7 days, whole plan, current
+    ///     ranking policy), newest first. Execute may be saved with the limits and target of any of them.
+    /// </summary>
+    public IReadOnlyList<AutomationRunRecord> AcknowledgedDryRuns { get; init; } = [];
 }
 
 /// <summary>A settings change that is refused. The message is fixed text a page can show.</summary>

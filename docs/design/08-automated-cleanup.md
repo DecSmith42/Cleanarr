@@ -1401,7 +1401,11 @@ As planned:
 - O3 is implemented as the owner decisions accepted it: `IAutomationSettingsService` refuses Execute unless a dry-run of
   that library from the last 7 days was acknowledged, evaluated every planned item (it ended at its projected target,
   its plan's end or a limit), ran under the current ranking policy version, and has the same item limit, byte limit and
-  target. The minimum gap is not compared, because runs do not copy it.
+  target. Any such dry-run in the window may match the limits being saved, not only the newest. The minimum gap is not
+  compared, because runs do not copy it.
+- The runner chooses the run's ID and registers it with `IAutomationRunControl` before saving its Running row
+  (`AutomationRunStart.Id`), so a reader outside the scheduler lock never sees that row unregistered and cannot
+  acknowledge a run that is still starting.
   `AcknowledgeRunAsync` acknowledges such a dry-run, or an execute run that latches (D17), never the run in progress.
 - `IAutomationMasterSwitch` is implemented by `ConfiguredAutomationMasterSwitch` in `src/Cleanarr/Services`
   (`CleanarrAutomationConfiguration`): unset or blank is off, `true` or `false` in any case is read, anything else

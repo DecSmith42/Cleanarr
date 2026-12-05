@@ -338,19 +338,28 @@ internal sealed class AutomationRunner
                     .ConfigureAwait(false),
             };
 
-        // Step 10: the write-ahead Running row, then registration with a stop token linked to host shutdown.
+        // Step 10: registration with a stop token linked to host shutdown, then the write-ahead Running row. The run is
+        // registered first, under the ID its row will carry, so no reader outside the scheduler lock ever sees its
+        // Running row without it being the run in progress (an acknowledgement then would pre-clear its latch).
+        var runId = Guid.NewGuid();
+
         start = start with
         {
+            Id = runId,
             ItemsPlanned = plan.Items.Count,
         };
 
-        Guid runId;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(hostStopping);
+        using var registration = _runControl.Register(source.Library, runId, stop);
 
         try
         {
-            runId = await _runs
+            var saved = await _runs
                 .StartRunAsync(start, CancellationToken.None)
                 .ConfigureAwait(false);
+
+            if (saved != runId)
+                throw new InvalidOperationException("The run store did not keep the run's ID.");
         }
         catch (Exception ex)
         {
@@ -365,9 +374,6 @@ internal sealed class AutomationRunner
         Count(CleanarrTelemetry.AutomationRunsStarted, start, null);
         CleanarrTelemetry.AutomationExpectedBytes.Record(plan.Items[^1].CumulativeExpectedBytes,
             [new("library", LibraryTag(source.Library)), new("mode", ModeTag(mode))]);
-
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(hostStopping);
-        using var registration = _runControl.Register(source.Library, runId, stop);
 
         _logger.LogInformation("Automation {Library} {Mode} run {RunId} started with {ItemCount} planned items.",
             source.Library,

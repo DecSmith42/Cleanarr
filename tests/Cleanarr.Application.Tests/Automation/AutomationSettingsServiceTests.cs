@@ -130,6 +130,27 @@ public sealed class AutomationSettingsServiceTests
     }
 
     [Fact]
+    public async Task Save_Execute_MatchesAnyQualifyingAcknowledgedDryRun_NotOnlyTheNewest()
+    {
+        // The older acknowledged dry-run matches; a newer one with other limits must not hide it.
+        var older = SeedDryRun(Input(), acknowledged: true, startedUtc: Now.AddDays(-3));
+        var newer = SeedDryRun(Input() with { TargetFreeBytes = 55 * GiB }, acknowledged: true, startedUtc: Now.AddDays(-1));
+
+        var view = await Service().GetAsync(AutomationLibrary.Movies);
+
+        Assert.Equal([newer.Id, older.Id], view.AcknowledgedDryRuns.Select(run => run.Id));
+
+        var saved = await Service().SaveAsync(AutomationLibrary.Movies, ExecuteInput());
+
+        Assert.Equal(AutomationMode.Execute, saved.Mode);
+
+        view = await Service().GetAsync(AutomationLibrary.Movies);
+
+        Assert.Null(view.ExecuteBlockedReason);
+        Assert.Equal(older.Id, view.AcknowledgedDryRun?.Id);
+    }
+
+    [Fact]
     public async Task Get_ReportsWhyExecuteIsBlockedForTheSavedLimits()
     {
         var view = await Service().GetAsync(AutomationLibrary.Movies);

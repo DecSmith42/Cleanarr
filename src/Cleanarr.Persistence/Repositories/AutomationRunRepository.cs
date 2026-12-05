@@ -497,7 +497,10 @@ public sealed class AutomationRunRepository(IDbContextFactory<CleanarrDbContext>
 
         return new()
         {
-            Id = Guid.NewGuid(),
+            // A caller-chosen ID lets the runner register the run as in progress before its Running row exists.
+            Id = start.Id is { } id && id != Guid.Empty
+                ? id
+                : Guid.NewGuid(),
             Library = start.Library.ToString(),
             Mode = start.Mode.ToString(),
             Trigger = start.Trigger.ToString(),

@@ -126,7 +126,7 @@
                     {
                         <span>Execute can be saved with these limits and target.</span>
                     }
-                    @if (view.AllowExecution && view.AcknowledgedDryRun is { } acknowledged)
+                    @if (view.AllowExecution && (MatchingDryRun(view) ?? view.AcknowledgedDryRun) is { } acknowledged)
                     {
                         <span data-testid="automation-acknowledged-dry-run">
                             @(executeBlocked is null ? "They match" : "Execute needs the limits and target of")
@@ -449,12 +449,23 @@
         if (!view.AllowExecution)
             return AutomationText.MasterSwitchOffReason;
 
-        return view.AcknowledgedDryRun is { } acknowledged &&
-               acknowledged.MaxItemsPerRun == _model.MaxItemsPerRun &&
-               acknowledged.MaxBytesPerRun == ToBytes(_model.MaxBytesPerRunGb) &&
-               acknowledged.TargetFreeBytes == ToBytes(_model.TargetFreeGb)
+        return MatchingDryRun(view) is not null
             ? null
             : AutomationText.ExecuteNeedsAcknowledgedDryRunReason;
+    }
+
+    /// <summary>
+    ///     The acknowledged dry-run whose item limit, byte limit and target match the form, or null. Any of the library's
+    ///     qualifying dry-runs may match, not only the newest, as the service decides it.
+    /// </summary>
+    private AutomationRunRecord? MatchingDryRun(AutomationSettingsView view)
+    {
+        var maxItems = _model.MaxItemsPerRun;
+        var maxBytes = ToBytes(_model.MaxBytesPerRunGb);
+        var target = ToBytes(_model.TargetFreeGb);
+
+        return view.AcknowledgedDryRuns.FirstOrDefault(run =>
+            AutomationAcknowledgement.Matches(run, maxItems, maxBytes, target));
     }
 
     /// <summary>

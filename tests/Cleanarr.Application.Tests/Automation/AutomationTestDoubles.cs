@@ -268,6 +268,9 @@ internal sealed class MemoryAutomationRunStore : IAutomationRunStore
 
     public int StartCalls { get; private set; }
 
+    /// <summary>Runs inside every StartRunAsync, before the Running row is saved.</summary>
+    public Action<AutomationRunStart>? OnStartRun { get; set; }
+
     public IReadOnlyList<AutomationRunRecord> Runs
     {
         get
@@ -305,6 +308,7 @@ internal sealed class MemoryAutomationRunStore : IAutomationRunStore
         lock (_gate)
         {
             StartCalls++;
+            OnStartRun?.Invoke(start);
 
             if (StartFailure is not null)
                 return Task.FromException<Guid>(StartFailure);
@@ -556,7 +560,7 @@ internal sealed class MemoryAutomationRunStore : IAutomationRunStore
     private static AutomationRunRecord ToRecord(AutomationRunStart start, AutomationRunStatus status) =>
         new()
         {
-            Id = Guid.NewGuid(),
+            Id = start.Id ?? Guid.NewGuid(),
             Library = start.Library,
             Mode = start.Mode,
             Trigger = start.Trigger,

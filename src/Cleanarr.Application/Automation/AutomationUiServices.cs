@@ -47,7 +47,7 @@ internal sealed class AutomationSettingsService(
             .GetRankingPolicyAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        var acknowledged = await GetAcknowledgedDryRunAsync(library, ranking.Version, cancellationToken)
+        var acknowledged = await GetAcknowledgedDryRunsAsync(library, ranking.Version, cancellationToken)
             .ConfigureAwait(false);
 
         return new()
@@ -63,7 +63,10 @@ internal sealed class AutomationSettingsService(
                 : [AutomationMode.Off, AutomationMode.DryRun, AutomationMode.Execute],
             AllowExecution = masterSwitch.AllowExecution,
             ExecuteBlockedReason = ExecuteBlockedReason(acknowledged, current.Limits, current.TargetFreeBytes),
-            AcknowledgedDryRun = acknowledged,
+            AcknowledgedDryRuns = acknowledged,
+            AcknowledgedDryRun = acknowledged.FirstOrDefault(run =>
+                                     AutomationAcknowledgement.Matches(run, current.Limits, current.TargetFreeBytes)) ??
+                                 acknowledged.FirstOrDefault(),
         };
     }
 
@@ -89,7 +92,7 @@ internal sealed class AutomationSettingsService(
 
         if (input.Mode == AutomationMode.Execute)
         {
-            var acknowledged = await GetAcknowledgedDryRunAsync(library, ranking.Version, cancellationToken)
+            var acknowledged = await GetAcknowledgedDryRunsAsync(library, ranking.Version, cancellationToken)
                 .ConfigureAwait(false);
 
             if (ExecuteBlockedReason(acknowledged, input.Limits, input.TargetFreeBytes) is { } blocked)
@@ -165,7 +168,8 @@ internal sealed class AutomationSettingsService(
         if (detail?.Run is not { } run)
             throw new AutomationSettingsException("The automation run does not exist.");
 
-        // Again after the read: a run saves its Running row just before it registers.
+        // Again after the read. A run registers before its Running row exists, so a Running row read here whose run
+        // is not registered belongs to no run in progress.
         if (runControl.ActiveRunId == runId)
             throw new AutomationSettingsException("The run is still in progress.");
 
@@ -208,10 +212,13 @@ internal sealed class AutomationSettingsService(
 
     /// <summary>
     ///     Why Execute cannot be saved with <paramref name="limits" /> and <paramref name="target" />: the master
-    ///     switch first, then the acknowledged dry-run (design 08 O3), which must match the limits a run copies (the
-    ///     item limit, the byte limit and the target).
+    ///     switch first, then an acknowledged dry-run (design 08 O3) that matches the limits a run copies (the item
+    ///     limit, the byte limit and the target). Any qualifying dry-run in the window may match, not only the newest.
     /// </summary>
-    private string? ExecuteBlockedReason(AutomationRunRecord? acknowledged, AutomationLimits limits, long? target)
+    private string? ExecuteBlockedReason(
+        IReadOnlyList<AutomationRunRecord> acknowledged,
+        AutomationLimits limits,
+        long? target)
     {
         if (volumeMode.IsVolumeModeConfigured)
             return AutomationText.VolumeModeReason;
@@ -219,21 +226,18 @@ internal sealed class AutomationSettingsService(
         if (!masterSwitch.AllowExecution)
             return AutomationText.MasterSwitchOffReason;
 
-        return acknowledged is not null &&
-               acknowledged.MaxItemsPerRun == limits.MaxItemsPerRun &&
-               acknowledged.MaxBytesPerRun == limits.MaxBytesPerRun &&
-               acknowledged.TargetFreeBytes == target
+        return acknowledged.Any(run => AutomationAcknowledgement.Matches(run, limits, target))
             ? null
             : AutomationText.ExecuteNeedsAcknowledgedDryRunReason;
     }
 
     /// <summary>
-    ///     The latest acknowledged dry-run of the library from the last 7 days that evaluated every planned item (it
-    ///     ended at its projected target, its plan's end or a limit, so nothing was left not attempted) under the
-    ///     current ranking policy, or null. A dry-run under an older ranking policy does not show what the current
-    ///     scoring would delete.
+    ///     The acknowledged dry-runs of the library from the last 7 days that evaluated every planned item (each ended
+    ///     at its projected target, its plan's end or a limit, so nothing was left not attempted) under the current
+    ///     ranking policy, newest first. A dry-run under an older ranking policy does not show what the current scoring
+    ///     would delete.
     /// </summary>
-    private async Task<AutomationRunRecord?> GetAcknowledgedDryRunAsync(
+    private async Task<IReadOnlyList<AutomationRunRecord>> GetAcknowledgedDryRunsAsync(
         AutomationLibrary library,
         int rankingPolicyVersion,
         CancellationToken cancellationToken)
@@ -244,11 +248,14 @@ internal sealed class AutomationSettingsService(
             .GetRecentAsync(DryRunSearchLimit, library, false, cancellationToken)
             .ConfigureAwait(false);
 
-        return recent.FirstOrDefault(run => AutomationAcknowledgement.EvaluatedItsWholePlan(run) &&
-                                            run.RankingPolicyVersion == rankingPolicyVersion &&
-                                            run.AcknowledgedUtc is not null &&
-                                            run.StartedUtc <= now &&
-                                            now - run.StartedUtc <= AcknowledgedDryRunWindow);
+        return
+        [
+            .. recent.Where(run => AutomationAcknowledgement.EvaluatedItsWholePlan(run) &&
+                                   run.RankingPolicyVersion == rankingPolicyVersion &&
+                                   run.AcknowledgedUtc is not null &&
+                                   run.StartedUtc <= now &&
+                                   now - run.StartedUtc <= AcknowledgedDryRunWindow),
+        ];
     }
 
     private IAutomationLibrarySource Source(AutomationLibrary library) =>
@@ -391,7 +398,7 @@ internal sealed class AutomationQueryService(
         try
         {
             // Read outside the scheduler lock, so the run in progress, which is Running, is dropped. It is read after
-            // the query, because a run saves its Running row just before it registers.
+            // the query: a run registers before its Running row exists, so its row is never seen unregistered.
             var blocking = await runs
                 .GetUnacknowledgedBlockingRunsAsync(source.Library, cancellationToken)
                 .ConfigureAwait(false);

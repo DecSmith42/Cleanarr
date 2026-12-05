@@ -75,6 +75,27 @@ public sealed class AutomationExecuteTests
     }
 
     [Fact]
+    public async Task TheRun_IsRegisteredAsInProgressBeforeItsRunningRowIsSaved()
+    {
+        Guid? activeAtStart = null;
+        Guid? startId = null;
+
+        _harness.Runs.OnStartRun = start =>
+        {
+            activeAtStart = _harness.RunControl.ActiveRunId;
+            startId = start.Id;
+        };
+
+        var outcome = await ExecuteAsync();
+
+        // No reader outside the lock can see the Running row while the run is unregistered, so it cannot be acknowledged.
+        Assert.NotNull(startId);
+        Assert.Equal(startId, activeAtStart);
+        Assert.Equal(startId, outcome.RunId);
+        Assert.Null(_harness.RunControl.ActiveRunId);
+    }
+
+    [Fact]
     public async Task ManualTrigger_UnderAnExecutePolicy_IsADryRunThatNeverCallsTheExecutor()
     {
         await _harness.RunAsync();

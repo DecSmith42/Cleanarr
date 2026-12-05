@@ -19,6 +19,20 @@ public sealed class AutomationRunRepositoryTests : IDisposable
         _fixture.Dispose();
 
     [Fact]
+    public async Task StartRunAsync_KeepsACallerChosenId()
+    {
+        var chosen = Guid.NewGuid();
+
+        var id = await Repository.StartRunAsync(Start() with
+        {
+            Id = chosen,
+        });
+
+        Assert.Equal(chosen, id);
+        Assert.Equal(AutomationRunStatus.Running, (await Repository.GetAsync(chosen))?.Run.Status);
+    }
+
+    [Fact]
     public async Task StartRunAsync_SavesARunningRowWithEveryStartField()
     {
         var start = Start() with
