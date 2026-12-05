@@ -254,6 +254,63 @@ public sealed class MultiVolumeScenarioTests(MultiVolumeScenarioFixture fixture)
                 }
             });
 
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task Storage_CombinesOnlyGroupsWhereBothPreviewsAreAvailable(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Storage,
+            async session =>
+            {
+                var page = session.Page;
+                var table = page.GetByTestId("storage-volume-table");
+
+                await Expect(page.GetByTestId("storage-projection-text"))
+                    .ToHaveTextAsync(StorageOverviewText.Projection);
+
+                await Expect(Ui.CellsFor(table, "Volume"))
+                    .ToHaveCountAsync(3);
+
+                // disk_a and the disk_c + disk_d group hold both movies and TV, and both previews are available on each.
+                foreach (var group in new[] { MultiVolumeScenario.DiskA, MultiVolumeScenario.DiskCAndDGroup })
+                {
+                    var row = Row(table, group);
+
+                    await Expect(row.GetByTestId("storage-movie").GetByTestId("storage-preview-reclaim"))
+                        .ToBeVisibleAsync();
+
+                    await Expect(row.GetByTestId("storage-tv").GetByTestId("storage-preview-reclaim"))
+                        .ToBeVisibleAsync();
+
+                    await Expect(row.GetByTestId("storage-combined"))
+                        .ToContainTextAsync(" GB free");
+
+                    await Expect(row.GetByTestId("storage-combined"))
+                        .Not.ToContainTextAsync("Not combined");
+                }
+
+                await Expect(Row(table, MultiVolumeScenario.DiskCAndDGroup).GetByTestId("storage-free"))
+                    .ToHaveTextAsync("50.0 GB / 4,000.0 GB");
+
+                // disk_b failed to measure, and Sonarr maps nothing to it: no combined figure.
+                var diskB = Row(table, MultiVolumeScenario.DiskB);
+
+                await Expect(diskB.GetByTestId("storage-movie"))
+                    .ToContainTextAsync("The volume could not be measured, so its recommendations are withheld.");
+
+                await Expect(diskB.GetByTestId("storage-tv").GetByTestId("storage-preview-unmapped"))
+                    .ToBeVisibleAsync();
+
+                await Expect(diskB.GetByTestId("storage-combined"))
+                    .ToHaveTextAsync($"Not combined: {StorageOverviewText.OneLibraryMapped}");
+
+                // Read only: the only button is Refresh.
+                await Expect(page.GetByTestId("storage-page").GetByRole(AriaRole.Button))
+                    .ToHaveTextAsync(["Refresh"]);
+
+                await AssertNoPathsAsync(page);
+            });
+
     private static ILocator Row(ILocator table, string title) =>
         table
             .Locator("tbody tr")

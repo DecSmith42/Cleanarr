@@ -1,9 +1,8 @@
 # Design: Free-space planning across several volumes (roadmap item 7)
 
-Status: in progress. PRs 1-4 (section 15) are implemented: volume identity and the shared measurer, the storage layout
-configuration, allocation with its persistence, and per-volume recommendations with their run records. The ranking pages
-do not show the per-volume previews yet (PR 5), so they offer no bulk delete in volume mode. The rest is planned. It
-plans the work for
+Status: shipped (PRs 1-6), kept as an architecture record. Optional PRs 7 and 8 are not built. Where the code differs
+from this design, the "As shipped" notes under PRs 5 and 6 in section 15 say so, and the code wins. It planned the work
+for
 [`ROADMAP.md`](../../ROADMAP.md) item 7, "Free-space planning across several volumes", and must be read with the safety
 rules in [`AGENTS.md`](../../AGENTS.md). It interacts with the Compose design in
 [`01-compose-deployment.md`](01-compose-deployment.md) (section 3.9) and with designs 06 and 08 (section 3.10). It
@@ -1345,6 +1344,31 @@ As shipped in PR 5:
   - route authorization tests pass with no allowlist change;
   - the documentation matches the code (every sentence checked).
 
+As shipped in PR 6:
+
+- **Page.** The component is `Components/Pages/StoragePage.razor`, not `Storage.razor`, so its class does not share a
+  name with the `Cleanarr.Storage` namespace. Its parts are `StoragePreviewCell` and `StorageLegacyFigures` in
+  `Components/Shared`. The navigation entry sits under Cleanup, after TV ranking.
+- **Service.** `StorageOverviewService` reads the latest movie snapshots and the latest completed TV run (with that run's
+  own fingerprint and allocations) itself, rather than through the two query services, so one measurement set serves
+  both workflows. Rows come from the set: each group, and each volume that formed no group. Whether a library maps a
+  row is read from the layout, so a mapped row with no entry (for example, no movie ranking yet) is withheld, not shown
+  as a dash.
+- **Texts.** The not-combined reasons and the legacy texts are fixed, in `StorageOverviewText`; withheld groups reuse
+  `StorageVolumeDisplay`. The explanatory text is section 11's, verbatim. The legacy view shows each library's free and
+  total space, buffer and preview side by side, with the TV page's "separate preview, not additional savings" wording.
+- **E2E.** In the `MultiVolume` scenario Sonarr also maps `disk_a`, so both previews are available there and the rule
+  gives `disk_a` a combined figure too, not only `disk_c + disk_d`. The test asserts the rule: a figure on both groups,
+  and "Not combined" on `disk_b`, which only Radarr maps. A Populated (legacy) test checks that legacy mode shows no
+  table and no combined figure.
+- **`/storage` link from the TV page.** Not added (section 12.2): a parallel PR was changing `TvRanking.razor`. It is a
+  follow-up.
+- **Compose sample.** `compose.yaml` gains section 5.2's commented volumes, and `cleanarr.env.example` commented path
+  mappings and the timeout. `ComposeSampleTests` checks the template's storage keys with
+  `CleanarrStorageConfiguration.Read`, because they are indexed and owner-named.
+- **Open decisions 6 and 7** stay deferred: the README documents hardlinks and the recycle bin as limitations, and
+  `ROADMAP.md` has a "Not yet decided" note.
+
 ### Optional PR 7: `feature/arr-recycle-bin-warning` (open decision 7)
 
 Read-only media-management configuration reads, and a page warning.
@@ -1415,9 +1439,7 @@ rewrites each such sentence so that it states both changes. 07 adds no `/status`
 
 ### This document
 
-Keep it, or delete it after shipping. Item 1's open decision 12 covers only item 1's own document. Whether design
-documents are kept after shipping is a decision for the design README (`docs/design/README.md`), and this document
-follows it.
+Kept, marked shipped, as an architecture record, as the design README decides for every design document.
 
 ## 17. Risks
 

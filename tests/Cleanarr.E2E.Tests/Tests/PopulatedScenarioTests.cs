@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Cleanarr.Application.Storage;
 using Cleanarr.E2E.Tests.Infrastructure;
 using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
@@ -98,11 +99,42 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                 await Ui.NavigateAsync(page, "Radarr", AppRoutes.Radarr, "Radarr movies");
                 await Ui.NavigateAsync(page, "Movie ranking", AppRoutes.Ranking, "Movie ranking");
                 await Ui.NavigateAsync(page, "TV ranking", AppRoutes.TvRanking, "TV ranking");
+                await Ui.NavigateAsync(page, "Storage", AppRoutes.Storage, "Storage");
                 await Ui.NavigateAsync(page, "Automation", AppRoutes.Automation, "Automation");
                 await Ui.NavigateAsync(page, "Settings", AppRoutes.Settings, "Movie ranking settings");
 
                 await Ui.NavigateAsync(page, "Deletion history", AppRoutes.DeletionHistory, "Deletion history");
                 await Ui.NavigateAsync(page, "Overview", AppRoutes.Home, "Your media library, under control.");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task Storage_InLegacyModeShowsEachLibraryAndNoCombinedFigure(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Storage,
+            async session =>
+            {
+                var page = session.Page;
+
+                await Expect(page.GetByTestId("storage-not-configured"))
+                    .ToHaveTextAsync(StorageOverviewText.NotConfigured);
+
+                await Expect(page.GetByTestId("storage-legacy-movies"))
+                    .ToBeVisibleAsync();
+
+                await Expect(page.GetByTestId("storage-legacy-tv"))
+                    .ToBeVisibleAsync();
+
+                // Legacy mode never combines the two previews and has no per-volume table.
+                await Expect(page.GetByTestId("storage-volume-table"))
+                    .ToHaveCountAsync(0);
+
+                await Expect(page.GetByTestId("storage-combined"))
+                    .ToHaveCountAsync(0);
+
+                await Expect(page.GetByTestId("storage-page").GetByRole(AriaRole.Button))
+                    .ToHaveTextAsync(["Refresh"]);
             });
 
     [Theory]
@@ -127,6 +159,7 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                              "Radarr",
                              "Movie ranking",
                              "TV ranking",
+                             "Storage",
                              "Automation",
                              "Deletion history",
                              "Settings",
@@ -141,7 +174,7 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                 await Expect(Ui.NavigationMenu(page)
                         .GetByRole(AriaRole.Group, new() { Name = "Cleanup", Exact = true })
                         .GetByRole(AriaRole.Link))
-                    .ToHaveTextAsync(["Movie ranking", "TV ranking", "Automation", "Deletion history"]);
+                    .ToHaveTextAsync(["Movie ranking", "TV ranking", "Storage", "Automation", "Deletion history"]);
 
                 var rankingLink = Ui.NavigationLink(page, "Movie ranking");
                 await rankingLink.FocusAsync();

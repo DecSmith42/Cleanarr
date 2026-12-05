@@ -4,6 +4,7 @@ using Cleanarr.Plex;
 using Cleanarr.Radarr;
 using Cleanarr.Seerr;
 using Cleanarr.Sonarr;
+using Cleanarr.Storage;
 using Cleanarr.Tautulli;
 using Cleanarr.Tmdb;
 
@@ -40,12 +41,37 @@ public sealed class ComposeSampleTests
             .Concat(OptionKeys<SeerrOptions>("Seerr"))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var keys = TemplateKeys().ToList();
+        // Storage keys are indexed and named by the owner, so the storage reader itself decides whether it reads them.
+        var keys = TemplateKeys()
+            .Where(key => !IsStorageKey(key))
+            .ToList();
 
         Assert.NotEmpty(keys);
         Assert.Contains(CleanarrAuthConfiguration.UsernameKey, keys);
         Assert.Contains(CleanarrAuthConfiguration.PasswordHashKey, keys);
         Assert.All(keys, key => Assert.True(known.Contains(key), $"cleanarr.env.example lists {key}, which nothing reads."));
+    }
+
+    [Fact]
+    public void CleanarrEnvTemplate_StorageKeysAreAllReadByTheStorageReader()
+    {
+        var entries = TemplateEntries()
+            .Where(entry => IsStorageKey(entry.Key))
+            .ToList();
+
+        Assert.NotEmpty(entries);
+
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(entries.Select(entry => new KeyValuePair<string, string?>(entry.Key, entry.Value)))
+            .Build();
+
+        var options = CleanarrStorageConfiguration.Read(configuration);
+
+        Assert.Empty(options.UnrecognisedKeys);
+        Assert.NotEmpty(options.PathMappings);
+        Assert.All(options.PathMappings,
+            mapping => Assert.False(string.IsNullOrEmpty(mapping.Source) || string.IsNullOrEmpty(mapping.RemotePath) ||
+                                    string.IsNullOrEmpty(mapping.Volume)));
     }
 
     [Fact]
@@ -76,6 +102,9 @@ public sealed class ComposeSampleTests
             yield return (line[..separator].Replace("__", ":", StringComparison.Ordinal), line[(separator + 1)..]);
         }
     }
+
+    private static bool IsStorageKey(string key) =>
+        key.StartsWith(CleanarrStorageConfiguration.SectionName + ":", StringComparison.OrdinalIgnoreCase);
 
     private static IEnumerable<string> TemplateKeys() =>
         TemplateEntries().Select(entry => entry.Key);

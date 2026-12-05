@@ -24,6 +24,9 @@ public static class AppRoutes
     public const string LegacyRanking = "/ranking";
     public const string TvRanking = "/ranking/tv";
 
+    /// <summary>The read-only storage overview.</summary>
+    public const string Storage = "/storage";
+
     /// <summary>The TV ranking settings tab.</summary>
     public const string TvRankingSettings = "/settings/tv";
 
@@ -82,6 +85,7 @@ public static class AppRoutes
         TvRanking,
         TvRankingSettings,
         LegacyTvRankingSettings,
+        Storage,
         DeletionHistory,
         Automation,
         AutomationMovieSettings,
@@ -102,6 +106,7 @@ public static class AppRoutes
             Ranking or LegacyRanking => "Movie ranking",
             Settings or RankingSettings or LegacyRankingSettings or LegacyMovieRankingSettings => "Movie ranking settings",
             TvRanking => "TV ranking",
+            Storage => "Storage",
             TvRankingSettings or LegacyTvRankingSettings => "TV ranking settings",
             DeletionHistory => "Deletion history",
             Automation => "Automation",
@@ -122,6 +127,7 @@ public static class AppRoutes
             Ranking or LegacyRanking => "Movie ranking",
             Settings or RankingSettings or LegacyRankingSettings or LegacyMovieRankingSettings => "Movie ranking settings",
             TvRanking => "TV ranking",
+            Storage => "Storage",
             TvRankingSettings or LegacyTvRankingSettings => "TV ranking settings",
             DeletionHistory => "Deletion history",
             Automation => "Automation",

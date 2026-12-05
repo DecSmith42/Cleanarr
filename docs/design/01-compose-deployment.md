@@ -43,7 +43,7 @@ The roadmap's "done when" is:
 - Internet exposure. It is not planned, and the Compose setup must not imply otherwise.
 - A Dockerfile. The image stays SDK-built through `PublishContainer`, so the Compose file has no `build:` section.
 - Kubernetes, Swarm, Podman-specific setup, and automatic image updates such as Watchtower.
-- Multi-volume storage (roadmap item 7) and arm64 images. arm64 is an open decision (section 13).
+- Multi-volume storage (design 07, since shipped; see the README section "Several volumes") and arm64 images. arm64 is an open decision (section 13).
 - Any change to the anonymous allowlist, such as a health endpoint (section 6.6).
 
 ## 2. Summary of decisions
@@ -568,8 +568,7 @@ This consolidates the storage rules from sections 3.4, 4, and 9. The README's Co
   the empty mount-point directory beneath it. Alternatively, use a Docker volume with the `nfs` or `cifs` driver,
   which fails the start when the share is unavailable.
 - The movie and TV paths may sit on the same volume. Their previews stay independent alternatives and are never added
-  together. A library spread over several volumes is not supported (roadmap item 7). Measure the volume that holds most
-  of it, or leave the path unset to withhold previews.
+  together. For a library spread over several volumes, see the README section "Several volumes" (design 07).
 - Remove the TV mount and `Storage__TvPath` to withhold TV previews. There is no fallback to the movie path.
 - Only a Linux Docker host gives trustworthy figures. Docker Desktop is not supported for storage previews.
 - After the first ranking, compare the preview's free and total space with `df -h` on the host for the same directory.
