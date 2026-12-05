@@ -497,8 +497,10 @@ combined with `Storage:Path` or `Storage:TvPath`.
 ```
 
 - **One volume per free-space pool.** A volume's `Path` is any directory on that pool that Cleanarr can read; only its
-  free space is measured. Datasets of one ZFS pool, btrfs subvolumes, LVM thin volumes and a mergerfs pool share their
-  free space, so configure each pool as one volume and map every prefix on it to that volume. Several shares of one
+  free space is measured. Datasets of one ZFS pool, btrfs subvolumes and a mergerfs pool share their free space, so
+  configure each pool as one volume and map every prefix on it to that volume. LVM thin volumes are separate
+  filesystems, each with its own free space: configure each as its own volume. Cleanarr measures filesystem free space
+  only, never a thin pool's remaining capacity. Several shares of one
   server filesystem are one volume too: map every share's prefixes to a single volume. (A Windows host tells network
   shares apart by their volume serial number, which Samba sets per share with `volume serial number`.)
   A mergerfs pool reports the whole pool's free space, but a deletion frees space on one disk only. Label volumes after

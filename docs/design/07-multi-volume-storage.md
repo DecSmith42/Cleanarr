@@ -1366,6 +1366,8 @@ As shipped in PR 6:
 - **Compose sample.** `compose.yaml` gains section 5.2's commented volumes, and `cleanarr.env.example` commented path
   mappings and the timeout. `ComposeSampleTests` checks the template's storage keys with
   `CleanarrStorageConfiguration.Read`, because they are indexed and owner-named.
+- **LVM thin volumes.** Section 6.6 lists them as pooled, but each thin volume is its own filesystem with its own
+  free space, and Cleanarr never measures a thin pool's capacity. The README advises one volume per thin volume.
 - **Open decisions 6 and 7** stay deferred: the README documents hardlinks and the recycle bin as limitations, and
   `ROADMAP.md` has a "Not yet decided" note.
 
