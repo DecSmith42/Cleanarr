@@ -232,7 +232,8 @@ left out and their rows say why. Attempts that were refused or sent nothing are 
 
 #### Season deletion
 
-Each row of a series' **Seasons** table has a **Delete** action, which deletes that season's files through Sonarr. It
+Each season in a series' **Seasons** table has a **Delete** action in its expanded details, beside "Protect season",
+for a season that owns files. It deletes that season's files through Sonarr, and keeps the series in Sonarr. It
 needs season ranking turned on in the current TV policy and the season in the latest completed TV ranking. Bulk season
 deletion is not available.
 
@@ -267,8 +268,8 @@ left out of both previews until the next TV run. Its whole-series delete and its
 
 On `/deletions` the attempt is **Deleted**, **Refused** (nothing was deleted; it can still have unmonitored episodes),
 **Failed** (no file was deleted), or **Incomplete**: some files were deleted and some were not, or a request's outcome
-is unknown. When a season's latest attempt is Incomplete, or has no recorded outcome, its row offers **Delete remaining
-files**: a new, fully checked attempt that deletes only the files Sonarr still lists. A file whose earlier request had
+is unknown. When a season's latest attempt is Incomplete, or has no recorded outcome, its **Delete** action reads
+**Delete remaining files**: a new, fully checked attempt that deletes only the files Sonarr still lists. A file whose earlier request had
 no answer is either gone or deleted again by the same file ID. A retry does not resolve the earlier entry, which stays
 in Needs review until you review it.
 

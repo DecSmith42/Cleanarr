@@ -1345,6 +1345,17 @@ As shipped in PR 5 (where the code differs from the sections above):
   load for the rows and once per preflight; `ISonarrSeasonManagementService.GetLatestAttemptsAsync` exposes it.
 - **Volume mode.** As design 07 says, a single-row season delete is the same in volume mode; only the season preview
   is withheld.
+- **Season watch staleness.** Because the season aggregate shares the series row's timestamp, a stale timestamp always
+  refuses first as the series' `watch-stale`; `season-watch-stale` is reached only when the season aggregate is
+  missing. Likewise `season-airing-grace` and `season-addition-grace` cannot refuse on their own while the series
+  graces apply (section 6.2 says so), so they have no service test.
+- **Audit ranking.** A season entry records only the season row's ranking. When the series checks or the missing season
+  row refuse it, it records no ranking, never the series'.
+- **UI.** The delete action sits in each season's expanded details beside "Protect season", shown when the season owns
+  files, and reads "Delete remaining files" when the season's latest entry is `Incomplete` or `Pending`. The dialog's
+  confirm button reads "Delete season files" or "Delete remaining files". A thrown `DeletionTargetBusyException` gets
+  its own message. The E2E host's synthetic Sonarr now lowers a series' statistics when its files are deleted, as Sonarr
+  does, because the inventory check treats statistics above the listed files as incomplete.
 - **Acceptance guard.** `SeasonWrites_AreReachableFromNoPageOrService` became
   `SeasonWrites_AreReachableOnlyThroughTheSeasonService`, which also allows the season service.
 
