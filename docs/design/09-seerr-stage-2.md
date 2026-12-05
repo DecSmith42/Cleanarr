@@ -1,7 +1,8 @@
 # Design: Seerr stage 2, the requester watch signal and clearing Seerr records
 
-Status: proposed, not implemented. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 3's
-two remaining parts, which the owner approved on 2026-12-05:
+Status: proposed, awaiting the owner's review; not implemented. This is the implementation design for
+[`ROADMAP.md`](../../ROADMAP.md) item 3's two remaining parts. The owner approved building both on 2026-12-05; this
+design itself is not yet approved:
 
 - **A. Requester watch signal.** A scored rule, off by default, for movies and whole series. It adds cleanup pressure
   when the people who requested an item in Seerr have not played it.
@@ -245,8 +246,8 @@ first case that applies. It contains no counts, dates, IDs or names (D9, O1):
 | No requesters | "Not requested in Seerr." |
 | `NotWatched == Requesters` | "No requester has played this in the lookback window." |
 | `NotWatched > 0` | "Some requesters have not played this in the lookback window." |
-| Any `Unmatched` | "A requester could not be matched to a Tautulli user, so counts as having watched." |
-| Any `RequestBeforeLookback` | "A request predates the lookback window, so counts as having watched." |
+| Any `Unmatched` | "A requester could not be matched to a Tautulli user, so is treated as having watched for scoring." |
+| Any `RequestBeforeLookback` | "A request predates the lookback window, so is treated as having watched for scoring." |
 | Any `TooRecent` | "A request is too recent to count." |
 | Otherwise | "Every requester has played this in the lookback window." |
 
