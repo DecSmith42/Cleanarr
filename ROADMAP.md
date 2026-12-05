@@ -48,8 +48,11 @@ unresolved list must never be treated as having no members.
 
 ### Not yet decided: deletions that may free no space
 
-Detect hardlinked or recycle-bin deletions that may free no space. Today the README documents both as limitations of
-the storage previews.
+**Done:** the recycle-bin half. The ranking pages and `/storage` warn when Radarr's or Sonarr's recycle bin is set, or
+when the setting cannot be read (design 07 optional PR 7). The warning changes no preview.
+
+**Not yet decided:** detecting hardlinked files, which still free no space while another link remains. The README
+documents it as a limitation of the storage previews (design 07 open decision 6, optional PR 8).
 
 ## Longer term: wider cleanup scope
 

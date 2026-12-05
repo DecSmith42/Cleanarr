@@ -8,6 +8,7 @@
 @inject IRadarrMovieManagementService RadarrMovieManagement
 @inject IJSRuntime JavaScript
 @inject ISnackbar Snackbar
+@inject IRecycleBinStatusService RecycleBinStatus
 
 <PageTitle>Movie ranking</PageTitle>
 
@@ -112,6 +113,7 @@
                     ? "Storage recommendations by volume"
                     : "Storage recommendation")
             </MudText>
+            <RecycleBinNotice Manager="Radarr" State="@_recycleBin" TestId="ranking-recycle-bin-warning"/>
             @switch (_overview.Recommendations.MeasurementStatus)
             {
                 case StorageMeasurementStatus.Unavailable:
@@ -152,8 +154,10 @@
                     break;
                 case StorageMeasurementStatus.PerVolume:
                     <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
-                        Each volume group has its own preview against the movie free-space buffer. A bulk delete affects
-                        only the volume group it belongs to.
+                        Each volume group has its own preview against the movie free-space buffer. Each is a separate
+                        preview, not additional savings to add to a TV preview on the same volume; <MudLink
+                        Href="/storage" data-testid="ranking-storage-link">/storage</MudLink> shows both previews for
+                        each volume. A bulk delete affects only the volume group it belongs to.
                     </MudText>
 
                     @if (_overview.Recommendations.Volumes.Count == 0)
@@ -626,6 +630,8 @@
 @code
 {
     private readonly CancellationTokenSource _lifetime = new();
+    private RecycleBinState? _recycleBin;
+    private int _recycleBinVersion;
     private RankingOverview? _overview;
     private IReadOnlyList<SnapshotRow> _rows = [];
     private readonly HashSet<int> _expandedTmdbIds = [];
@@ -653,6 +659,8 @@
         _error = null;
         await InvokeAsync(StateHasChanged);
 
+        _ = RefreshRecycleBinAsync();
+
         try
         {
             await LoadOverviewAsync();
@@ -665,6 +673,32 @@
         {
             _loading = false;
         }
+    }
+
+    /// <summary>
+    ///     Reads the Radarr recycle-bin setting live, apart from the overview, so a slow or unreachable Radarr never
+    ///     holds the page in its loading state. The service throws only on cancellation; a failed read is Unknown. A
+    ///     newer read supersedes an older one that finishes later.
+    /// </summary>
+    private async Task RefreshRecycleBinAsync()
+    {
+        var version = ++_recycleBinVersion;
+        RecycleBinState state;
+
+        try
+        {
+            state = await RecycleBinStatus.GetRadarrAsync(_lifetime.Token);
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or ObjectDisposedException)
+        {
+            return;
+        }
+
+        if (_lifetime.IsCancellationRequested || version != _recycleBinVersion)
+            return;
+
+        _recycleBin = state;
+        await InvokeAsync(StateHasChanged);
     }
 
     /// <summary>

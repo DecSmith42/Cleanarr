@@ -52,6 +52,8 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 - Preview TV storage recommendations against a separately configured storage volume.
 - Optionally spread the libraries over several storage volumes: each movie and series is assigned to a volume at
   ranking time, each volume gets its own preview, and the storage page shows every volume with both libraries' previews.
+- Warn on the ranking pages and the storage page when Radarr's or Sonarr's recycle bin is set, so a deletion may not
+  free space until the bin is emptied, or when Cleanarr cannot read that setting.
 - Automated cleanup dry-run: on a schedule, records what would be deleted within configured limits; nothing is
   deleted. Each library has its own versioned automation policy, Off by default.
 
@@ -62,9 +64,9 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 | `/` | Product overview |
 | `/status` | Independent Radarr, Sonarr, Plex, and Tautulli health checks, plus an optional Seerr check |
 | `/radarr` | Radarr movie inventory joined with Tautulli watch counts and last-watched dates |
-| `/ranking/movies` | Movie ranking, credits, protection actions, preview recommendations, and confirmed Radarr deletion |
-| `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, whole-series or season preview recommendations, confirmed Sonarr deletion, and season rows with Protect season and a confirmed season delete action |
-| `/storage` | Read-only storage overview: each library's free space and preview, or, with several volumes, every volume with its movie and TV previews and their combined projection on the same volume |
+| `/ranking/movies` | Movie ranking, credits, protection actions, preview recommendations, a Radarr recycle-bin warning, and confirmed Radarr deletion |
+| `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, whole-series or season preview recommendations, a Sonarr recycle-bin warning, confirmed Sonarr deletion, and season rows with Protect season and a confirmed season delete action |
+| `/storage` | Read-only storage overview: each library's free space and preview, or, with several volumes, every volume with its movie and TV previews and their combined projection on the same volume, with both recycle-bin warnings |
 | `/deletions` | Audit trail of the most recent movie, series and season deletion attempts, and a Needs review section for attempts whose outcome is unknown |
 | `/automation` | Automation status per library, Pause all automation / Resume, Run dry-run now, and run history |
 | `/automation/runs/{id}` | One automation run: what it was pinned to, why it stopped, and what each item would have done |
@@ -152,6 +154,13 @@ more conservative stable-ID correlation described above.
   run, and one with an attempt that has no recorded outcome, until you review it on `/deletions` and movie ranking runs
   again. `/ranking/movies` says how many it left out, and their rows say why. Attempts that were refused or sent nothing are not
   counted. If the deletion audit trail cannot be read, the movie preview is withheld.
+- When Radarr or Sonarr has a recycle bin set, its ranking page shows a warning next to the storage preview, and
+  `/storage` shows one for each: deleting through Cleanarr moves the files to the recycle bin, so if the bin is on the
+  same volume, the space may not be freed until it is emptied. If Cleanarr cannot read the setting, the warning says
+  the recycle-bin state is unknown; a failed read is never taken to mean there is no recycle bin. The setting is read
+  live whenever the page loads. The warning only informs: previews, selections, deletions and automation dry runs are
+  unchanged, and a preview still counts each item's full size. Cleanarr reads only whether a recycle bin is set; it
+  never shows, logs or stores its path, and cannot tell which volume the bin is on.
 
 ### Automated cleanup (dry run only)
 
@@ -328,11 +337,11 @@ a list very recently may not be protected yet. Check by hand that every enabled 
 
 | Service | Implemented use |
 |---|---|
-| Radarr | Authenticated status, inventory, import-list membership, metadata, and explicit movie deletion |
+| Radarr | Authenticated status, inventory, import-list membership, metadata, whether a recycle bin is set (read only), and explicit movie deletion |
 | Tautulli | Authenticated status, paginated movie/episode history, viewer aggregates, movie/show GUIDs, and show season/episode listings for season ranking |
 | TMDb | Movie and TV details, credits, creators, production companies, and stable IDs |
 | Plex | Public server-identity probe |
-| Sonarr | Authenticated status, series/episode/file inventory, whole-series and season ranking, and explicit series deletion |
+| Sonarr | Authenticated status, series/episode/file inventory, whole-series and season ranking, media-management settings and the download queue for season deletion (read only), and explicit series and season deletion |
 | Seerr | Optional. Authenticated status and paginated request history (read only), used by request protection |
 
 The `/status` page currently checks Radarr, Sonarr, Plex, and Tautulli. It also checks Seerr, which reads "Not
@@ -586,9 +595,11 @@ combined with `Storage:Path` or `Storage:TvPath`.
   preview on its own aims to restore its own library's buffer; the combined figure is not a recommendation, and there
   is no combined figure across groups or with single paths.
 - **Space a deletion may not free**, in either mode: a file still hardlinked elsewhere on the same filesystem (for
-  example by a seeding download client), Radarr's or Sonarr's recycle bin on the same volume, and filesystem snapshots
-  keep the space until they are removed. Subtitles and metadata files are not counted. Compare a preview with `df -h`
-  for the same volume after the first ranking run.
+  example by a seeding download client) and filesystem snapshots keep the space until they are removed, and Cleanarr
+  detects neither. Radarr's or Sonarr's recycle bin on the same volume keeps it until the bin is emptied; Cleanarr
+  warns when a recycle bin is set (see [Ranking behavior](#ranking-behavior)) but does not change the preview.
+  Subtitles and metadata files are not counted. Compare a preview with `df -h` for the same volume after the first
+  ranking run.
 
 In the Compose sample, `compose.yaml` and `cleanarr.env.example` carry a commented example of this setup.
 

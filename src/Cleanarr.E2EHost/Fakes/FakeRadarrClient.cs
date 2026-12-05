@@ -20,6 +20,23 @@ public sealed class FakeRadarrClient(
 
     public IReadOnlyList<int> DeletedMovieIds => _deletedMovieIds;
 
+    /// <summary>The media-management settings: no recycle bin unless a scenario sets one.</summary>
+    public RadarrMediaManagementSettings MediaManagementSettings { get; set; } = new(false);
+
+    /// <summary>When set, every media-management settings read throws it.</summary>
+    public Exception? MediaManagementException { get; set; }
+
+    public async Task<RadarrMediaManagementSettings> GetMediaManagementSettingsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        await DelayAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return MediaManagementException is { } exception
+            ? throw exception
+            : MediaManagementSettings;
+    }
+
     public async Task<RadarrSystemStatus> GetSystemStatusAsync(CancellationToken cancellationToken = default)
     {
         await DelayAsync(cancellationToken)
