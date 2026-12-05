@@ -194,7 +194,8 @@ written, and a dry run never delays a manual delete.
 ### TV ranking
 
 TV ranking uses audience rating, episode plays, distinct viewers, watch recency, time since added, and bounded storage
-impact. It does not invent a critic rating. Episode plays count individual history plays; distinct viewers are
+impact. It has no critic-rating rule, by design: no source the project uses gives critic scores for whole series, and
+it does not invent one. Episode plays count individual history plays; distinct viewers are
 deduplicated across the whole series. "No plays in lookback" does not mean the show has never been watched.
 
 Each series is one candidate, even if it contains multiple seasons or incomplete downloads. Multi-episode files count

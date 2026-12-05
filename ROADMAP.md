@@ -46,13 +46,6 @@ stable (see [`docs/design/04-import-list-protection.md`](docs/design/04-import-l
 the series a list adds in Sonarr and protect that tag with a Sonarr-tag rule, or use explicit TV protections. An
 unresolved list must never be treated as having no members.
 
-### 5. TV critic scoring
-
-**Today:** TV ranking has no critic-rating rule.
-
-**Planned:** a configurable TV critic-rating rule from TMDb or another stable source, in the independent TV policy. It
-must not reuse the movie rule's settings. A missing rating is an explicit finding, not a neutral or favorable score.
-
 ### Not yet decided: deletions that may free no space
 
 **Done:** the recycle-bin half. The ranking pages and `/storage` warn when Radarr's or Sonarr's recycle bin is set, or
@@ -95,6 +88,9 @@ sending any request. It runs only in single-path storage mode.
 ## Not planned
 
 - **Additional users, roles, or viewer accounts.** Cleanarr has one admin login by design.
+- **TV critic scoring (former item 5).** No stable source the owner accepts gives critic scores for whole series:
+  TMDb and Sonarr carry none, and the owner decided against an MDBList or OMDb integration. The TMDb audience rating
+  remains the TV rating signal. See [`docs/design/05-tv-critic-scoring.md`](docs/design/05-tv-critic-scoring.md).
 - **Internet exposure.** The single-admin login is not designed for an untrusted network, and a TLS reverse proxy on
   the LAN does not change that. See the warning in [`README.md`](README.md).
 

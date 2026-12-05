@@ -1,6 +1,10 @@
 # Design: TV critic scoring
 
-Status: proposed, not implemented. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 5,
+Status: closed, not implemented. On 2026-12-05 the owner decided against an MDBList integration and chose to close the
+item rather than try OMDb, so section 3.4 applies: item 5 moved to "Not planned" in the roadmap, and no code,
+migration or configuration was added. The rest of this document is kept as the record of the design.
+
+Original status: proposed, not implemented. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 5,
 "TV critic scoring". It covers choosing the source, the client, the domain rule, gathering and caching, persistence, the
 UI, the E2E fakes, the PR breakdown and the documentation changes. It also covers the option of closing the item.
 
