@@ -70,8 +70,8 @@ internal sealed class AutomationRunner
 
     /// <summary>
     ///     Runs automation for <paramref name="library" />. <paramref name="cycleStartUtc" /> is when the scheduler
-    ///     cycle began; a scheduled run needs a clean ranking that started at or after it. <paramref
-    ///     name="hostStopping" /> stops the run as <see cref="AutomationStopReason.HostStopping" />.
+    ///     cycle began; a scheduled run needs a clean ranking that started at or after it.
+    ///     <paramref name="hostStopping" /> stops the run as <see cref="AutomationStopReason.HostStopping" />.
     /// </summary>
     public async Task<AutomationRunOutcome> RunAsync(
         AutomationLibrary library,
