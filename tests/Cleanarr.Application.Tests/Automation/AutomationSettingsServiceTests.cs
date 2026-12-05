@@ -159,8 +159,12 @@ public sealed class AutomationSettingsServiceTests
     }
 
     [Theory]
-    [InlineData(AutomationMode.DryRun, AutomationRunStatus.Completed, null, true)]
-    [InlineData(AutomationMode.DryRun, AutomationRunStatus.Stopped, AutomationStopReason.KillSwitch, true)]
+    [InlineData(AutomationMode.DryRun, AutomationRunStatus.Completed, AutomationStopReason.PlanExhausted, true)]
+    [InlineData(AutomationMode.DryRun, AutomationRunStatus.Completed, AutomationStopReason.TargetProjected, true)]
+    [InlineData(AutomationMode.DryRun, AutomationRunStatus.Stopped, AutomationStopReason.MaxItemsReached, true)]
+    [InlineData(AutomationMode.DryRun, AutomationRunStatus.Stopped, AutomationStopReason.MaxBytesReached, true)]
+    [InlineData(AutomationMode.DryRun, AutomationRunStatus.Stopped, AutomationStopReason.KillSwitch, false)]
+    [InlineData(AutomationMode.DryRun, AutomationRunStatus.Stopped, AutomationStopReason.ConsecutiveRefusals, false)]
     [InlineData(AutomationMode.DryRun, AutomationRunStatus.Failed, null, false)]
     [InlineData(AutomationMode.DryRun, AutomationRunStatus.Skipped, null, false)]
     [InlineData(AutomationMode.Execute, AutomationRunStatus.Interrupted, null, true)]

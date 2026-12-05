@@ -85,7 +85,8 @@
                     {
                         <span>
                             · For 7 days from when it started, Execute can be saved with its limits and target while
-                            the Automation:AllowExecution setting is on.
+                            the Automation:AllowExecution setting is on and the ranking policy is still
+                            v@(run.RankingPolicyVersion).
                         </span>
                     }
                 </MudText>
@@ -392,7 +393,8 @@
 
     /// <summary>A dry-run that ran its plan can be acknowledged once it has ended (design 08 O3).</summary>
     private bool CanAcknowledgeDryRun(AutomationRunRecord run) =>
-        run is { Mode: AutomationMode.DryRun, AcknowledgedUtc: null, Status: AutomationRunStatus.Completed or AutomationRunStatus.Stopped } &&
+        run.AcknowledgedUtc is null &&
+        AutomationAcknowledgement.EvaluatedItsWholePlan(run) &&
         RunControl.ActiveRunId != run.Id;
 
     private async Task AcknowledgeDryRunAsync()

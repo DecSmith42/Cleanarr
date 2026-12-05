@@ -674,6 +674,10 @@
         if (outcome.SkipReason is { } skip && outcome.Status is null or AutomationRunStatus.Skipped)
             return new($"Dry-run skipped: {AutomationDisplay.SkipReason(skip)}", outcome.RunId, false);
 
+        // The run ended but its final write failed, so its row still says Running.
+        if (outcome.Status == AutomationRunStatus.Running)
+            return new("The dry-run ended, but its result could not be saved. Nothing was deleted.", outcome.RunId, true);
+
         var status = outcome.Status is { } value
             ? AutomationDisplay.Status(value)
             : "Finished";

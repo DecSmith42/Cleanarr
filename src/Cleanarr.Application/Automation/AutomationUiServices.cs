@@ -200,7 +200,7 @@ internal sealed class AutomationSettingsService(
                                       (run.Status == AutomationRunStatus.Stopped &&
                                        run.StopReason is { } reason &&
                                        AutomationStopRules.Latches(reason)),
-            AutomationMode.DryRun => run.Status is AutomationRunStatus.Completed or AutomationRunStatus.Stopped,
+            AutomationMode.DryRun => AutomationAcknowledgement.EvaluatedItsWholePlan(run),
             _ => false,
         };
 
@@ -242,12 +242,7 @@ internal sealed class AutomationSettingsService(
             .GetRecentAsync(DryRunSearchLimit, library, false, cancellationToken)
             .ConfigureAwait(false);
 
-        return recent.FirstOrDefault(run => run.Mode == AutomationMode.DryRun &&
-                                            run.StopReason is AutomationStopReason.TargetProjected
-                                                or AutomationStopReason.PlanExhausted
-                                                or AutomationStopReason.MaxItemsReached
-                                                or AutomationStopReason.MaxBytesReached &&
-                                            run.Status is AutomationRunStatus.Completed or AutomationRunStatus.Stopped &&
+        return recent.FirstOrDefault(run => AutomationAcknowledgement.EvaluatedItsWholePlan(run) &&
                                             run.RankingPolicyVersion == rankingPolicyVersion &&
                                             run.AcknowledgedUtc is not null &&
                                             run.StartedUtc <= now &&

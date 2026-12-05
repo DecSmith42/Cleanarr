@@ -97,7 +97,8 @@ internal sealed class AutomationRunner
         if (outcome.RunId is { } runId)
             activity?.SetTag("cleanarr.automation.run_id", runId.ToString());
 
-        activity?.SetStatus(outcome.Status == AutomationRunStatus.Failed
+        // A run whose final write failed is still Running in the store: not a success either.
+        activity?.SetStatus(outcome.Status is AutomationRunStatus.Failed or AutomationRunStatus.Running
             ? ActivityStatusCode.Error
             : ActivityStatusCode.Ok);
 

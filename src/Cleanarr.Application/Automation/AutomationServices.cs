@@ -15,6 +15,24 @@ public sealed class StorageLayoutVolumeModeIndicator(StorageLayout layout) : IVo
     public bool IsVolumeModeConfigured { get; } = !layout.IsLegacy;
 }
 
+/// <summary>Which runs an admin may acknowledge for Execute (design 08 O3).</summary>
+public static class AutomationAcknowledgement
+{
+    /// <summary>
+    ///     Whether a dry-run evaluated every planned item: it ended at its projected target, its plan's end or a limit, so
+    ///     nothing was left not attempted. Only such a dry-run can be acknowledged for Execute (design 08 O3), and it then
+    ///     counts only while the ranking policy version it ran under is still current.
+    /// </summary>
+    public static bool EvaluatedItsWholePlan(AutomationRunRecord run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+
+        return run is { Mode: AutomationMode.DryRun, Status: AutomationRunStatus.Completed or AutomationRunStatus.Stopped } &&
+               run.StopReason is AutomationStopReason.TargetProjected or AutomationStopReason.PlanExhausted
+                   or AutomationStopReason.MaxItemsReached or AutomationStopReason.MaxBytesReached;
+    }
+}
+
 /// <summary>Fixed, code-authored text that automation stores or shows. None of it ever names media.</summary>
 public static class AutomationText
 {
