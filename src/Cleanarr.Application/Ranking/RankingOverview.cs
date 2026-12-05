@@ -26,4 +26,12 @@ public sealed record RankingOverview
     /// </summary>
     public IReadOnlyDictionary<int, SeerrRequestDisplay> Requesters { get; init; } =
         new Dictionary<int, SeerrRequestDisplay>();
+
+    /// <summary>
+    ///     The storage allocations of the snapshots' run, keyed by TMDb ID, read only when <see cref="Recommendations" />
+    ///     is <see cref="StorageMeasurementStatus.PerVolume" />, so they always belong to a run ranked under the current
+    ///     storage layout; empty otherwise. A snapshot missing from them is <c>storage-path-missing</c>, never allocated.
+    /// </summary>
+    public IReadOnlyDictionary<int, StorageAllocation> StorageAllocations { get; init; } =
+        new Dictionary<int, StorageAllocation>();
 }

@@ -4,6 +4,10 @@ internal static class TvScenarioFixture
 {
     public static ScenarioDefinition Configure(ScenarioDefinition definition)
     {
+        // MultiVolume builds its own Sonarr library, with paths, and seeds its own TV policy and run.
+        if (definition.Scenario == E2EScenario.MultiVolume)
+            return definition;
+
         var sonarr = SeriesFixture.Build(definition.Scenario, definition.UtcNow);
         var tautulli = (FakeTautulliClient)definition.TautulliClient;
         var tmdb = (FakeTmdbClient)definition.TmdbClient;
@@ -94,7 +98,7 @@ internal static class TvScenarioFixture
         };
     }
 
-    private static void ConfigureMetadata(FakeTmdbClient client, IReadOnlyList<SonarrSeries> series)
+    internal static void ConfigureMetadata(FakeTmdbClient client, IReadOnlyList<SonarrSeries> series)
     {
         client.TvDetails = series.ToDictionary(show => show.TmdbId!.Value,
             show => new TmdbTvDetails

@@ -47,4 +47,15 @@ public enum E2EScenario
     ///     startup, and TV automation stays off.
     /// </summary>
     Automation,
+
+    /// <summary>
+    ///     Volume mode: four configured volumes with Radarr and Sonarr path mappings onto them and a fake volume
+    ///     measurement service. disk_a is available with a movie and TV deficit, disk_b failed to measure, and disk_c and
+    ///     disk_d share one identity, so they form the group "disk_c + disk_d", also with a deficit for both libraries.
+    ///     A real movie run and a real TV run complete in volume mode with the layout fingerprint, per-item allocations
+    ///     and per-volume measurement rows. One movie is outside every mapping, one is on the withheld disk_b, and one
+    ///     series reports no path, so each is listed as not counted on any volume. Seerr is not configured and season
+    ///     candidates stay off.
+    /// </summary>
+    MultiVolume,
 }

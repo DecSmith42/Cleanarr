@@ -180,14 +180,17 @@ and 06 both follow this.
     preview withheld in volume mode; 06 PR 4, the audit and Sonarr write foundation with no UI trigger (the stepped
     audit model and `ExecuteStepsAsync`, the Sonarr file-delete and monitor writes, the X4 reconciliation with
     `Incomplete` and `Season`, and the `/deletions` display of season attempts).
-11. 07 PRs 1-6, after 01 PR 3. Done: 07 PR 1, volume identity and the shared `StorageVolumeMeasurer`; 07 PR 2,
+11. 07 PRs 1-6, after 01 PR 3. Done: 07 PRs 1-5. 07 PR 1, volume identity and the shared `StorageVolumeMeasurer`; 07 PR 2,
     storage layout configuration and startup validation, with volume mode withholding every preview; 07 PR 3, Radarr
     and Sonarr paths, allocation during movie and TV runs, and the `AddMultiVolumeStorage` migration (fingerprints,
     allocations, and the volume measurement tables PR 4 writes); 07 PR 4, the measurement-set service with timeouts,
     per-volume recommendations in both workflows (`PerVolume`), per-volume run records, the TV per-volume `Storage`
     failures, and fixed text for the legacy movie `Storage` failure. Design 06 PR 3 has since applied the 06-D17
     exclusion to the TV volume branch and withholds the season preview in volume mode, because 07 PR 4 landed first. 08 PR 3 wires
-    `IVolumeModeIndicator` to the registered `StorageLayout`.
+    `IVolumeModeIndicator` to the registered `StorageLayout`. 07 PR 5, the per-volume cards on both ranking pages with
+    each group's own delete-through-rank and its per-group checks, the Volume column, the run volume tables, the TV
+    `FailureAffects` cases for `Storage` and `StorageAllocation`, and the `MultiVolume` E2E scenario (differences from
+    the design are listed under PR 5 in design 07). PR 6 (`/storage`) remains.
 12. Done: 08 PR 2 (persistence, domain models, and the deletion review flow). Done: 08 PR 3 (dry run: the dry-run
     runner, scheduler integration, startup sweep, cool-down, kill switch, `/automation` pages, and
     `IVolumeModeIndicator` wired to the registered `StorageLayout`).

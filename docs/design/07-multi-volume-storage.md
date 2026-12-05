@@ -1306,6 +1306,35 @@ As shipped in PR 4:
   - a stale fingerprint or a withheld group refuses with no request sent;
   - TV run warnings for `Storage` and `StorageAllocation` list no series.
 
+As shipped in PR 5:
+
+- **Fingerprint check.** `RankingOverview` gains no `StorageLayoutFingerprintMatches` (section 8.8). The movie
+  workflow already returns `RankingOutdated` with `StorageVolumeMode.LayoutChangedReason` or
+  `RankingPredatesLayoutReason` when the snapshots' run does not carry the current fingerprint, and the TV workflow
+  withholds with the same reasons, so a per-volume outcome implies a matching fingerprint. The per-group bulk delete
+  requires the reloaded outcome to be per volume, and the "Run ranking" hint comes from
+  `StorageVolumeDisplay.IsLayoutMismatch` on the withheld reason.
+- **Allocations on the overviews.** The Volume column needs every row's volume, not only the rankable rows that
+  `Unallocated` lists, so `RankingOverview` and `TvRankingOverview` gain `StorageAllocations`: the snapshots' run
+  allocations, read only when the outcome is per volume, and empty otherwise. A row allocated to a withheld volume
+  shows that volume's name; only a row with an allocation finding shows the "Unallocated" chip. The column is shown
+  only for a per-volume outcome.
+- **Texts.** `StorageVolumeDisplay` holds the fixed texts: a withheld group's reason per failure category, the status
+  labels of the run volume table, and why an item is not counted (its finding code with a sentence, or the withheld
+  volume's name). None names a path.
+- **Targets.** A per-group bulk delete takes its targets from the reloaded group's own selection, through the
+  selected rank, so it cannot reach another group's items even if ranks changed. The movie confirmation states the
+  group's cumulative reclaim; the TV confirmation sums the selected series' stored bytes, as the TV preview has no
+  cumulative figure per item.
+- **Changed-series counts.** In volume mode the TV page shows design 06's notices per group, from each group's
+  counts, and not once for the page.
+- **`/storage` link.** The TV text "This is a separate preview, not additional savings ..." stays, without the link to
+  `/storage`, which PR 6 adds.
+- **Season toggle.** The season preview was already withheld in volume mode by design 06 PR 3; PR 5 adds the
+  `MultiVolume` test that the "Seasons" view shows the reason and no delete control.
+- **Run summaries.** Neither page showed a single free/total row on the run summary, so the per-volume table
+  (`RankingRunVolumes`) is added below the run figures in volume mode only.
+
 ### PR 6: `feature/storage-overview-page` (ships item 7)
 
 - `IStorageOverviewService`, `/storage`, and navigation.

@@ -127,16 +127,18 @@ internal static class SeriesFixture
         };
     }
 
-    private static SonarrSeries Create(
+    internal static SonarrSeries Create(
         int id,
         string title,
         DateTimeOffset now,
         string status,
         IReadOnlyList<SonarrEpisode> episodes,
-        IReadOnlyList<SonarrEpisodeFile> files) =>
+        IReadOnlyList<SonarrEpisodeFile> files,
+        string? path = null) =>
         new()
         {
             Id = id,
+            Path = path,
             TmdbId = id,
             TvdbId = id + 1_000_000,
             ImdbId = $"tt{id + 2_000_000}",
@@ -156,7 +158,7 @@ internal static class SeriesFixture
             },
         };
 
-    private static SonarrEpisode Episode(int seriesId, int season, int episode, int fileId, DateTimeOffset aired) =>
+    internal static SonarrEpisode Episode(int seriesId, int season, int episode, int fileId, DateTimeOffset aired) =>
         new()
         {
             Id = seriesId * 100 + season * 10 + episode,
@@ -169,10 +171,17 @@ internal static class SeriesFixture
             AirDateUtc = aired,
         };
 
-    private static SonarrEpisodeFile EpisodeFile(int id, int seriesId, long size, int season, DateTimeOffset added) =>
+    internal static SonarrEpisodeFile EpisodeFile(
+        int id,
+        int seriesId,
+        long size,
+        int season,
+        DateTimeOffset added,
+        string? path = null) =>
         new()
         {
             Id = id,
+            Path = path,
             SeriesId = seriesId,
             SeasonNumber = season,
             Size = size,

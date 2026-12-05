@@ -418,7 +418,7 @@ The application reads these configuration sections:
 | `Ranking:TvDebugItemLimit` | Independent Development-only limit on the first Sonarr series ranked; unset by default |
 | `Storage:Path` | Existing movie media directory; free space is measured on the volume that holds it |
 | `Storage:TvPath` | Separate TV media directory; unset by default, withholding TV storage previews until configured |
-| `Storage:Volumes`, `Storage:PathMappings`, `Storage:MeasurementTimeout` | Several storage volumes, not usable yet: they are validated at startup and measured, but the ranking pages do not show their previews (see below) |
+| `Storage:Volumes`, `Storage:PathMappings`, `Storage:MeasurementTimeout` | Several storage volumes: validated at startup, measured on every ranking run, and previewed per volume on the ranking pages (see below) |
 | `Auth`, `AllowedHosts` | Admin login and allowed host names; see [First run](#first-run-set-up-the-admin-login) |
 | `ConnectionStrings:Cleanarr` | SQLite connection string; defaults to `Data Source=cleanarr.db` |
 | `Telemetry:Enabled` | Optional OpenTelemetry export switch; export is also enabled when an OTLP endpoint is configured |
@@ -468,8 +468,10 @@ fixed text such as "The configured storage volume could not be measured." rather
 Set `Storage:TvPath` explicitly; it does not fall back to the movie path. The two paths may point to the same volume, but
 their previews must not be added together. The `Storage:Volumes` and `Storage:PathMappings` settings for several volumes
 are accepted and checked at startup, and cannot be combined with `Storage:Path` or `Storage:TvPath`. While they are
-set, Cleanarr measures each volume and records it on every ranking run, but the ranking pages do not show per-volume
-recommendations yet and offer no bulk delete, so keep using the single paths for now. EF Core migrations are applied
+set, Cleanarr assigns each movie and series to a volume at ranking time and measures each volume on every ranking run.
+The ranking pages then show one storage preview per volume (volumes on one filesystem form one group), each with its
+own bulk delete that affects only that volume group, and list the items that are not counted on any volume. EF Core
+migrations are applied
 automatically at startup.
 
 In the Development environment, set `Ranking:DebugItemLimit` to a positive integer to rank only that many movies while
@@ -797,7 +799,7 @@ dotnet run --project _atom\_atom.csproj -- UiTestHeadless --pw-scenario All
 ```
 
 `--pw-scenario` accepts `Populated`, `Empty`, `ProtectedIncomplete`, `IntegrationErrors`, `Loading`, `Isolated`,
-`Automation`, or `All` (the default). `--pw-configuration` selects the build configuration. `UiTest` also accepts
+`Automation`, `MultiVolume`, or `All` (the default). `--pw-configuration` selects the build configuration. `UiTest` also accepts
 `--pw-slow-mo-milliseconds` and `--pw-inspector`.
 
 Each browser session writes a full-page screenshot, rendered HTML, Playwright trace, console/page/request logs, and a

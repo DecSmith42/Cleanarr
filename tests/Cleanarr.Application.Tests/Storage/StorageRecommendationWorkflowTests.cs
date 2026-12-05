@@ -1,5 +1,6 @@
 using Cleanarr.Application.Protection;
 using Cleanarr.Application.Ranking;
+using Cleanarr.Application.Requests;
 using Cleanarr.Application.Scoring;
 using Cleanarr.Application.Storage;
 using Cleanarr.Domain.Eligibility;
@@ -608,6 +609,41 @@ public sealed class StorageRecommendationWorkflowTests
     }
 
     [Fact]
+    public async Task QueryService_InVolumeMode_CarriesTheAllocationsOfTheSnapshotsRun()
+    {
+        var fixture = new VolumeFixture([VolumeSnapshot(RunA, 1), VolumeSnapshot(RunA, 2)]);
+        fixture.Allocate(1, VolumeModeLayouts.On("disk_a"));
+        fixture.Allocate(2, VolumeModeLayouts.Not(StorageAllocationCode.Unmapped));
+
+        var overview = await Query(fixture).GetOverviewAsync();
+
+        Assert.Equal(StorageMeasurementStatus.PerVolume, overview.Recommendations.MeasurementStatus);
+        Assert.Equal(new Dictionary<int, StorageAllocation>
+            {
+                [1] = VolumeModeLayouts.On("disk_a"),
+                [2] = VolumeModeLayouts.Not(StorageAllocationCode.Unmapped),
+            },
+            overview.StorageAllocations);
+        Assert.All(fixture.SnapshotStore.AllocationRunIds, runId => Assert.Equal(RunA, runId));
+    }
+
+    [Fact]
+    public async Task QueryService_InVolumeMode_WithAnotherLayoutFingerprint_CarriesNoAllocations()
+    {
+        var fixture = new VolumeFixture([VolumeSnapshot(RunA, 1)]);
+        fixture.Allocate(1, VolumeModeLayouts.On("disk_a"));
+        fixture.RunStore.Fingerprints[RunA] = "another-layout";
+
+        var overview = await Query(fixture).GetOverviewAsync();
+
+        Assert.Equal(StorageMeasurementStatus.RankingOutdated, overview.Recommendations.MeasurementStatus);
+        Assert.Equal(StorageVolumeMode.LayoutChangedReason, overview.Recommendations.WithheldReason);
+        Assert.True(StorageVolumeDisplay.IsLayoutMismatch(overview.Recommendations.WithheldReason));
+        Assert.Empty(overview.StorageAllocations);
+        Assert.Empty(fixture.SnapshotStore.AllocationRunIds);
+    }
+
+    [Fact]
     public async Task VolumeMode_AFailedVolumeFormsNoGroup_WhileASiblingSelectsFromItsOwnItemsOnly()
     {
         var onA = VolumeSnapshot(RunA, 1);
@@ -1158,6 +1194,20 @@ public sealed class StorageRecommendationWorkflowTests
     ///     <see cref="RunA" />, carries the current fingerprint unless a test changes it. The legacy measurement provider
     ///     throws an exception that is not a measurement failure, so volume mode must never call it.
     /// </summary>
+    private static RankingQueryService Query(VolumeFixture fixture) =>
+        new(fixture.RunStore,
+            fixture.SnapshotStore,
+            fixture.Workflow(),
+            new NoScheduler(),
+            new Requests.FakeSeerrRequestHistoryProvider(),
+            new SeerrRequesterDirectory());
+
+    private sealed class NoScheduler : IRankingScheduler
+    {
+        public Task TriggerManualRunAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
     private sealed class VolumeFixture
     {
         private readonly ScoringPolicyContext _policy;
@@ -1240,7 +1290,7 @@ public sealed class StorageRecommendationWorkflowTests
             throw new NotSupportedException();
 
         public Task<RankingRunRecord?> GetLatestAsync(CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            Task.FromResult<RankingRunRecord?>(null);
     }
 
     /// <summary>

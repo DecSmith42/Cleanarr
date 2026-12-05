@@ -107,6 +107,8 @@
                     </MudItem>
                 </MudGrid>
 
+                <RankingRunVolumes Volumes="@run.VolumeMeasurements" TestId="tv-run-volumes"/>
+
                 <RankingRunWarnings Failures="@run.Failures" DetailSelector="@GetFailureDetails"/>
 
                 @if (run.SeasonDiagnostics is { } diagnostics)
@@ -195,20 +197,162 @@
         else
         {
             <MudPaper Class="pa-4" data-testid="tv-ranking-recommendation">
-                <MudText Typo="Typo.h6" GutterBottom="true">Storage recommendation</MudText>
+                <MudText Typo="Typo.h6" GutterBottom="true">
+                    @(_overview.Recommendations.IsPerVolume
+                        ? "Storage recommendations by volume"
+                        : "Storage recommendation")
+                </MudText>
                 @if (_overview.SeasonRecommendations.IsAvailable)
                 {
                     <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
                         This is an alternative to the other preview, not additional savings.
                     </MudText>
                 }
-                <TvChangedSeriesNotice Changed="@_overview.Recommendations.ExcludedChangedSonarrIds.Count"
-                                       Pending="@_overview.Recommendations.ExcludedPendingSonarrIds.Count"/>
-                @if (!_overview.Recommendations.IsAvailable)
+                @if (_overview.Recommendations.IsPerVolume)
                 {
-                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
+                        Each volume group has its own preview against the TV free-space buffer. Each is a separate preview,
+                        not additional savings to add to a movie preview on the same volume. A bulk delete affects only
+                        the volume group it belongs to.
+                    </MudText>
+
+                    @if (_overview.Recommendations.Volumes.Count == 0)
+                    {
+                        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+                            No ranked series are available to recommend.
+                        </MudAlert>
+                    }
+
+                    <MudStack Spacing="3">
+                        @foreach (var group in _overview.Recommendations.Volumes)
+                        {
+                            <MudPaper Outlined="true" Class="pa-3" data-testid="@($"tv-volume-{group.GroupName}")">
+                                <MudText Typo="Typo.subtitle1">@group.GroupName</MudText>
+                                @if (group.Members.Count > 1)
+                                {
+                                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                        One filesystem: @string.Join(", ", group.Members.Select(member => member.Value))
+                                    </MudText>
+                                }
+                                <TvChangedSeriesNotice Changed="@group.ExcludedChangedCount"
+                                                       Pending="@group.ExcludedPendingCount"/>
+
+                                @if (group.Status != StorageVolumeStatus.Available)
+                                {
+                                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true"
+                                              Class="mt-2" data-testid="tv-volume-withheld">
+                                        @StorageVolumeDisplay.WithheldMessage(group.Status, group.FailureCategory)
+                                    </MudAlert>
+                                }
+                                else
+                                {
+                                    <MudGrid Class="mt-1">
+                                        <MudItem xs="6" md="3">
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">Current free space</MudText>
+                                            <MudText>@FormatBytes(group.CurrentFreeBytes)</MudText>
+                                        </MudItem>
+                                        <MudItem xs="6" md="3">
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">Free-space buffer target</MudText>
+                                            <MudText>@FormatBytes(group.TargetFreeBytes)</MudText>
+                                        </MudItem>
+                                        <MudItem xs="6" md="3">
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">Projected free space</MudText>
+                                            <MudText>@FormatBytes(group.CurrentFreeBytes + group.TotalReclaimedBytes)</MudText>
+                                        </MudItem>
+                                        <MudItem xs="6" md="3">
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">Meets buffer</MudText>
+                                            <MudChip T="string" Size="Size.Small"
+                                                     Color="@(group.TargetSatisfied
+                                                                ? Color.Success
+                                                                : Color.Warning)">
+                                                @(group.TargetSatisfied
+                                                    ? "Yes"
+                                                    : "No")
+                                            </MudChip>
+                                        </MudItem>
+                                    </MudGrid>
+
+                                    @if (group.IdenticalFiguresWarning)
+                                    {
+                                        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true"
+                                                  Class="mt-2" data-testid="tv-volume-identical">
+                                            Another volume group reports exactly the same free and total space. If they
+                                            are one filesystem, the previews overlap.
+                                        </MudAlert>
+                                    }
+
+                                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+                                        @group.Items.Count selected candidate(s) on this volume group.
+                                    </MudText>
+
+                                    @if (group.Items.Count > 0)
+                                    {
+                                        <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2" Class="flex-wrap mt-2">
+                                            <MudNumericField T="int"
+                                                             Label="Delete through rank"
+                                                             Min="1"
+                                                             Max="@group.Items.Count"
+                                                             Variant="Variant.Outlined"
+                                                             Value="@GetDeleteThroughRank(group.GroupName)"
+                                                             ValueChanged="@(value => _deleteThroughRankByGroup[group.GroupName] = value)"
+                                                             Style="max-width: 12rem"
+                                                             data-testid="@($"tv-delete-through-rank-{group.GroupName}")"/>
+                                            <MudButton Variant="Variant.Filled"
+                                                       Color="Color.Error"
+                                                       StartIcon="@Icons.Material.Filled.DeleteSweep"
+                                                       Disabled="@(_deleteInProgress || !HasBulkDeletionTargets(group.GroupName))"
+                                                       OnClick="@(() => ConfirmDeleteThroughRankAsync(group))"
+                                                       data-testid="@($"tv-delete-recommendations-{group.GroupName}")">
+                                                Delete recommendations
+                                            </MudButton>
+                                        </MudStack>
+
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2">
+                                            Permanently deletes every series recommended on this volume group from rank 1
+                                            through the selected rank, including all episode files managed by Sonarr.
+                                        </MudText>
+                                    }
+                                }
+                            </MudPaper>
+                        }
+                    </MudStack>
+
+                    @if (_overview.Recommendations.Unallocated.Count > 0)
+                    {
+                        <MudExpansionPanels Class="mt-3" Elevation="0" Outlined="true">
+                            <MudExpansionPanel Text="@($"Not counted on any volume ({_overview.Recommendations.Unallocated.Count})")"
+                                               data-testid="tv-unallocated">
+                                @foreach (var item in _overview.Recommendations.Unallocated)
+                                {
+                                    <MudText Typo="Typo.body2" data-testid="tv-unallocated-item">
+                                        @GetSeriesLabel(item.SonarrId): @GetNotCountedMessage(item.SonarrId, item.Code)
+                                    </MudText>
+                                }
+                            </MudExpansionPanel>
+                        </MudExpansionPanels>
+                    }
+                }
+                else
+                {
+                    <TvChangedSeriesNotice Changed="@_overview.Recommendations.ExcludedChangedSonarrIds.Count"
+                                           Pending="@_overview.Recommendations.ExcludedPendingSonarrIds.Count"/>
+                }
+                @* In volume mode the per-volume previews above replace the single preview. *@
+                @if (!_overview.Recommendations.IsPerVolume && !_overview.Recommendations.IsAvailable)
+                {
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined"
+                              data-testid="tv-ranking-recommendations-withheld">
                         @_overview.Recommendations.UnavailableReason
                     </MudAlert>
+
+                    @if (StorageVolumeDisplay.IsLayoutMismatch(_overview.Recommendations.UnavailableReason))
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2"
+                                 data-testid="tv-layout-changed">
+                            Use "Run ranking now" to assign every series to the configured storage volumes. No bulk
+                            delete is offered until then.
+                        </MudText>
+                    }
 
                     @if (StorageLayout.IsLegacy)
                     {
@@ -218,7 +362,7 @@
                         </MudText>
                     }
                 }
-                else
+                else if (_overview.Recommendations.IsAvailable)
                 {
                     var recommendation = _overview.Recommendations;
 
@@ -326,6 +470,10 @@
                             Last watched
                         </MudTableSortLabel>
                     </MudTh>
+                    @if (_overview.Recommendations.IsPerVolume)
+                    {
+                        <MudTh>Volume</MudTh>
+                    }
                     <MudTh>Recommended</MudTh>
                     <MudTh>Actions</MudTh>
                 </HeaderContent>
@@ -371,12 +519,32 @@
                                 ? "No plays in lookback"
                                 : "Unknown")
                     </MudTd>
+                    @if (_overview.Recommendations.IsPerVolume)
+                    {
+                        <MudTd DataLabel="Volume">
+                            @if (GetVolumeGroup(context.SonarrId) is { } volumeGroup)
+                            {
+                                <MudText Typo="Typo.body2" data-testid="tv-row-volume">@volumeGroup</MudText>
+                            }
+                            else
+                            {
+                                <MudTooltip Text="@GetNotCountedMessage(context.SonarrId, null)">
+                                    <MudChip T="string" Size="Size.Small" Color="Color.Warning"
+                                             data-testid="tv-row-unallocated">Unallocated</MudChip>
+                                </MudTooltip>
+                            }
+                        </MudTd>
+                    }
                     <MudTd DataLabel="Recommended">
-                        @(_previewMode == PreviewMode.Seasons
-                            ? "-"
-                            : _ranks.TryGetValue(context.SonarrId, out var rank)
-                                ? $"#{rank}"
-                                : "No")
+                        <span data-testid="tv-row-rank">
+                            @(_previewMode == PreviewMode.Seasons
+                                ? "-"
+                                : _ranks.TryGetValue(context.SonarrId, out var rank)
+                                    ? rank.Group is { } rankGroup
+                                        ? $"{rankGroup} #{rank.Rank}"
+                                        : $"#{rank.Rank}"
+                                    : "No")
+                        </span>
                     </MudTd>
                     <MudTd DataLabel="Actions">
                         <MudIconButton Size="Size.Small"
@@ -392,7 +560,8 @@
                     @if (_expanded.Contains(context.SonarrId))
                     {
                         <MudTr id="@($"tv-series-details-{context.SonarrId}")" data-testid="tv-ranking-row-details">
-                            <MudTd colspan="10" Class="pa-4 tv-series-details">
+                            <MudTd colspan="@(_overview.Recommendations.IsPerVolume ? 11 : 10)"
+                                   Class="pa-4 tv-series-details">
                                 <MudStack Spacing="1" Style="min-width: 0; width: 100%;">
                                     <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary"
                                                StartIcon="@Icons.Material.Filled.Shield"
@@ -527,7 +696,13 @@
 {
     private readonly CancellationTokenSource _lifetime = new();
     private readonly HashSet<int> _expanded = [];
-    private readonly Dictionary<int, int> _ranks = [];
+    // The whole-series ranks, keyed by Sonarr series ID: the group is null in the single preview, and names the volume
+    // group whose preview ranks the series in volume mode.
+    private readonly Dictionary<int, (string? Group, int Rank)> _ranks = [];
+
+    // The volume group each series' allocated volume belongs to, in volume mode; absent when it is not allocated.
+    private readonly Dictionary<int, string> _volumeGroups = [];
+    private readonly Dictionary<string, int> _deleteThroughRankByGroup = new(StringComparer.Ordinal);
 
     // The season preview's ranks, keyed by Sonarr series ID and then season number.
     private readonly Dictionary<int, IReadOnlyDictionary<int, int>> _seasonRanks = [];
@@ -587,6 +762,7 @@
         var protections = await SettingsService.GetActiveProtectionRulesAsync(_lifetime.Token);
 
         _overview = overview;
+        _seriesBySonarrId = overview.Snapshots.DistinctBy(item => item.SonarrId).ToDictionary(item => item.SonarrId);
         _protections = protections;
 
         _rows = overview
@@ -599,7 +775,24 @@
         _ranks.Clear();
 
         for (var index = 0; index < overview.Recommendations.Items.Count; index++)
-            _ranks[overview.Recommendations.Items[index].SonarrId] = index + 1;
+            _ranks[overview.Recommendations.Items[index].SonarrId] = (null, index + 1);
+
+        _volumeGroups.Clear();
+        var groupByVolume = new Dictionary<StorageVolumeName, string>();
+
+        foreach (var group in overview.Recommendations.Volumes)
+        {
+            foreach (var member in group.Members)
+                groupByVolume[member] = group.GroupName;
+
+            for (var index = 0; index < group.Items.Count; index++)
+                _ranks[group.Items[index].SonarrId] = (group.GroupName, index + 1);
+        }
+
+        if (overview.Recommendations.IsPerVolume)
+            foreach (var (sonarrId, allocation) in overview.StorageAllocations)
+                if (allocation is { Code: StorageAllocationCode.Allocated, Volume: { } volume })
+                    _volumeGroups[sonarrId] = groupByVolume.GetValueOrDefault(volume) ?? volume.Value;
 
         _seasonRanks.Clear();
 
@@ -831,6 +1024,10 @@
     ///     conflict count (the series carries the conflict finding), so both list their series.
     /// </summary>
     private static bool FailureAffects(string source, TvRankingItem item) =>
+        // Storage failures name a volume, or count unallocated series that the "Not counted on any volume" list shows,
+        // so they list no series (design 07 section 8.3).
+        !string.Equals(source, StorageSourceNames.Storage, StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(source, StorageSourceNames.StorageAllocation, StringComparison.OrdinalIgnoreCase) &&
         source.ToUpperInvariant() switch
         {
             "TMDB" => item.MetadataAsOfUtc is null,
@@ -877,6 +1074,9 @@
 
     private Task ConfirmDeleteThroughRankAsync() =>
         RunExclusiveDeleteAsync(DeleteThroughRankAsync);
+
+    private Task ConfirmDeleteThroughRankAsync(TvVolumeGroupRecommendation group) =>
+        RunExclusiveDeleteAsync(() => DeleteThroughRankAsync(group.GroupName, group.Members));
 
     // A confirmation that cannot be shown or answered (JS error, disconnected circuit) is not a confirmation.
     private async Task<bool> ConfirmInBrowserAsync(string message)
@@ -965,8 +1165,10 @@
         }
 
         var targets = _rows
-            .Where(item => _ranks.TryGetValue(item.SonarrId, out var rank) && rank <= _deleteThroughRank)
-            .OrderBy(item => _ranks[item.SonarrId])
+            .Where(item => _ranks.TryGetValue(item.SonarrId, out var rank) &&
+                           rank.Group is null &&
+                           rank.Rank <= _deleteThroughRank)
+            .OrderBy(item => _ranks[item.SonarrId].Rank)
             .ToList();
 
         if (targets.Count == 0)
@@ -976,12 +1178,92 @@
             return;
         }
 
-        var highestRank = _ranks[targets[^1].SonarrId];
+        var highestRank = _ranks[targets[^1].SonarrId].Rank;
         var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended series, ranks 1 through {highestRank} ({FormatTargetLabels(targets)})? " + "This removes every selected Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list.");
 
         if (!confirmed)
             return;
 
+        await DeleteTargetsAsync(targets);
+    }
+
+    /// <summary>
+    ///     Deletes one volume group's recommendations through the selected rank. The overview is reloaded first, and
+    ///     nothing is sent unless the reloaded preview is still per volume (which needs the snapshot run to match the
+    ///     current storage layout) and the group is still present, available, and made of the same volumes. Targets come
+    ///     from the reloaded group only, so another group's series are never deleted.
+    /// </summary>
+    private async Task DeleteThroughRankAsync(string groupName, IReadOnlyList<StorageVolumeName> members)
+    {
+        var throughRank = GetDeleteThroughRank(groupName);
+
+        try
+        {
+            await LoadOverviewAsync();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Unable to confirm the current recommendations: {ex.Message}", Severity.Error);
+
+            return;
+        }
+
+        if (!_overview!.Recommendations.IsPerVolume)
+        {
+            Snackbar.Add("Per-volume recommendations are no longer available, so nothing was deleted.", Severity.Warning);
+
+            return;
+        }
+
+        var group = _overview.Recommendations.Volumes.FirstOrDefault(volume => volume.GroupName == groupName);
+
+        if (group is not { Status: StorageVolumeStatus.Available } || !group.Members.SequenceEqual(members))
+        {
+            Snackbar.Add($"Recommendations for volume {groupName} are no longer available, so nothing was deleted.",
+                Severity.Warning);
+
+            return;
+        }
+
+        var rowsBySonarrId = _rows.DistinctBy(item => item.SonarrId).ToDictionary(item => item.SonarrId);
+
+        var targets = group
+            .Items
+            .Take(throughRank)
+            .Select(item => rowsBySonarrId.GetValueOrDefault(item.SonarrId))
+            .OfType<TvRankingItem>()
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            Snackbar.Add("No remaining recommendations exist within the selected rank.", Severity.Warning);
+
+            return;
+        }
+
+        var highestRank = _ranks[targets[^1].SonarrId].Rank;
+        var reclaimedBytes = group
+            .Items
+            .Take(highestRank)
+            .Aggregate(0L, (sum, item) => sum + item.StoredBytes);
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended series on volume {groupName}, ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to {FormatBytes(reclaimedBytes)} on that volume? " + "This removes every selected Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list.");
+
+        if (!confirmed)
+            return;
+
+        await DeleteTargetsAsync(targets);
+    }
+
+    /// <summary>
+    ///     Deletes the confirmed bulk targets one at a time, in rank order, reports the outcome, and reloads after any
+    ///     attempt.
+    /// </summary>
+    private async Task DeleteTargetsAsync(IReadOnlyList<TvRankingItem> targets)
+    {
         var deleted = new List<int>();
         var failures = new List<string>();
 
@@ -1033,7 +1315,42 @@
     }
 
     private bool HasBulkDeletionTargets() =>
-        _rows.Any(item => _ranks.TryGetValue(item.SonarrId, out var rank) && rank <= _deleteThroughRank);
+        _rows.Any(item => _ranks.TryGetValue(item.SonarrId, out var rank) &&
+                          rank.Group is null &&
+                          rank.Rank <= _deleteThroughRank);
+
+    private int GetDeleteThroughRank(string groupName) =>
+        _deleteThroughRankByGroup.GetValueOrDefault(groupName, 1);
+
+    private bool HasBulkDeletionTargets(string groupName) =>
+        _rows.Any(item => _ranks.TryGetValue(item.SonarrId, out var rank) &&
+                          rank.Group == groupName &&
+                          rank.Rank <= GetDeleteThroughRank(groupName));
+
+    private string? GetVolumeGroup(int sonarrId) =>
+        _volumeGroups.GetValueOrDefault(sonarrId);
+
+    /// <summary>
+    ///     Why a series is not counted on any volume group, from its stored allocation. With none stored, the preview's
+    ///     code is used when it names a finding, and otherwise the series counts as <c>storage-path-missing</c>.
+    /// </summary>
+    private string GetNotCountedMessage(int sonarrId, StorageAllocationCode? code)
+    {
+        var allocation = _overview?.StorageAllocations.GetValueOrDefault(sonarrId);
+
+        if (allocation is null && code is { } previewCode && previewCode != StorageAllocationCode.Allocated)
+            allocation = StorageAllocation.NotAllocated(previewCode);
+
+        return StorageVolumeDisplay.NotCountedMessage(allocation);
+    }
+
+    // Indexed once per load, so listing many uncounted series stays linear.
+    private IReadOnlyDictionary<int, TvRankingItem> _seriesBySonarrId = new Dictionary<int, TvRankingItem>();
+
+    private string GetSeriesLabel(int sonarrId) =>
+        _seriesBySonarrId.GetValueOrDefault(sonarrId) is { } series
+            ? SeriesLabel(series)
+            : $"Sonarr #{sonarrId}";
 
     private void RemoveSeries(int sonarrId)
     {
@@ -1044,6 +1361,7 @@
 
         _expanded.Remove(sonarrId);
         _ranks.Remove(sonarrId);
+        _volumeGroups.Remove(sonarrId);
         _seasonRanks.Remove(sonarrId);
     }
 
