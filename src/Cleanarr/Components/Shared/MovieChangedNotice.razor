@@ -1,0 +1,32 @@
+@* The design 06 D17 counts for one movie preview: movies a deletion attempt changed since the ranking, and movies whose
+   attempt has no recorded outcome. Both are excluded from the preview, never withheld. Renders nothing when both are
+   zero. *@
+@if (Changed > 0)
+{
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="mb-2"
+              data-testid="movie-preview-excluded-changed">
+        @Changed @(Changed == 1 ? "movie" : "movies") changed by deletions since this ranking @(Changed == 1 ? "is" : "are")
+        excluded; run movie ranking again to refresh.
+    </MudAlert>
+}
+@if (Pending > 0)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-2"
+              data-testid="movie-preview-excluded-pending">
+        @Pending @(Pending == 1 ? "movie has" : "movies have") a deletion attempt with no recorded outcome and
+        @(Pending == 1 ? "is" : "are") excluded; check @(Pending == 1 ? "it" : "them") on
+        <MudLink Href="/deletions">/deletions</MudLink>.
+    </MudAlert>
+}
+
+@code {
+
+    /// <summary>Ranked movies excluded because a completed deletion attempt changed them since the ranking.</summary>
+    [Parameter]
+    public int Changed { get; set; }
+
+    /// <summary>Ranked movies excluded because a deletion attempt on them has no recorded outcome.</summary>
+    [Parameter]
+    public int Pending { get; set; }
+
+}

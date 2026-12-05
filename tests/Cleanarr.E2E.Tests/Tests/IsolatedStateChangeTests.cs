@@ -401,6 +401,81 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
                 await AssertOnlyDeletionAuditedAsync(session, "Silent Foundry", "Single row");
             });
 
+    /// <summary>
+    ///     A deleted movie keeps its snapshot until the next ranking run. After a fresh page load, which has no
+    ///     page-session exclusion, the preview still leaves it out (design 06 D17 applied to movies) and marks its row.
+    ///     It was the only rankable movie, so nothing is selected and no bulk delete is offered.
+    /// </summary>
+    [Fact]
+    public Task Ranking_AfterAReload_DoesNotRecommendADeletedMovieAgain() =>
+        RunIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var page = session.Page;
+                var deleteConfirmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                page.Dialog += async (_, dialog) =>
+                {
+                    deleteConfirmed.TrySetResult();
+                    await dialog.AcceptAsync();
+                };
+
+                var table = page.GetByTestId("ranking-snapshot-table");
+
+                await Expect(Ui.CellsFor(Row(table, "Silent Foundry"), "Recommended"))
+                    .ToContainTextAsync("#1");
+
+                await page
+                    .GetByRole(AriaRole.Button,
+                        new()
+                        {
+                            Name = "Delete Silent Foundry (2020) from Radarr and delete its files",
+                            Exact = true,
+                        })
+                    .ClickAsync();
+
+                await deleteConfirmed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+                await Expect(table)
+                    .Not
+                    .ToContainTextAsync("Silent Foundry");
+
+                await session.GotoAsync(AppRoutes.Ranking);
+
+                var row = Row(table, "Silent Foundry");
+
+                await Expect(row.GetByTestId("ranking-row-changed"))
+                    .ToHaveTextAsync("Changed by a deletion since this ranking; not recommended again.");
+
+                await Expect(Ui.CellsFor(row, "Recommended"))
+                    .ToHaveTextAsync("No");
+
+                await Expect(page.GetByTestId("movie-preview-excluded-changed"))
+                    .ToContainTextAsync("1 movie changed by deletions since this ranking is excluded");
+
+                await Expect(page.GetByText("0 selected candidate(s)"))
+                    .ToBeVisibleAsync();
+
+                await Expect(table.GetByTestId("ranking-row-rank"))
+                    .ToHaveCountAsync(0);
+
+                await Expect(Ui.Button(page, "Delete recommendations"))
+                    .ToHaveCountAsync(0);
+
+                await AssertOnlyDeletionAuditedAsync(session, "Silent Foundry", "Single row");
+            });
+
+    private static ILocator Row(ILocator table, string title) =>
+        table
+            .Locator("tbody tr")
+            .Filter(new()
+            {
+                HasText = title,
+            })
+            .First;
+
     [Fact]
     public Task Ranking_CanDeleteRecommendationsThroughSelectedRank() =>
         RunIsolatedAsync(E2EScenario.Populated,

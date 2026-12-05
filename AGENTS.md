@@ -176,7 +176,15 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   movie ranking run as a `Storage` source failure; it does not fail the run or break the ranking page. Its text is
   fixed, chosen from a `StorageVolumeFailureCategory` by `StorageVolumeFailures`, in both modes: an exception message
   is never persisted, because .NET can put the configured path in it. Item paths are never persisted, logged, or
-  written into failure text.
+  written into failure text. It also applies design 06 D17 to movies, in both modes, immediately before selection
+  (after measuring in volume mode): it reads `GetSentSinceAsync` with `KindsFor(Movies)` since the earliest snapshot
+  `CalculatedAtUtc` (the run start, before the Radarr read) and excludes, never withholds, each snapshot whose Radarr
+  movie ID the rule names; a snapshot with no Radarr ID cannot match, because the only movie delete path takes the ID
+  from the snapshot. An excluded movie is in no group and never listed as unallocated. The outcome reports them by TMDb
+  ID (`ExcludedChangedTmdbIds`, `ExcludedPendingTmdbIds`; per group as counts in volume mode), and the page says how
+  many were excluded and marks their rows. A failed read withholds the preview as `Unavailable` with
+  `DeletionHistoryUnavailableReason`. `/storage`, the ranking query and automation inherit it through the workflow;
+  the movie ranking run selects directly, so the totals it stores on the run do not apply it.
 - `StorageVolumeMeasurer` measures the volume that holds a configured path through `IStorageVolumeSource`;
   `FileSystemStorageMeasurementProvider` and the TV provider call it for their one path. Windows measures the directory itself with `GetDiskFreeSpaceEx`, which covers UNC shares and
   mounted folders. Other hosts resolve symbolic links and pick the longest whole-segment mount-point prefix. Never
@@ -257,10 +265,11 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   against current manager data, current rules and policy, and TMDb metadata. Watch activity is not re-aggregated: the
   item must be in the latest completed ranking, whose watch data must be available and within the data-freshness
   threshold (TV also carries forward that ranking's watch findings). Any veto, unparsable active rule, or data
-  unavailable to verify a veto throws `DeletionRefusedException` and nothing is deleted. Movie recommendations also drop snapshots covered by movie, manual, or person rules added after the run;
+  unavailable to verify a veto throws `DeletionRefusedException` and nothing is deleted. Movie recommendations also drop snapshots covered by movie, manual, or person rules added after the run, and movies a deletion attempt may have changed since the run started (design 06 D17, as for TV);
   movie recommendations are withheld when the ranking used another policy version, is stale or future-dated, or predates
   an added or updated company or Radarr-tag rule. Delete actions on each ranking page run one at a time. Before a bulk
-  delete, both ranking pages reload the overview, excluding items deleted in that page session, and refuse with no
+  delete, both ranking pages reload the overview, excluding items deleted in that page session as well as those the D17
+  rule excludes, and refuse with no
   request sent unless the reloaded preview is available; the confirmation names the reloaded targets. In volume mode
   each group has its own bulk delete: it refuses with no request sent unless the reloaded outcome is still per volume
   (which needs the snapshots' run to carry the current layout fingerprint) and the group is still present, available,
