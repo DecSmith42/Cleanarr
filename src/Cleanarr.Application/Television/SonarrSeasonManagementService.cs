@@ -214,13 +214,28 @@ public sealed class SonarrSeasonManagementService(
                 "deleting.");
 
         // Every series-level check, the same code as whole-series deletion (README X1).
-        var series = await _revalidator
-            .RevalidateForSeasonAsync(request.SonarrId,
-                request.SeriesTvdbId,
-                request.SeriesTmdbId,
-                audit,
-                cancellationToken)
-            .ConfigureAwait(false);
+        SeriesRevalidation series;
+
+        try
+        {
+            series = await _revalidator
+                .RevalidateForSeasonAsync(request.SonarrId,
+                    request.SeriesTvdbId,
+                    request.SeriesTmdbId,
+                    audit,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch
+        {
+            // The shared revalidator records the series' ranking; a season entry records only the season's.
+            audit.Ranking = null;
+
+            throw;
+        }
+
+        // Replaced by the season's ranking below, once its row loads.
+        audit.Ranking = null;
 
         // A season key needs all three parts to match (design 06 section 5.1).
         if (series.Input.Identity.TvdbId != request.SeriesTvdbId)
