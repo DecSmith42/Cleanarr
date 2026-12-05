@@ -1048,8 +1048,16 @@
     }
 
     /// <summary>The results snackbar for an attempt that passed its write-ahead (design 06 section 11.3 step 16).</summary>
-    private static (string Message, Severity Severity) DescribeSeasonResult(string label, SeasonDeletionResult result)
+    private static (string Message, Severity Severity) DescribeSeasonResult(
+        string label,
+        SeasonDeletionResult result,
+        bool bulk = false)
     {
+        // A bulk action has no single confirm to press again; the season's own row delete retries it.
+        var retry = bulk
+            ? "Delete it from its row to retry."
+            : "Confirm again to retry.";
+
         var files = result.Files;
         var summary = SeasonDeleteDialog.SummarizeFiles(files);
 
@@ -1063,7 +1071,7 @@
         if (!result.OutcomeRecorded && result.Outcome == DeletionAuditOutcome.Refused)
             return ($"{label}: no files were deleted, because {DescribeSeasonStop(result.FailureCategory)} before the " +
                     "first file, but the outcome could not be recorded; /deletions shows the attempt as pending. " +
-                    $"Confirm again to retry.{newFiles}",
+                    $"{retry}{newFiles}",
                 Severity.Warning);
 
         if (!result.OutcomeRecorded || result.Outcome == DeletionAuditOutcome.Pending)
@@ -1081,7 +1089,7 @@
                     Severity.Warning),
             DeletionAuditOutcome.Refused =>
                 ($"{label}: no files were deleted, because {DescribeSeasonStop(result.FailureCategory)} before the " +
-                 $"first file. Confirm again to retry.{newFiles}",
+                 $"first file. {retry}{newFiles}",
                     Severity.Warning),
             _ => ($"{label}: the deletion failed ({DescribeSeasonStop(result.FailureCategory)}); {summary}. See " +
                   $"/deletions.{newFiles}",
@@ -1145,7 +1153,9 @@
 
         var targets = new List<SeasonBulkDeleteDialog.Target>(selection.Targets.Count);
 
-        // Sequential: the preflights share the circuit scope's database context.
+        // Sequential: the preflights share the circuit scope's database context. Each one reads the Sonarr series
+        // catalog, the series' episodes and files, the settings and the audit history, so the wait before the dialog
+        // grows with the selected rank; accepted, because nothing may be confirmed without a current read.
         for (var index = 0; index < selection.Targets.Count; index++)
         {
             var season = selection.Targets[index];
@@ -1264,7 +1274,7 @@
             lines.Add(item.Status switch
             {
                 SeasonBulkItemStatus.Completed or SeasonBulkItemStatus.Stopped =>
-                    DescribeSeasonResult(label, item.Result!).Message,
+                    DescribeSeasonResult(label, item.Result!, bulk: true).Message,
                 SeasonBulkItemStatus.Thrown when item.Error is DeletionTargetBusyException =>
                     $"{label}: another deletion of this series is in progress; nothing was deleted.",
                 SeasonBulkItemStatus.Thrown => $"Unable to delete {label}: {item.Error?.Message}",
