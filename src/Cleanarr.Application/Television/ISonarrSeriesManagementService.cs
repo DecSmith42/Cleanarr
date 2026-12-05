@@ -61,4 +61,30 @@ public sealed class SonarrSeriesManagementService(
             () => client.DeleteSeriesAsync(sonarrId, cancellationToken),
             cancellationToken);
     }
+
+    /// <summary>
+    ///     The automated entry point (design 08 PR 4). Only the automation runner can call it, because only it can create
+    ///     a lease. It runs the same revalidator as <see cref="DeleteSeriesAsync" />, with the lease in the gate slot,
+    ///     and sends the DELETE with no cancellation token. It returns what the auditor did rather than throwing.
+    /// </summary>
+    internal Task<AutomatedAttemptResult> DeleteSeriesAutomatedAsync(
+        int sonarrId,
+        int? tvdbId,
+        int? tmdbId,
+        AutomationRunLease lease)
+    {
+        ArgumentNullException.ThrowIfNull(lease);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sonarrId);
+
+        var audit = new DeletionAuditContext(DeletionMediaKind.Series, sonarrId, lease.RunId, lease.AutomationPolicyVersion)
+        {
+            TvdbId = tvdbId,
+            TmdbId = tmdbId,
+        };
+
+        return auditor.ExecuteAutomatedAsync(audit,
+            lease,
+            token => _revalidator.RevalidateAsync(sonarrId, tvdbId, tmdbId, audit, token),
+            () => client.DeleteSeriesAsync(sonarrId, CancellationToken.None));
+    }
 }

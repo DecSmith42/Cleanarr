@@ -21,4 +21,10 @@ public sealed record E2EHostOptions
     ///     privacy test can inspect what the host logs. It only observes; it changes no other provider or setting.
     /// </summary>
     public ILoggerProvider? LoggerProvider { get; init; }
+
+    /// <summary>
+    ///     The host's pinned automation master switch (<c>Automation:AllowExecution</c> in production). Off by default, as
+    ///     in production; only tests of automated execution turn it on. It changes no authentication or host setting.
+    /// </summary>
+    public bool AllowAutomationExecution { get; init; }
 }

@@ -33,17 +33,14 @@ public sealed record AutomationPolicySettings
     public int ApprovedRankingPolicyVersion { get; init; }
 
     /// <summary>
-    ///     Throws <see cref="ArgumentException" /> when the policy cannot be saved. <see cref="AutomationMode.Execute" />
-    ///     is always refused: no version of Cleanarr implements execution yet, so an admin can never save a mode the
-    ///     code does not enforce.
+    ///     Throws <see cref="ArgumentException" /> when the policy cannot be saved. Whether <see cref="AutomationMode.Execute" />
+    ///     may be chosen at all (the master switch, volume mode, an acknowledged dry-run) is the settings service's check,
+    ///     and the runner and its lease check again at run time.
     /// </summary>
     public void Validate()
     {
         if (!Enum.IsDefined(Mode))
             throw new ArgumentException("Unknown automation mode.");
-
-        if (Mode == AutomationMode.Execute)
-            throw new ArgumentException("Automated execution is not available in this version of Cleanarr.");
 
         ArgumentNullException.ThrowIfNull(Limits);
         Limits.Validate();

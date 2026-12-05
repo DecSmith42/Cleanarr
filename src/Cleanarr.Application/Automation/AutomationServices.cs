@@ -21,7 +21,10 @@ public static class AutomationText
     public const string VolumeModeReason =
         "Automation runs only in single-path storage mode (Storage:Path, Storage:TvPath); volume mode is configured.";
 
-    public const string ExecuteUnavailableReason = "Automated execution is not available in this version of Cleanarr.";
+    public const string MasterSwitchOffReason = "Execution is disabled by Automation:AllowExecution.";
+
+    public const string ExecuteNeedsAcknowledgedDryRunReason =
+        "Execute needs an acknowledged dry-run of this library with the same limits and target from the last 7 days.";
 
     public const string RankingChangedBeforeStartDetail = "The ranking changed while the run was starting.";
 
@@ -257,8 +260,23 @@ public sealed record AutomationSettingsView
 
     public required bool VolumeModeConfigured { get; init; }
 
-    /// <summary>The modes the page may offer: Off and DryRun, or Off alone in volume mode.</summary>
+    /// <summary>The modes the page may offer: Off, DryRun and Execute, or Off alone in volume mode.</summary>
     public required IReadOnlyList<AutomationMode> AvailableModes { get; init; }
+
+    /// <summary>Whether the pinned master switch, <c>Automation:AllowExecution</c>, allows execution.</summary>
+    public required bool AllowExecution { get; init; }
+
+    /// <summary>
+    ///     Why Execute cannot be saved with the current limits and target, as fixed text, or null when it can. The page
+    ///     offers Execute disabled with this reason; the service refuses it on save for the same reason.
+    /// </summary>
+    public string? ExecuteBlockedReason { get; init; }
+
+    /// <summary>
+    ///     The latest acknowledged dry-run of the library from the last 7 days, whose limits and target a save in
+    ///     Execute must match (design 08 O3), or null when there is none.
+    /// </summary>
+    public AutomationRunRecord? AcknowledgedDryRun { get; init; }
 }
 
 /// <summary>A settings change that is refused. The message is fixed text a page can show.</summary>
@@ -271,8 +289,10 @@ public interface IAutomationSettingsService
 
     /// <summary>
     ///     Saves a new policy version approved against the current ranking policy, then stops a run of the library
-    ///     that is in progress. Throws <see cref="AutomationSettingsException" /> for Execute, for any mode but Off in
-    ///     volume mode, for a target above the ranking free-space buffer, and for anything the policy refuses.
+    ///     that is in progress. Throws <see cref="AutomationSettingsException" /> for any mode but Off in volume mode, for
+    ///     Execute while the master switch is off or with no acknowledged dry-run of the same limits and target from the
+    ///     last 7 days (design 08 O3), for a target above the ranking free-space buffer, and for anything the policy
+    ///     refuses.
     /// </summary>
     Task<AutomationPolicySettings> SaveAsync(
         AutomationLibrary library,
@@ -281,6 +301,14 @@ public interface IAutomationSettingsService
 
     /// <summary>Pauses (and stops any run at once) or resumes all automation.</summary>
     Task SetPausedAsync(bool paused, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Acknowledges a run: a latched, interrupted, failed or left-Running execute run, which then stops blocking
+    ///     execution (design 08 D17), or a dry-run the admin has reviewed, which lets Execute be saved with its limits
+    ///     (O3). Throws <see cref="AutomationSettingsException" /> for the run in progress, a skipped run, any other
+    ///     run that needs no acknowledgement, and a run that was already acknowledged or does not exist.
+    /// </summary>
+    Task AcknowledgeRunAsync(Guid runId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>One library's card on the automation overview.</summary>
@@ -300,7 +328,7 @@ public sealed record AutomationLibraryStatus
     /// <summary>The latest dry-run that was not skipped.</summary>
     public AutomationRunRecord? LastDryRun { get; init; }
 
-    /// <summary>When a scheduled dry-run may next start, from the cool-down; null when the mode is Off.</summary>
+    /// <summary>When a scheduled run of the policy's mode may next start, from the cool-down; null when the mode is Off.</summary>
     public DateTimeOffset? NextEligibleUtc { get; init; }
 
     /// <summary>Unresolved deletion attempts of the library, or null when they could not be read.</summary>
@@ -313,6 +341,12 @@ public sealed record AutomationLibraryStatus
     public int FirstCandidateRefusedRuns { get; init; }
 
     public IReadOnlyList<string> FirstCandidateRefusalReasons { get; init; } = [];
+
+    /// <summary>
+    ///     Unacknowledged execute runs that block execution of the library (design 08 D17): latched, interrupted, failed
+    ///     or left Running. The run in progress is never listed. Null when they could not be read.
+    /// </summary>
+    public IReadOnlyList<AutomationRunRecord>? LatchedRuns { get; init; }
 }
 
 /// <summary>The automation overview page's model.</summary>
@@ -321,6 +355,9 @@ public sealed record AutomationOverview
     public required AutomationControlState Control { get; init; }
 
     public required bool VolumeModeConfigured { get; init; }
+
+    /// <summary>Whether the pinned master switch, <c>Automation:AllowExecution</c>, allows execution.</summary>
+    public required bool AllowExecution { get; init; }
 
     public AutomationLibrary? ActiveLibrary { get; init; }
 
@@ -336,6 +373,12 @@ public sealed record AutomationNotice
     public required bool Paused { get; init; }
 
     public required AutomationMode Mode { get; init; }
+
+    /// <summary>The library's limits and target, for the Execute notice.</summary>
+    public AutomationPolicySettings? Policy { get; init; }
+
+    /// <summary>Whether the pinned master switch allows execution; an Execute policy does nothing while it is off.</summary>
+    public bool AllowExecution { get; init; }
 
     /// <summary>The library of the run in progress, of either library, or null.</summary>
     public AutomationLibrary? ActiveLibrary { get; init; }
