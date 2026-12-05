@@ -31,7 +31,7 @@ protection has been in use for a while.
 
 **Not yet decided:** clearing the Seerr media record after a deletion, so that the item can be requested again. It is
 a second write to an external service and would have to be audited through `DeletionAuditor`. Season-level request
-data becomes relevant only with per-season and per-episode TV cleanup.
+data could later feed Season protections, now that seasons can be deleted one at a time.
 
 ## Medium term: richer TV signals
 
@@ -55,19 +55,16 @@ must not reuse the movie rule's settings. A missing rating is an explicit findin
 
 ## Longer term: wider cleanup scope
 
-### 6. Per-season and per-episode TV cleanup
+### 6. Per-episode TV cleanup
 
-**Today:** a Sonarr series is one candidate, and deletion is whole-series only.
+**Today:** seasons can be ranked, previewed, protected, and deleted one at a time from their rows (see the README).
+Episodes are never candidates, and there is no bulk season deletion.
 
-**Planned:**
-
-- Season-level candidates first. Episode-level candidates only if seasons prove insufficient.
-- New domain, application, and persistence models. A season is never coerced into a series or movie identity.
-- Watch history aggregated per season, with the same rules for unresolved, truncated, and missing history.
-- Revalidation, protection, and auditing equal to whole-series deletion, including the choice of file removal and
-  monitoring in Sonarr.
-
-This is the largest and riskiest TV change. It depends on the TV scoring work above being stable.
+**Not yet decided:** episode-level candidates, only if seasons prove insufficient. The TV run records aggregate season
+diagnostics to decide it. Reconsider if, over at least two monthly reviews, a large share of otherwise eligible TV bytes
+(about 25% or more) sits in single-season or `daily` series, or in seasons whose plays fall almost all in a few
+episodes. An episode file would be the unit, matched to watch activity through episode TVDb IDs rather than numbering,
+with the same step-by-step audit as season deletion.
 
 ### 7. Free-space planning across several volumes
 

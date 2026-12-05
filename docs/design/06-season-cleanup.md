@@ -1,8 +1,8 @@
 # Design: per-season TV cleanup (and when to go per-episode)
 
-Status: in progress. PRs 1-4 (section 15) are implemented: read-only season source data, preview-only season
-ranking, season protections with the season preview, and the audit and Sonarr write foundation with no UI trigger.
-PR 5 is not. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 6,
+Status: shipped through PR 5. PRs 1-5 (section 15) are implemented: read-only season source data, preview-only
+season ranking, season protections with the season preview, the audit and Sonarr write foundation, and single-row
+season deletion. The optional PR 6 items are not. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 6,
 "Per-season and per-episode TV cleanup". It covers season-level candidates in full. Episode-level candidates are out of
 scope, and [section 14](#14-episode-level-candidates-what-would-trigger-them) says what evidence would justify them.
 
@@ -1318,6 +1318,35 @@ Tests:
   - Cancel sends nothing.
   - A partial failure shows Incomplete on `/deletions` and "Delete remaining files" on the row.
   - After a deletion, the series is excluded from the previews.
+
+As shipped in PR 5 (where the code differs from the sections above):
+
+- **Shared revalidator.** `RevalidateForSeasonAsync` returns more than section 11.1 lists: the revalidated series
+  input, its `SeriesEvaluation` (whose instant the season evaluation reuses, because `SeasonEvaluator` requires the
+  same evaluation, policy version and time), the policy and active rules, the run ID and the ranked series item. Both
+  entry points run one private body; the series one refuses on every finding, the season one on every finding except
+  the raw codes in `SeasonInheritance`.
+- **Request checks.** Besides step 2, the metadata-resolved series TVDb ID must equal the request's, and the season must
+  still appear in Sonarr's episode list; either failure is `IdentityChanged`. A season ranking row whose series TVDb
+  ID differs is also `IdentityChanged`.
+- **Refusal reasons.** The season policy switch refuses with `season-cleanup-disabled` and a missing season row with
+  `ranking-missing`, one at a time. After that, the season's own findings, `season-watch-stale`, the races, the queue
+  and the settings are collected and refused together, so the admin sees every reason at once. Season findings
+  inherited from the series are left out of the season list, because the shared revalidator has already refused each
+  of them.
+- **Season watch.** Season rows store no watch timestamp, so the carried-forward season aggregate is as of the series
+  row's `WatchAsOfUtc`, which is the timestamp ranking used. The season row's `watch-*` findings are carried as
+  season source findings.
+- **Queue.** Only items for the series count; the rest of section 11.9's rule is unchanged.
+- **Post-check.** `PostCheckNewFileCount` counts unplanned files that Sonarr files under the season (or under no
+  season) and whose episodes are all in the season, or that no episode references and Sonarr files under the season.
+- **Preflight and latest attempts.** The preflight throws `SeasonDeletionPreflightException` with fixed text. The
+  latest attempt per season comes from a new `IDeletionAuditHistory.GetLatestSeasonAttemptsAsync`, read once per page
+  load for the rows and once per preflight; `ISonarrSeasonManagementService.GetLatestAttemptsAsync` exposes it.
+- **Volume mode.** As design 07 says, a single-row season delete is the same in volume mode; only the season preview
+  is withheld.
+- **Acceptance guard.** `SeasonWrites_AreReachableFromNoPageOrService` became
+  `SeasonWrites_AreReachableOnlyThroughTheSeasonService`, which also allows the season service.
 
 ### PR 6 (optional, each separately reviewable)
 
