@@ -480,6 +480,57 @@ public sealed class SonarrSeasonManagementServiceTests
     }
 
     [Fact]
+    public async Task DeleteSeasonAsync_WhenTheSeasonOwnsAFileTheConfirmationDidNotCount_Refuses()
+    {
+        // A ranking that completed while the dialog was open saw file 12, but the dialog counted only 10 and 11.
+        var harness = new Harness();
+
+        var exception = await AssertRefusedAsync(harness,
+            Request() with
+            {
+                ConfirmedFileIds = [10, 11],
+            });
+
+        Assert.Equal(
+        [
+            "season-files-changed-since-confirmation: Sonarr has files in this season that the confirmation did not " +
+            "count; confirm again.",
+        ], exception.Reasons);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenTheConfirmationCountedMoreFilesThanRemain_DeletesTheRemainingFiles()
+    {
+        var harness = new Harness();
+
+        var result = await harness
+            .CreateService()
+            .DeleteSeasonAsync(Request() with
+            {
+                ConfirmedFileIds = [9, 10, 11, 12],
+            });
+
+        Assert.Equal(DeletionAuditOutcome.Deleted, result.Outcome);
+        Assert.Equal([10, 11, 12], harness.Sonarr.DeletedFileIds);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenTheCurrentLookbackIsLongerThanTheRankedWatchWindow_Refuses()
+    {
+        var harness = new Harness();
+
+        harness.Stores.Policy = harness.Stores.Policy with
+        {
+            WatchLookbackWindow = harness.Stores.Policy.WatchLookbackWindow * 3,
+        };
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(exception.Reasons,
+            reason => reason.StartsWith($"scoring-{Cleanarr.Domain.Television.SeasonRuleIds.EpisodePlays}:", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task DeleteSeasonAsync_WhenSeasonCleanupIsDisabledInThePolicy_Refuses()
     {
         var harness = new Harness();
@@ -1194,6 +1245,7 @@ public sealed class SonarrSeasonManagementServiceTests
             .DeleteSeasonAsync(Request() with
             {
                 SeasonNumber = 2,
+                ConfirmedFileIds = [20, 21],
             });
 
         var callsBefore = harness.Sonarr.Calls.Count;
@@ -1268,7 +1320,7 @@ public sealed class SonarrSeasonManagementServiceTests
 
     private static SeasonDeletionRequest Request(
         DeletionMonitoringChoice monitoring = DeletionMonitoringChoice.UnmonitorSeasonEpisodes) =>
-        new(7, 101, 201, 1, DeletionTrigger.SingleRow, monitoring, true, false);
+        new(7, 101, 201, 1, DeletionTrigger.SingleRow, monitoring, true, false, [10, 11, 12]);
 
     private static async Task<DeletionRefusedException> AssertRefusedAsync(
         Harness harness,

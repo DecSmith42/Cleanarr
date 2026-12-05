@@ -27,6 +27,14 @@ public sealed class SonarrSeasonManagementService(
 {
     private const string WatchFindingPrefix = "watch-";
 
+    /// <summary>The scoring findings of the season rules that read watch activity.</summary>
+    private static readonly string[] WatchRuleScoringCodes =
+    [
+        $"scoring-{SeasonRuleIds.EpisodePlays}",
+        $"scoring-{SeasonRuleIds.DistinctViewers}",
+        $"scoring-{SeasonRuleIds.WatchRecency}",
+    ];
+
     private readonly ISeriesDeletionRevalidator _revalidator =
         new SeriesDeletionRevalidator(inventory, metadata, policies, protections, rankings, requests, clock);
 
@@ -64,6 +72,7 @@ public sealed class SonarrSeasonManagementService(
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(request.SonarrId);
+        ArgumentNullException.ThrowIfNull(request.ConfirmedFileIds);
 
         if (!Enum.IsDefined(request.Monitoring))
             throw new ArgumentOutOfRangeException(nameof(request), request.Monitoring, "Unknown monitoring choice.");
@@ -185,6 +194,10 @@ public sealed class SonarrSeasonManagementService(
             SeasonNumber = seasonNumber,
             SeriesTitle = series.Title,
             CurrentFileCount = ownedFiles.Count,
+            CurrentFileIds = ownedFiles
+                .Select(file => file.FileId)
+                .Order()
+                .ToArray(),
             CurrentBytes = ownedFiles.Sum(file => file.SizeBytes),
             RankedFileCount = rankedSeason.Files.Count,
             RankedBytes = rankedSeason.Files.Sum(file => file.SizeBytes),
@@ -277,7 +290,7 @@ public sealed class SonarrSeasonManagementService(
         var now = series.Evaluation.EvaluatedUtc;
         var reasons = SeasonVetoes(season, series, now);
 
-        reasons.AddRange(SeasonRaces(season, series.Input, ranked));
+        reasons.AddRange(SeasonRaces(season, series.Input, ranked, request.ConfirmedFileIds));
 
         reasons.AddRange(await QueueVetoesAsync(season, cancellationToken)
             .ConfigureAwait(false));
@@ -306,10 +319,17 @@ public sealed class SonarrSeasonManagementService(
         var inheritedEligibility = SeasonInheritance.Eligibility(series.Evaluation.EligibilityFindings);
         var inheritedProtection = SeasonInheritance.Protection(series.Evaluation.ProtectionFindings);
 
+        // An enabled season watch rule that cannot evaluate means the carried-forward watch data does not satisfy the
+        // current policy (for example a longer lookback window), which never counts as no plays.
+        var watchScoring = evaluation
+            .ScoringFindings
+            .Where(finding => WatchRuleScoringCodes.Contains(finding.Code, StringComparer.Ordinal));
+
         var reasons = evaluation
             .EligibilityFindings
             .Except(inheritedEligibility)
             .Concat(evaluation.ProtectionFindings.Except(inheritedProtection))
+            .Concat(watchScoring)
             .Select(finding => $"{finding.Code}: {finding.Message}")
             .ToList();
 
@@ -326,7 +346,8 @@ public sealed class SonarrSeasonManagementService(
     private static IEnumerable<string> SeasonRaces(
         SeasonScoringInput season,
         SeriesScoringInput series,
-        TvSeasonRankingItem ranked)
+        TvSeasonRankingItem ranked,
+        IReadOnlyList<int> confirmedFileIds)
     {
         var owned = season
             .OwnedFiles
@@ -348,6 +369,11 @@ public sealed class SonarrSeasonManagementService(
         if (!owned.IsSubsetOf(rankedFiles))
             yield return "season-files-changed: Sonarr has files in this season that the ranking did not see; run TV " +
                          "ranking again.";
+
+        // A ranking that completed while the dialog was open can include a file the admin never saw counted.
+        if (!owned.IsSubsetOf(confirmedFileIds))
+            yield return "season-files-changed-since-confirmation: Sonarr has files in this season that the " +
+                         "confirmation did not count; confirm again.";
 
         var rankedEpisodes = ranked
             .Episodes

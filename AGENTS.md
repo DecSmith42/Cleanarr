@@ -288,8 +288,10 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   when `EnableSeasonCandidates` is off, the series TVDb ID or the season changed, or the latest completed run has no
   row for the season (`ranking-missing`); it derives the season input from the revalidated series input (Sonarr is not
   read again), carries the ranked season watch (as of the series row's watch timestamp) and its `watch-*` findings
-  forward, and refuses on the season's own findings from `SeasonEvaluator` (inherited ones excluded), on
-  `season-watch-stale`, on the races in design 06 section 11.9 (`season-already-clean`, `season-files-changed`,
+  forward, and refuses on the season's own findings from `SeasonEvaluator` (inherited ones excluded), on the scoring
+  findings of the enabled season watch rules (carried watch data the current policy cannot use, such as a longer
+  lookback), on `season-watch-stale`, on any owned file not in the request's `ConfirmedFileIds` (the files the dialog
+  counted; `season-files-changed-since-confirmation`), on the races in design 06 section 11.9 (`season-already-clean`, `season-files-changed`,
   `season-episodes-changed`, `season-download-queued`, `season-queue-unavailable`; a current owned set that is a
   subset of the ranked set is allowed), and on Sonarr settings that differ from what the dialog showed
   (`sonarr-settings-changed`) or cannot be read (`sonarr-settings-unavailable`). The identity checks, the policy switch

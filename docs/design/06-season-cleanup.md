@@ -1337,6 +1337,12 @@ As shipped in PR 5 (where the code differs from the sections above):
 - **Season watch.** Season rows store no watch timestamp, so the carried-forward season aggregate is as of the series
   row's `WatchAsOfUtc`, which is the timestamp ranking used. The season row's `watch-*` findings are carried as
   season source findings.
+- **Confirmed files.** The request also carries `ConfirmedFileIds`, the owned files the dialog counted. A current
+  owned file outside that set refuses with `season-files-changed-since-confirmation`, so a TV ranking that completes
+  while the dialog is open cannot add a file the admin never saw counted; a subset is still allowed.
+- **Season watch scoring.** The scoring findings of the enabled season watch rules (plays, viewers, recency) refuse
+  too: they mean the carried-forward aggregate does not satisfy the current policy, for example a lookback window
+  widened since the ranking.
 - **Queue.** Only items for the series count; the rest of section 11.9's rule is unchanged.
 - **Post-check.** `PostCheckNewFileCount` counts unplanned files that Sonarr files under the season (or under no
   season) and whose episodes are all in the season, or that no episode references and Sonarr files under the season.

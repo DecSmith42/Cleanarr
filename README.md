@@ -250,8 +250,8 @@ deletion is not available.
 4. Cleanarr then checks everything again against current data, like a whole-series delete: every series-level check
    (identity, the ranking, eligibility, every series protection, stale watch data, and the live Seerr check when the
    request rule is on), then the season's own checks and protections, including a Season rule for that season and
-   specials protection. It refuses, sending nothing, when Sonarr has files or episodes in the season that the ranking
-   did not see, a download for the season is queued (or the queue cannot be read), the season has no files left, or
+   specials protection. It refuses, sending nothing, when the season's watch data no longer fits the current policy,
+   when Sonarr has files in the season that the dialog did not count, or files or episodes that the ranking did not see, a download for the season is queued (or the queue cannot be read), the season has no files left, or
    Sonarr's recycle-bin or unmonitor setting changed since the dialog opened.
 5. Cleanarr unmonitors the season's episodes first when you chose that, then deletes the season's files one at a time,
    lowest file ID first, with one Sonarr request per file and no automatic retries. Before each file it checks that the

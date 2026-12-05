@@ -44,7 +44,9 @@ public readonly record struct SeasonAttemptKey(int SonarrId, int SeasonNumber);
 
 /// <summary>
 ///     What the admin confirmed in the season delete dialog (design 06 section 10.2). The expected settings are the
-///     values the dialog showed; revalidation refuses when Sonarr reports anything else.
+///     values the dialog showed; revalidation refuses when Sonarr reports anything else. <see cref="ConfirmedFileIds" />
+///     are the owned files the dialog counted; revalidation refuses when the season owns any other file, and allows a
+///     subset (a retry, or files removed since).
 /// </summary>
 public sealed record SeasonDeletionRequest(
     int SonarrId,
@@ -54,7 +56,8 @@ public sealed record SeasonDeletionRequest(
     DeletionTrigger Trigger,
     DeletionMonitoringChoice Monitoring,
     bool ExpectedRecycleBinConfigured,
-    bool ExpectedSonarrAutoUnmonitor
+    bool ExpectedSonarrAutoUnmonitor,
+    IReadOnlyList<int> ConfirmedFileIds
 );
 
 /// <summary>What the season delete dialog shows. No path or title of a file is ever held.</summary>
@@ -73,6 +76,9 @@ public sealed record SeasonDeletionPreflight
 
     /// <summary>The files the season owns now, as Sonarr reports them.</summary>
     public required int CurrentFileCount { get; init; }
+
+    /// <summary>The IDs of the files the season owns now; the request carries them as what was confirmed.</summary>
+    public required IReadOnlyList<int> CurrentFileIds { get; init; }
 
     public required long CurrentBytes { get; init; }
 
