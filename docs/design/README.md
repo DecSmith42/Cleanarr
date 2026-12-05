@@ -1,8 +1,10 @@
 # Roadmap designs
 
-Detailed implementation designs for the items in [`ROADMAP.md`](../../ROADMAP.md). A design that has shipped is kept,
-marked shipped, as an architecture record, and lists where the code differs from it. The others are proposals for the
-owner to accept, change or reject; open decisions are listed at the end of each file.
+Detailed implementation designs for the items in [`ROADMAP.md`](../../ROADMAP.md). Each design started as a proposal for
+the owner to accept, change or reject, with open decisions listed at the end of the file. Shipped designs are kept,
+marked shipped, as architecture records that list where the code differs from them, and closed designs are kept as the
+record of what was considered. Item 5 is closed: references to it in other designs (its rule, migration, status card and
+merge order) are historical and describe nothing that will land.
 
 | Item | Design |
 |---|---|
@@ -10,7 +12,7 @@ owner to accept, change or reject; open decisions are listed at the end of each 
 | 2. TLS reverse proxy | [02-reverse-proxy.md](02-reverse-proxy.md) |
 | 3. Seerr request history | [03-seerr-requests.md](03-seerr-requests.md) |
 | 4. Sonarr import-list protection | [04-import-list-protection.md](04-import-list-protection.md) |
-| 5. TV critic scoring | [05-tv-critic-scoring.md](05-tv-critic-scoring.md) |
+| 5. TV critic scoring (closed, not planned) | [05-tv-critic-scoring.md](05-tv-critic-scoring.md) |
 | 6. Per-season TV cleanup | [06-season-cleanup.md](06-season-cleanup.md) |
 | 7. Multi-volume storage | [07-multi-volume-storage.md](07-multi-volume-storage.md) |
 | 8. Automated cleanup | [08-automated-cleanup.md](08-automated-cleanup.md) |
@@ -50,8 +52,8 @@ Recorded 2026-11-28. These override the matching open decision in each design.
 - **Item 4 import lists:** the owner runs Sonarr v4, so item 4 is closed as not feasible for now. Ship 04 PR 0 (tag
   guidance) and the "closed" README/ROADMAP wording from design 04; revisit when Sonarr v5 is stable. 04 PRs 1-3 are
   dropped from the merged sequence. Interactions that other designs describe for the 04 rule stay dormant.
-- **Item 5 TV critic:** MDBList, gated on the coverage count in 05 PR 0; close the item if coverage misses the
-  threshold.
+- **Item 5 TV critic:** closed (2026-12-05). The owner decided against an MDBList integration and chose not to try
+  OMDb, so 05 PRs 0-3 are dropped and section 3.4 of design 05 applies (docs only).
 - **Item 1 details:** x64 image only; the Compose sample binds to loopback by default; `env_file` only, so 01 PR 5
   (file-based secrets) is dropped; agents may run the `TestDockerImage` smoke test locally, because it uses a synthetic
   test configuration and never live keys.
@@ -172,7 +174,7 @@ and 06 both follow this.
 8. 03 PRs 1-4 (Seerr). Done: 03 PR 1, the `Cleanarr.Seerr` client and `/status` card; 03 PR 2, the domain models, policy fields and persistence; 03 PR 3, gathering, deletion revalidation, the settings toggles and the X3 severity column; 03 PR 4, requester context in ranking details and the docs (ships item 3 stage 1). 04 PRs 1-3 are dropped while item 4 is closed (see Owner decisions); if they return, they run
    in parallel with 03, and the second to merge rebases its TV policy migration and, if the other added it, drops its
    own X3 severity migration. The severity column covers both `RankingRunSourceFailureEntity` and `TvRunFailureEntity`.
-9. 05 PR 0 coverage gate (owner), then 05 PRs 1-3.
+9. Dropped: 05 PRs 0-3. Item 5 is closed (see Owner decisions); the closing docs PR moved it to "Not planned".
 10. 06 PRs 1-5, then optional 6a-c. Done: 06 PR 1, read-only season source data from Sonarr and Tautulli; 06 PR 2,
     preview-only season ranking (season models, watch attribution with the numbering check, policy fields and season
     snapshot tables, and the read-only Seasons table); 06 PR 3, the Season protection kind (series and season vetoes,

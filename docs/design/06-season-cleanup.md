@@ -543,6 +543,9 @@ season and show rating keys are used during the run and are not persisted.
 
 ### 8.4 Merge order with item 5
 
+Historical: item 5 was closed on 2026-12-05 and none of its code will land, so this section no longer constrains any
+season change. It is kept as the record of the original plan.
+
 Item 5 (TV critic scoring) appends `tv-critic-rating` to `SeriesRuleIds.All`, adds policy and snapshot columns, and adds
 the `AddTvCriticRating` migration. That hits the same `Validate` count check (`SeriesPolicy.cs:76`), which item 5 meets
 with read-time normalization, and the same EF model snapshot. Recommendation: item 5 lands first, because the roadmap says
@@ -1408,7 +1411,7 @@ addresses (X8).
 | The audit store fails mid-attempt | Low | Medium | Stop on any step-write failure, so writes never run ahead of the record. |
 | Sonarr API differences between `develop` and the owner's version | Medium | Medium | PR 1 rechecks every fact against the installed version. Simulated-HTTP tests pin the expected shapes. |
 | Season scores are mistaken for series scores | Medium | Low | Separate tables and toggle. They are never sorted together. Labels say "season score". |
-| Merge conflicts with item 5 migrations | High | Low | Merge order in section 8.4. |
+| Merge conflicts with item 5 migrations (historical: item 5 is closed) | High | Low | Merge order in section 8.4. |
 | More Tautulli calls per run | Medium | Low | Off by default. Children calls only for series with history and a possible candidate. |
 
 ## 18. Open decisions for the owner
@@ -1433,7 +1436,7 @@ listed below, so no open decision is removed; the affected decisions (D4, D7, D9
 
 ## 19. Interactions with other roadmap items
 
-- **Item 5, TV critic scoring** (designed in parallel in `docs/design/05-tv-critic-scoring.md`; only its rule-ID,
+- **Item 5, TV critic scoring** (historical: item 5 was closed on 2026-12-05, so nothing below applies; designed in parallel in `docs/design/05-tv-critic-scoring.md`; only its rule-ID,
   normalization, and migration choices were read for this section):
   - Item 5 has no per-season critic scores. A series critic rating could later feed a `tv-season-critic-rating` rule, in
     the separate season list, labelled as series-level like the audience rating.
