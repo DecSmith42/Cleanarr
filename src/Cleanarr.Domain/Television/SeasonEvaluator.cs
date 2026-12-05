@@ -19,6 +19,18 @@ public static class SeasonFindingCodes
     public const string AiringGrace = "season-airing-grace";
     public const string AdditionGrace = "season-addition-grace";
 
+    /// <summary>
+    ///     The highest-numbered regular season (above 0) of the series, counting every Sonarr episode with or without a
+    ///     file. Added only while <see cref="SeasonPolicy.SeasonCandidatesInActiveSeries" /> is on (design 06 D14).
+    /// </summary>
+    public const string Latest = "season-latest";
+
+    /// <summary>
+    ///     An episode of the season has no air date or airs in the future. Added only while
+    ///     <see cref="SeasonPolicy.SeasonCandidatesInActiveSeries" /> is on (design 06 D14).
+    /// </summary>
+    public const string HasUnaired = "season-has-unaired";
+
     /// <summary>A resolved history row has no season or episode index, or names an episode Sonarr lacks.</summary>
     public const string WatchSeasonUnresolved = "watch-season-unresolved";
 
@@ -55,6 +67,39 @@ public static class SeasonInheritance
         SeriesFindingCodes.SeriesHasProtectedSeason,
     ];
 
+    /// <summary>
+    ///     Raw series protection codes also not copied while <see cref="SeasonPolicy.SeasonCandidatesInActiveSeries" />
+    ///     is on (design 06 D14): <see cref="SeasonFindingCodes.AiringGrace" /> and
+    ///     <see cref="SeasonFindingCodes.AdditionGrace" /> replace the two graces, and
+    ///     <see cref="SeasonFindingCodes.Latest" /> and <see cref="SeasonFindingCodes.HasUnaired" /> replace the
+    ///     continuing veto. Explicit protection rules are never on this list.
+    /// </summary>
+    public static IReadOnlyList<string> ActiveSeriesExcludedProtectionCodes { get; } =
+    [
+        SeriesFindingCodes.ContinuingSeries,
+        SeriesFindingCodes.LatestAiringGrace,
+        SeriesFindingCodes.LatestAdditionGrace,
+    ];
+
+    /// <summary>The raw series protection codes a season does not inherit under <paramref name="policy" />.</summary>
+    public static IReadOnlyList<string> ExcludedProtectionCodesFor(SeasonPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+
+        return policy.SeasonCandidatesInActiveSeries
+            ? [.. ExcludedProtectionCodes, .. ActiveSeriesExcludedProtectionCodes]
+            : ExcludedProtectionCodes;
+    }
+
+    /// <summary>
+    ///     Whether a season inherits the raw series finding <paramref name="code" /> under <paramref name="policy" />,
+    ///     as an eligibility or a protection finding. Season revalidation refuses on every series finding for which this
+    ///     is true.
+    /// </summary>
+    public static bool Inherits(string code, SeasonPolicy policy) =>
+        !ExcludedEligibilityCodes.Contains(code, StringComparer.Ordinal) &&
+        !ExcludedProtectionCodesFor(policy).Contains(code, StringComparer.Ordinal);
+
     /// <summary>The series eligibility findings a season inherits, unprefixed.</summary>
     public static IReadOnlyList<SeriesFinding> Eligibility(IEnumerable<SeriesFinding> series) =>
         series
@@ -65,14 +110,18 @@ public static class SeasonInheritance
     ///     The series protection findings a season inherits, prefixed <c>series-</c> after the exclusions are removed by
     ///     their raw codes.
     /// </summary>
-    public static IReadOnlyList<SeriesFinding> Protection(IEnumerable<SeriesFinding> series) =>
-        series
-            .Where(f => !ExcludedProtectionCodes.Contains(f.Code, StringComparer.Ordinal))
+    public static IReadOnlyList<SeriesFinding> Protection(IEnumerable<SeriesFinding> series, SeasonPolicy policy)
+    {
+        var excluded = ExcludedProtectionCodesFor(policy);
+
+        return series
+            .Where(f => !excluded.Contains(f.Code, StringComparer.Ordinal))
             .Select(f => f with
             {
                 Code = SeasonFindingCodes.SeriesProtectionPrefix + f.Code,
             })
             .ToArray();
+    }
 }
 
 public sealed class SeasonEligibilityEvaluator
@@ -150,7 +199,7 @@ public sealed class SeasonProtectionEvaluator
         ArgumentNullException.ThrowIfNull(rules);
 
         var findings = SeasonInheritance
-            .Protection(series.ProtectionFindings)
+            .Protection(series.ProtectionFindings, policy.Season)
             .ToList();
 
         findings.AddRange(rules
@@ -167,6 +216,26 @@ public sealed class SeasonProtectionEvaluator
         if (input.EffectiveAddedUtc is { } added && now - added < policy.RecentlyAddedGracePeriod)
             findings.Add(new(SeasonFindingCodes.AdditionGrace,
                 "A recent series or season-file addition protects this season."));
+
+        if (policy.Season.SeasonCandidatesInActiveSeries)
+        {
+            // Every Sonarr episode counts, with or without a file, so an announced next season moves this protection
+            // onto it; the season before it is then covered only by the season graces.
+            var latest = input
+                .Series
+                .Episodes
+                .Where(e => e.SeasonNumber > 0)
+                .Select(e => (int?)e.SeasonNumber)
+                .Max();
+
+            if (input.Key.SeasonNumber > 0 && latest is { } highest && input.Key.SeasonNumber >= highest)
+                findings.Add(new(SeasonFindingCodes.Latest,
+                    "The latest regular season of the series is protected while active-series season candidates are on."));
+
+            if (input.Episodes.Any(e => e.AirDateUtc is null || e.AirDateUtc > now))
+                findings.Add(new(SeasonFindingCodes.HasUnaired,
+                    "An unaired or undated episode protects this season while active-series season candidates are on."));
+        }
 
         return findings
             .Distinct()

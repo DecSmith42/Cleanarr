@@ -199,6 +199,19 @@
                         them unprotected lets season 0 rank as a season candidate.
                     </MudAlert>
                 }
+                <MudSwitch T="bool" @bind-Value="_model.SeasonCandidatesInActiveSeries" Color="Color.Primary"
+                           Label="Allow season candidates in continuing or recently aired series"
+                           data-testid="tv-season-active-series-switch"/>
+                @if (_model.SeasonCandidatesInActiveSeries)
+                {
+                    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="my-2"
+                              data-testid="tv-season-active-series-note">
+                        For seasons only, the continuing-series protection and the series-wide airing and addition
+                        grace periods no longer apply. Each season instead has its own airing and addition grace
+                        periods, the latest regular season is always protected, and so is any season with an unaired
+                        or undated episode. Whole series and every protection rule are unaffected.
+                    </MudAlert>
+                }
                 <MudTable Items="_model.SeasonRules" Hover="true" Dense="true" aria-label="TV season scoring rules"
                           Class="mt-2" data-testid="tv-season-rules-table">
                     <HeaderContent>
@@ -423,6 +436,7 @@
                 .ToList(),
             EnableSeasonCandidates = policy.Season.EnableSeasonCandidates,
             ProtectSpecialsFromSeasonCleanup = policy.Season.ProtectSpecialsFromSeasonCleanup,
+            SeasonCandidatesInActiveSeries = policy.Season.SeasonCandidatesInActiveSeries,
             SeasonEpisodePlaysCap = policy.Season.SeasonEpisodePlaysNormalizationCap,
             SeasonDistinctViewersCap = policy.Season.SeasonDistinctViewersNormalizationCap,
             SeasonStorageCapGib = policy.Season.SeasonStorageImpactNormalizationCapBytes / BytesPerGib,
@@ -487,6 +501,7 @@
                 {
                     EnableSeasonCandidates = _model.EnableSeasonCandidates,
                     ProtectSpecialsFromSeasonCleanup = _model.ProtectSpecialsFromSeasonCleanup,
+                    SeasonCandidatesInActiveSeries = _model.SeasonCandidatesInActiveSeries,
                     SeasonEpisodePlaysNormalizationCap = _model.SeasonEpisodePlaysCap,
                     SeasonDistinctViewersNormalizationCap = _model.SeasonDistinctViewersCap,
                     SeasonStorageImpactNormalizationCapBytes = ToBytes(_model.SeasonStorageCapGib),
@@ -662,6 +677,8 @@
         public bool EnableSeasonCandidates { get; set; }
 
         public bool ProtectSpecialsFromSeasonCleanup { get; set; } = true;
+
+        public bool SeasonCandidatesInActiveSeries { get; set; }
 
         public int SeasonEpisodePlaysCap { get; set; }
 

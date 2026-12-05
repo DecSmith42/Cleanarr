@@ -31,6 +31,14 @@ public sealed record SeasonPolicy
     /// <summary>Whether specials (season 0) are protected from season cleanup. On by default (design 06 D3).</summary>
     public bool ProtectSpecialsFromSeasonCleanup { get; init; } = true;
 
+    /// <summary>
+    ///     Whether seasons of continuing or recently aired series can be candidates (design 06 D14). Off by default. When
+    ///     on, seasons do not inherit <c>continuing-series</c>, <c>latest-airing-grace</c> or
+    ///     <c>latest-addition-grace</c>; the season graces replace the two graces, and <c>season-latest</c> and
+    ///     <c>season-has-unaired</c> replace the continuing veto. Whole-series ranking and deletion never read it.
+    /// </summary>
+    public bool SeasonCandidatesInActiveSeries { get; init; }
+
     public int SeasonEpisodePlaysNormalizationCap { get; init; } = 10;
 
     public int SeasonDistinctViewersNormalizationCap { get; init; } = 5;

@@ -89,6 +89,7 @@ public sealed class TvPolicyRepository(IDbContextFactory<CleanarrDbContext> fact
                 .ToList(),
             EnableSeasonCandidates = policy.Season.EnableSeasonCandidates,
             ProtectSpecialsFromSeasonCleanup = policy.Season.ProtectSpecialsFromSeasonCleanup,
+            SeasonCandidatesInActiveSeries = policy.Season.SeasonCandidatesInActiveSeries,
             SeasonEpisodePlaysNormalizationCap = policy.Season.SeasonEpisodePlaysNormalizationCap,
             SeasonDistinctViewersNormalizationCap = policy.Season.SeasonDistinctViewersNormalizationCap,
             SeasonStorageImpactNormalizationCapBytes = policy.Season.SeasonStorageImpactNormalizationCapBytes,
@@ -145,6 +146,7 @@ public sealed class TvPolicyRepository(IDbContextFactory<CleanarrDbContext> fact
             {
                 EnableSeasonCandidates = entity.EnableSeasonCandidates,
                 ProtectSpecialsFromSeasonCleanup = entity.ProtectSpecialsFromSeasonCleanup,
+                SeasonCandidatesInActiveSeries = entity.SeasonCandidatesInActiveSeries,
                 SeasonEpisodePlaysNormalizationCap = entity.SeasonEpisodePlaysNormalizationCap,
                 SeasonDistinctViewersNormalizationCap = entity.SeasonDistinctViewersNormalizationCap,
                 SeasonStorageImpactNormalizationCapBytes = entity.SeasonStorageImpactNormalizationCapBytes,

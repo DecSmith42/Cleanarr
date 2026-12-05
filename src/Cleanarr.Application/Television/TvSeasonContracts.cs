@@ -13,6 +13,12 @@ public sealed record TvSeasonPolicySettings
 
     public bool ProtectSpecialsFromSeasonCleanup { get; init; } = true;
 
+    /// <summary>
+    ///     Whether seasons of continuing or recently aired series can be candidates (design 06 D14). Off by default, and
+    ///     a version stored before the setting existed reads off.
+    /// </summary>
+    public bool SeasonCandidatesInActiveSeries { get; init; }
+
     public int SeasonEpisodePlaysNormalizationCap { get; init; } = 10;
 
     public int SeasonDistinctViewersNormalizationCap { get; init; } = 5;

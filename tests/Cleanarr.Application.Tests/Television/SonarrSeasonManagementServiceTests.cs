@@ -17,7 +17,7 @@ namespace Cleanarr.Application.Tests.Television;
 ///     is series 7 (TVDb 101, TMDb 201) with season 1 owning files 10, 11 and 12 (file 12 holds two episodes) and one
 ///     episode with no file, and season 2 owning files 20 and 21.
 /// </summary>
-public sealed class SonarrSeasonManagementServiceTests
+public sealed partial class SonarrSeasonManagementServiceTests
 {
     private static DateTimeOffset Now => TvTestData.Now;
 

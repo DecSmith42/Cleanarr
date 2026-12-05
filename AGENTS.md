@@ -18,7 +18,8 @@ TV runs can also rank every season of every series for review (design 06 PR 2), 
 as an alternative to the whole-series preview (design 06 PR 3). The season preview is preview only. Season protection
 rules protect one season and block whole-series deletion of its series. A season's files can be deleted from its row in
 the series details, one season at a time, after explicit confirmation in a dialog (design 06 PR 5), through Sonarr's
-file-level writes and the stepped audit model. Bulk season deletion, per-episode deletion, Sonarr import-list protection, the Seerr requester watch signal, clearing Seerr records after a deletion, and automated cleanup
+file-level writes and the stepped audit model. A TV policy setting, off by default, lets seasons of continuing or
+recently aired series be candidates (design 06 PR 6b). Bulk season deletion, per-episode deletion, Sonarr import-list protection, the Seerr requester watch signal, clearing Seerr records after a deletion, and automated cleanup
 execution are not implemented. Automated cleanup is dry-run only (design 08 PR 3): each library's versioned automation
 policy is Off or DryRun, and a dry-run records what automation would delete within its limits and sends nothing.
 Storage can be measured on one path per library or, in volume mode (design 07), on several configured volumes, with
@@ -305,7 +306,8 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   writes. Its revalidation delegate takes `RevalidationStartedUtc` from the clock first, refuses a request without a
   series TVDb ID or with a negative season number as identity changed, then calls
   `ISeriesDeletionRevalidator.RevalidateForSeasonAsync`: the same body as whole-series revalidation, refusing on every
-  series finding except the raw codes in `SeasonInheritance`, and returning the revalidated series input, its
+  series finding except the raw codes `SeasonInheritance.Inherits` excludes under the policy that revalidation loaded
+  (so the D14 exclusions apply only while that policy has the mode on), and returning the revalidated series input, its
   evaluation, and the policy and rules it loaded. The service has no series-level check of its own. On top it refuses
   when `EnableSeasonCandidates` is off, the series TVDb ID or the season changed, or the latest completed run has no
   row for the season (`ranking-missing`); it derives the season input from the revalidated series input (Sonarr is not
@@ -737,6 +739,16 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   replaced by a `season-` finding, and `series-has-protected-season`, replaced by the season's own exact Season-rule
   match, `protected-season`). A new series finding reaches seasons with no change; add one to the exclusion lists only deliberately, with
   its season replacement. Series codes are constants in `SeriesFindingCodes`, which the inheritance theory enumerates.
+- Active-series season candidates (design 06 D14, PR 6b): while the TV policy's `SeasonCandidatesInActiveSeries` is on
+  (off by default; a version stored before it existed reads off, with nothing written back), seasons also do not inherit
+  `continuing-series`, `latest-airing-grace` or `latest-addition-grace`
+  (`SeasonInheritance.ActiveSeriesExcludedProtectionCodes`). The season graces (`season-airing-grace`,
+  `season-addition-grace`, evaluated in every mode) replace the two graces, and two season vetoes replace the continuing
+  veto: `season-latest` on the highest-numbered regular season, counting every Sonarr episode with or without a file,
+  whatever the lifecycle; and `season-has-unaired` on any season with an undated or future episode. Explicit rules,
+  Seerr findings and every other series finding are still inherited, and whole-series ranking and deletion never read
+  the setting. `SeasonInheritance.ExcludedProtectionCodesFor` and `Inherits` are the one statement of the exclusions,
+  used by `SeasonProtectionEvaluator`, the shared revalidator's season entry point and the season service.
 - Season watch activity is attributed by Tautulli's season and episode numbers only after `TvSeasonWatchAttribution`
   proves Plex numbers the show as Sonarr does: every Plex episode of each resolved show key exists in Sonarr, and every
   Sonarr episode with a file is in Plex. A row without indexes, or naming an episode Sonarr lacks, gives
@@ -753,7 +765,8 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
 - Uncorrelated Tautulli movie history (no rating key, or an unresolved/ambiguous rating key) is reported by
   `TautulliWatchAggregator` as `UnresolvedHistory`. `RankingInputGatherer` leaves watch data unavailable (null, with a
   null Tautulli source timestamp) for every movie it could belong to, never zero plays.
-- TV continuing protection defaults on. TV release grace uses latest aired episode; added grace and added-age scoring
+- TV continuing protection defaults on, and reaches every season unless active-series season candidates are on. TV
+  release grace uses latest aired episode; added grace and added-age scoring
   use the later of series-added and latest file-added time. Unknown required dates/status remain blockers.
 - Aggregate ungrouped Tautulli episode history by resolved show identity, deduplicating history row IDs and viewers.
   Page by the filtered result count. Missing/unresolved/truncated history is not zero plays; zero means no plays in the

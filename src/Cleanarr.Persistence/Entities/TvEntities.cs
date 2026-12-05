@@ -48,6 +48,12 @@ public sealed class TvPolicyEntity
     /// </summary>
     public bool ProtectSpecialsFromSeasonCleanup { get; set; } = true;
 
+    /// <summary>
+    ///     Whether seasons of continuing or recently aired series can be candidates (design 06 D14). Rows stored before
+    ///     the setting existed read false.
+    /// </summary>
+    public bool SeasonCandidatesInActiveSeries { get; set; }
+
     public int SeasonEpisodePlaysNormalizationCap { get; set; } = 10;
 
     public int SeasonDistinctViewersNormalizationCap { get; set; } = 5;

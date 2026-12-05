@@ -317,7 +317,7 @@ public sealed class SonarrSeasonManagementService(
         var evaluation = new SeasonEvaluator().Evaluate(season, series.Evaluation, series.Policy, series.Rules, now);
 
         var inheritedEligibility = SeasonInheritance.Eligibility(series.Evaluation.EligibilityFindings);
-        var inheritedProtection = SeasonInheritance.Protection(series.Evaluation.ProtectionFindings);
+        var inheritedProtection = SeasonInheritance.Protection(series.Evaluation.ProtectionFindings, series.Policy.Season);
 
         // An enabled season watch rule that cannot evaluate means the carried-forward watch data does not satisfy the
         // current policy (for example a longer lookback window), which never counts as no plays.
