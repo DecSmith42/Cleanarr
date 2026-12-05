@@ -89,6 +89,73 @@ public sealed class AutomationDryRunSafetyTests
     }
 
     [Fact]
+    public async Task MovieExecute_PassingRevalidation_SendsOneDeleteThroughTheManagementService()
+    {
+        var harness = new MovieHarness();
+
+        harness.Policies.Current = harness.Policies.Current with
+        {
+            Mode = AutomationMode.Execute,
+        };
+
+        var outcome = await harness.RunAsync(AutomationRunTrigger.Scheduled, execute: true);
+
+        // The fixed measurement never shows the space, so the run latches after its one deletion.
+        Assert.Equal(AutomationStopReason.SpaceNotReclaimed, outcome.StopReason);
+        Assert.Equal(1, harness.Radarr.DeleteCalls);
+
+        var entry = Assert.Single(harness.Audits.Entries);
+        Assert.Equal(DeletionAuditOutcome.Deleted, entry.Outcome);
+        Assert.Equal(DeletionTrigger.Automated, entry.Trigger);
+        Assert.Equal(outcome.RunId, entry.AutomationRunId);
+        Assert.Equal(harness.Policies.Current.Version, entry.AutomationPolicyVersion);
+        Assert.NotNull(entry.Ranking);
+        Assert.NotNull(entry.RevalidationPolicyVersion);
+        Assert.Equal("Synthetic movie (ranked)", entry.Title);
+    }
+
+    /// <summary>
+    ///     The same veto through the manual path, an execute run and a dry-run gives the same refusal reasons, because
+    ///     every path runs the one shared revalidator.
+    /// </summary>
+    [Fact]
+    public async Task OneVeto_GivesTheSameReasonsOnTheManualAutomatedAndDryRunPaths()
+    {
+        var harness = new MovieHarness();
+
+        harness.Rules.Add(new()
+        {
+            Id = Guid.NewGuid(),
+            Reason = ProtectionReason.AllowlistedMovie,
+            ExternalId = "603",
+            DisplayLabel = "Synthetic protection",
+            IsActive = true,
+            CreatedUtc = Now,
+            UpdatedUtc = Now,
+        });
+
+        var manual = await Assert.ThrowsAsync<DeletionRefusedException>(() => harness
+            .CreateManagementService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow));
+
+        var dryRun = await harness.RunAsync();
+        var dryRunReasons = Assert.Single(harness.Runs.Items(dryRun.RunId!.Value)).Reasons;
+
+        harness.Policies.Current = harness.Policies.Current with
+        {
+            Mode = AutomationMode.Execute,
+        };
+
+        var execute = await harness.RunAsync(AutomationRunTrigger.Scheduled, execute: true);
+        var automated = harness.Audits.Entries.Single(entry => entry.AutomationRunId == execute.RunId);
+
+        Assert.NotEmpty(manual.Reasons);
+        Assert.Equal(manual.Reasons, dryRunReasons);
+        Assert.Equal(manual.Reasons, automated.RefusalReasons);
+        Assert.Equal(0, harness.Radarr.DeleteCalls);
+    }
+
+    [Fact]
     public async Task MovieDryRun_ChangedIdentity_IsWouldBeIdentityChanged()
     {
         var harness = new MovieHarness();
@@ -457,7 +524,14 @@ public sealed class AutomationDryRunSafetyTests
                     new FrozenClock(Now),
                     NullLogger<DeletionAuditor>.Instance));
 
-        public Task<AutomationRunOutcome> RunAsync(AutomationRunTrigger trigger = AutomationRunTrigger.ManualDryRun)
+        /// <summary>
+        ///     Runs movie automation. With <paramref name="execute" /> the master switch is on and the executor is the real
+        ///     one over <see cref="CreateManagementService" />, so an execute run goes through the real management service,
+        ///     revalidator and auditor; otherwise the executor throws if called.
+        /// </summary>
+        public Task<AutomationRunOutcome> RunAsync(
+            AutomationRunTrigger trigger = AutomationRunTrigger.ManualDryRun,
+            bool execute = false)
         {
             var source = new MovieAutomationSource(Policies,
                 Scoring,
@@ -472,17 +546,24 @@ public sealed class AutomationDryRunSafetyTests
                 Recommendations,
                 CreateRevalidator());
 
+            IAutomationExecutor executor = execute
+                ? new MovieAutomationExecutor(CreateManagementService())
+                : new ThrowingExecutor(source.Library);
+
             return new AutomationRunner([source],
-                    [new ThrowingExecutor(source.Library)],
+                    [executor],
                     Runs,
                     new MemoryAutomationControlStore(),
                     new AutomationRunControl(),
                     Audits,
                     new StoreDeletionReviewService(Audits, new LiveDeletionAttempts()),
-                    new FixedMasterSwitch(false),
+                    new FixedMasterSwitch(execute),
                     new FixedVolumeModeIndicator(false),
                     new FrozenClock(Now),
                     NullLogger<AutomationRunner>.Instance)
+                {
+                    Delay = (_, _) => Task.CompletedTask,
+                }
                 .RunAsync(AutomationLibrary.Movies, trigger, Now.AddHours(-1), CancellationToken.None);
         }
     }
