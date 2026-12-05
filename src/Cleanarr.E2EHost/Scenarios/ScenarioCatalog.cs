@@ -387,13 +387,15 @@ internal static class ScenarioCatalog
                 new FakeTautulliClient(SyntheticServices.HealthyTautulliInfo(), history, metadataByRatingKey),
             TmdbClient = new FakeTmdbClient(credits, details),
             // Fresh at the frozen scenario instant and well below the buffer, so the preview recommends every
-            // rankable movie and agrees with the dry-run's own reading of the same provider.
+            // rankable movie and agrees with the dry-run's own reading of the same provider. Free space rises by the size
+            // of each movie the fake Radarr deletes, at once, so an execute run sees its space reclaimed without waiting.
             StorageMeasurementProvider = new FakeStorageMeasurementProvider(new()
-            {
-                FreeBytes = 100_000_000_000,
-                TotalBytes = 4_000_000_000_000,
-                AsOfUtc = utcNow,
-            }),
+                {
+                    FreeBytes = 100_000_000_000,
+                    TotalBytes = 4_000_000_000_000,
+                    AsOfUtc = utcNow,
+                },
+                reclaimedBytes: () => radarr.DeletedBytes),
             SeedAsync = async (services, cancellationToken) =>
             {
                 await ScenarioSeeder

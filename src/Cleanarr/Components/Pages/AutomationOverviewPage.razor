@@ -16,9 +16,10 @@
         <div>
             <MudText Typo="Typo.h3" GutterBottom="true">Automation</MudText>
             <MudText Color="Color.Secondary">
-                Automated cleanup works through the storage preview within each library's limits. In this version it
-                runs as a dry run only: a run revalidates each planned item and records what it would delete, and
-                nothing is ever deleted.
+                Automated cleanup works through the storage preview within each library's limits. A dry run
+                revalidates each planned item and records what it would delete, and deletes nothing. A library in
+                Execute mode deletes those items through Radarr or Sonarr, only in scheduled runs after a clean
+                scheduled ranking, and only while the Automation:AllowExecution setting is on.
             </MudText>
         </div>
         <MudStack Row="true" Spacing="2" Class="flex-wrap">
@@ -149,9 +150,11 @@
                                       Class="mt-3"
                                       data-testid="automation-approval-warning">
                                 This policy was approved against ranking policy v@(policy.ApprovedRankingPolicyVersion),
-                                but the current ranking policy is v@(library.CurrentRankingPolicyVersion). Dry-runs still
-                                run and carry a warning. Save the automation settings again to approve the current
-                                ranking policy.
+                                but the current ranking policy is v@(library.CurrentRankingPolicyVersion).
+                                @(policy.Mode == AutomationMode.Execute
+                                    ? "Scheduled execute runs are skipped until it is approved."
+                                    : "Dry-runs still run and carry a warning.")
+                                Save the automation settings again to approve the current ranking policy.
                             </MudAlert>
                         }
 
@@ -160,6 +163,15 @@
                             <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mt-2"
                                       data-testid="automation-blocker">
                                 All automation is paused.
+                            </MudAlert>
+                        }
+                        @if (policy.Mode == AutomationMode.Execute && !_overview.AllowExecution)
+                        {
+                            <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mt-2"
+                                      data-testid="automation-master-switch-off">
+                                This library is set to Execute, but execution is disabled by the
+                                Automation:AllowExecution setting, so its scheduled runs are recorded as skipped and
+                                nothing is deleted. Changing the setting needs a restart.
                             </MudAlert>
                         }
                         @if (_overview.VolumeModeConfigured)
@@ -189,6 +201,41 @@
                             <MudAlert Severity="Severity.Normal" Variant="Variant.Text" Dense="true" Class="mt-2"
                                       data-testid="automation-blocker">
                                 Could not check for deletion attempts that need review.
+                            </MudAlert>
+                        }
+                        @if (library.LatchedRuns is { } latchedRuns)
+                        {
+                            @foreach (var latched in latchedRuns)
+                            {
+                                <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true" Class="mt-2"
+                                          data-testid="automation-latched-run" data-run-id="@latched.Id">
+                                    <div>
+                                        @AutomationDisplay.LatchedSummary(latched)
+                                        Execution of @AutomationDisplay.LibraryInSentence(library.Library) is blocked
+                                        until it is acknowledged.
+                                        <MudLink Href="@AutomationDisplay.RunHref(latched.Id)"
+                                                 Typo="Typo.body2"
+                                                 Class="ml-1"
+                                                 Underline="Underline.Always">
+                                            View the run
+                                        </MudLink>
+                                    </div>
+                                    <MudButton Variant="Variant.Outlined"
+                                               Size="Size.Small"
+                                               Color="Color.Error"
+                                               Class="mt-2"
+                                               Disabled="@(_acknowledging is not null)"
+                                               OnClick="@(() => AcknowledgeAsync(latched))">
+                                        Acknowledge
+                                    </MudButton>
+                                </MudAlert>
+                            }
+                        }
+                        else
+                        {
+                            <MudAlert Severity="Severity.Normal" Variant="Variant.Text" Dense="true" Class="mt-2"
+                                      data-testid="automation-blocker">
+                                Could not check for execute runs that must be acknowledged.
                             </MudAlert>
                         }
                         @if (library.FirstCandidateRefusedRuns > 0)
@@ -338,6 +385,7 @@
     private AutomationOverview? _overview;
     private AutomationLibraryNotice? _notice;
     private AutomationLibrary? _triggering;
+    private Guid? _acknowledging;
     private bool _loading = true;
     private bool _switching;
     private bool _hideSkipped = true;
@@ -490,7 +538,8 @@
         {
             var result = await DialogService.ShowMessageBoxAsync("Resume automation?",
                 "Scheduled automation runs start again after each clean scheduled ranking, within each library's " +
-                "policy. In this version every run is a dry run and deletes nothing.",
+                "policy. A library in Execute mode may then delete recommended items within its limits, while the " +
+                "Automation:AllowExecution setting is on.",
                 "Resume",
                 cancelText: "Cancel",
                 options: new()
@@ -541,6 +590,75 @@
         }
 
         await RefreshAllAsync();
+    }
+
+    /// <summary>
+    ///     Acknowledges a latched, interrupted, failed or left-Running execute run after a confirmation that names its
+    ///     stop and what to check. It retries nothing; it only lets the library's next scheduled run go ahead.
+    /// </summary>
+    private async Task AcknowledgeAsync(AutomationRunRecord run)
+    {
+        if (_acknowledging is not null)
+            return;
+
+        _acknowledging = run.Id;
+
+        try
+        {
+            if (!await ConfirmAcknowledgeAsync(run))
+                return;
+
+            try
+            {
+                await SettingsService.AcknowledgeRunAsync(run.Id, _lifetime.Token);
+                Snackbar.Add("The run is acknowledged.", Severity.Success);
+            }
+            catch (AutomationSettingsException ex)
+            {
+                // Fixed text, written for this page.
+                Snackbar.Add(ex.Message, Severity.Warning);
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning("An automation run could not be acknowledged ({ExceptionType}).", ex.GetType().Name);
+                Snackbar.Add("Unable to acknowledge the run. It still blocks execution.", Severity.Error);
+            }
+        }
+        finally
+        {
+            _acknowledging = null;
+        }
+
+        await RefreshAllAsync();
+    }
+
+    // A dialog that cannot be shown or answered is not a confirmation.
+    private async Task<bool> ConfirmAcknowledgeAsync(AutomationRunRecord run)
+    {
+        try
+        {
+            var result = await DialogService.ShowMessageBoxAsync("Acknowledge this run?",
+                AutomationDisplay.AcknowledgeGuidance(run),
+                "Acknowledge",
+                cancelText: "Cancel",
+                options: new()
+                {
+                    CloseOnEscapeKey = true,
+                    MaxWidth = MaxWidth.Small,
+                    FullWidth = true,
+                });
+
+            return result == true;
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException or
+                                       InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     private async Task RefreshAllAsync()

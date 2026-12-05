@@ -1,6 +1,7 @@
 # Design: Automated cleanup execution
 
-Status: PRs 1, 2 and 3 shipped (automation is dry-run only); PR 4 is not implemented. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 8,
+Status: shipped. PRs 1 to 4 are implemented; PR 5 (notifications) is not planned. Each PR in section 17 lists where the
+code differs from this design. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 8,
 "Automated cleanup execution". It is the last and highest-risk roadmap item: it lets Cleanarr send Radarr and Sonarr
 DELETE requests without an admin confirming each one.
 
@@ -1365,6 +1366,40 @@ As planned:
 **Owner gate before PR 4:** run dry-runs on the real library for an agreed period, and review them on `/automation`.
 
 ### PR 4: Execution behind the policy and the master switch
+
+**Shipped.** As built:
+
+- The runner never takes a management service. It calls an internal `IAutomationExecutor` per library
+  (`MovieAutomationExecutor`, `TvAutomationExecutor`), which calls the management service's internal automated entry
+  point, so the dry-run safety test now states the invariant as "the runner reaches a delete only through its executors,
+  and a dry-run never calls one" (the dry-run tests run with executors that throw). The management services are
+  registered as their concrete types too, for the executors.
+- `AutomationRunLease` takes the item as `CheckItemAsync(item)`, which makes it the lease's current item, and
+  `EnsureActiveAsync` refuses an attempt on any other target. A gate pass counts toward the limits and clears the current
+  item, so a second gate call for the same item is refused. A check that cannot read its data is a run-scope refusal
+  with no stop reason, which fails the run (and so latches it, D17), in both slots. Every read uses no cancellation
+  token; persisted state (pause, policy version and mode, ranking pins) labels a stop before the in-process reason.
+- `DeletionAuditor.ExecuteAutomatedAsync` shares `ExecuteLockedAsync` with the manual path: it passes the lease as the
+  gate and `CancellationToken.None` as the token for the pending write, the DELETE and the failure category after the
+  gate. The manual path passes its caller's token in both places, as before. Busy (a lock timeout) is inside the
+  returned result too.
+- Before the first deletion, the run compares each re-measurement with its own single-path reading from step 6, not
+  the higher of that and the preview's, so the comparison is between readings of one provider; after that, with the
+  previous re-measurement. A stop request during a settle wait still records the item `Deleted` with its audit ID and
+  the last reading, then stops with the persisted cause. An execute run stores a final measurement in `EndFreeBytes`.
+- An attempt cancelled during the lock wait or revalidation is recorded as an item `Failed`, linked to its
+  `Failed(Cancelled)` audit entry, and the run stops with the persisted cause.
+- O3 is implemented as the owner decisions accepted it: `IAutomationSettingsService` refuses Execute unless a dry-run of
+  that library that ran its plan (`Completed` or `Stopped`) and started within the last 7 days was acknowledged and has
+  the same item limit, byte limit and target. The minimum gap is not compared, because runs do not copy it.
+  `AcknowledgeRunAsync` acknowledges such a dry-run, or an execute run that latches (D17), never the run in progress.
+- `IAutomationMasterSwitch` is implemented by `ConfiguredAutomationMasterSwitch` in `src/Cleanarr/Services`
+  (`CleanarrAutomationConfiguration`): unset or blank is off, `true` or `false` in any case is read, anything else
+  stops startup naming the key. `RankingScheduler` takes it and logs the pinned state when it starts.
+- `RankingScheduler.RunScheduledCycleForTestsAsync` (internal, visible to the E2E and E2E host test projects) runs one
+  scheduled cycle on demand, because execute runs start only from a scheduled cycle and the browser tests' host has
+  no scheduled ticks. No page can reach it. `E2EHostOptions.AllowAutomationExecution` sets the host's switch.
+- Item 4 is closed, so the coverage expectation (section 7.5) stays dormant on the execute path as on the dry-run.
 
 Lands last (`README.md` merged sequence step 13). Preconditions:
 

@@ -18,10 +18,26 @@
         finishes.
     </MudAlert>
 }
+@if (Library is not null && _executePolicy is { } executePolicy)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" data-testid="automation-execute-notice">
+        Automation may delete recommended items, up to @AutomationDisplay.Plural(executePolicy.Limits.MaxItemsPerRun, "item")
+        and @AutomationDisplay.Bytes(executePolicy.Limits.MaxBytesPerRun) per run, in scheduled runs after a clean
+        scheduled ranking.
+        @if (!_allowExecution)
+        {
+            <span data-testid="automation-execute-disabled">
+                Execution is disabled by the Automation:AllowExecution setting, so nothing is deleted until it is
+                turned on.
+            </span>
+        }
+        <MudLink Href="/automation" Typo="Typo.body2" Class="ml-1" Underline="Underline.Always">Automation</MudLink>
+    </MudAlert>
+}
 @if (Library is not null && _lastDryRunId is { } lastDryRunId)
 {
     <MudAlert Severity="Severity.Normal" Variant="Variant.Text" Dense="true" data-testid="automation-last-dry-run">
-        Automation runs as a dry run only: it records what it would delete and deletes nothing.
+        An automation dry-run records what automation would delete and deletes nothing.
         <MudLink Href="@AutomationDisplay.RunHref(lastDryRunId)"
                  Typo="Typo.body2"
                  Class="ml-1"
@@ -37,12 +53,15 @@
     private bool _paused;
     private AutomationLibrary? _activeLibrary;
     private Guid? _lastDryRunId;
+    private AutomationPolicySettings? _executePolicy;
+    private bool _allowExecution;
     private int _version;
     private bool _disposed;
     private bool _subscribed;
 
     /// <summary>
-    ///     The library whose last dry-run is linked. Without one, only the pause warning and the running notice show.
+    ///     The library whose last dry-run is linked and whose Execute policy is described. Without one, only the pause
+    ///     warning and the running notice show.
     /// </summary>
     [Parameter]
     public AutomationLibrary? Library { get; set; }
@@ -79,6 +98,8 @@
         bool paused;
         AutomationLibrary? active;
         Guid? lastDryRunId = null;
+        AutomationPolicySettings? executePolicy = null;
+        var allowExecution = false;
 
         try
         {
@@ -89,7 +110,13 @@
             paused = notice.Paused;
 
             if (Library is not null)
+            {
                 lastDryRunId = notice.LastDryRunId;
+                allowExecution = notice.AllowExecution;
+
+                if (notice.Mode == AutomationMode.Execute)
+                    executePolicy = notice.Policy;
+            }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -109,6 +136,8 @@
         _paused = paused;
         _activeLibrary = active;
         _lastDryRunId = lastDryRunId;
+        _executePolicy = executePolicy;
+        _allowExecution = allowExecution;
 
         try
         {

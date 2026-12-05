@@ -1,5 +1,6 @@
 @implements IDisposable
 @inject IAutomationSettingsService SettingsService
+@inject IDialogService DialogService
 @inject ISnackbar Snackbar
 @inject ILogger<AutomationSettingsPanel> Logger
 
@@ -10,8 +11,9 @@
                          LinkText="Automation"
                          LinkIcon="@Icons.Material.Filled.AutoMode">
         Set how automation treats @LibraryInSentence. Saving always creates a new immutable version, so past runs
-        stay traceable to the policy they used. In this version a run is a dry run: it records what it would delete
-        and deletes nothing.
+        stay traceable to the policy they used. A dry run records what it would delete and deletes nothing. Execute
+        deletes recommended items through Radarr or Sonarr within these limits, only in scheduled runs, and only while
+        the Automation:AllowExecution setting is on.
     </SettingsPanelHeader>
 
     @if (_loading)
@@ -25,6 +27,8 @@
 
     @if (_view is { } view)
     {
+        var executeBlocked = ExecuteBlockedReason(view);
+
         <MudPaper Class="pa-4">
             <div class="d-flex justify-space-between align-center flex-wrap gap-2">
                 <MudText Typo="Typo.h5">Policy</MudText>
@@ -63,7 +67,11 @@
                                data-testid="automation-mode-select">
                         @foreach (var mode in view.AvailableModes)
                         {
-                            <MudSelectItem T="AutomationMode" Value="@mode">@AutomationDisplay.Mode(mode)</MudSelectItem>
+                            <MudSelectItem T="AutomationMode"
+                                           Value="@mode"
+                                           Disabled="@(mode == AutomationMode.Execute && executeBlocked is not null)">
+                                @AutomationDisplay.Mode(mode)
+                            </MudSelectItem>
                         }
                     </MudSelect>
                 </MudItem>
@@ -102,6 +110,47 @@
                                      HelperText="From 6 hours to 30 days (720 hours)."/>
                 </MudItem>
             </MudGrid>
+
+            @if (view.AvailableModes.Contains(AutomationMode.Execute))
+            {
+                <MudAlert Severity="@(executeBlocked is null ? Severity.Info : Severity.Normal)"
+                          Variant="Variant.Outlined"
+                          Dense="true"
+                          Class="mt-4"
+                          data-testid="automation-execute-status">
+                    @if (executeBlocked is not null)
+                    {
+                        <span data-testid="automation-execute-blocked">Execute is unavailable: @executeBlocked</span>
+                    }
+                    else
+                    {
+                        <span>Execute can be saved with these limits and target.</span>
+                    }
+                    @if (view.AllowExecution && view.AcknowledgedDryRun is { } acknowledged)
+                    {
+                        <span data-testid="automation-acknowledged-dry-run">
+                            @(executeBlocked is null ? "They match" : "Execute needs the limits and target of")
+                            <MudLink Href="@AutomationDisplay.RunHref(acknowledged.Id)"
+                                     Typo="Typo.body2"
+                                     Underline="Underline.Always">
+                                the dry-run of @AutomationDisplay.Time(acknowledged.StartedUtc)
+                            </MudLink>,
+                            acknowledged @AutomationDisplay.Time(acknowledged.AcknowledgedUtc):
+                            up to @AutomationDisplay.Plural(acknowledged.MaxItemsPerRun, "item") and
+                            @AutomationDisplay.Bytes(acknowledged.MaxBytesPerRun) per run, with a target of
+                            @AutomationDisplay.Bytes(acknowledged.TargetFreeBytes).
+                        </span>
+                    }
+                    else if (view.AllowExecution && !view.VolumeModeConfigured)
+                    {
+                        <span>
+                            Save these limits in Dry run mode, run a dry-run from the
+                            <MudLink Href="/automation" Typo="Typo.body2" Underline="Underline.Always">Automation</MudLink>
+                            page, review it and acknowledge it on its run page.
+                        </span>
+                    }
+                </MudAlert>
+            }
 
             <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-4" data-testid="automation-approval-help">
                 Saving approves this policy against the current @RankingName ranking policy
@@ -261,6 +310,9 @@
                 return;
             }
 
+            if (input.Mode == AutomationMode.Execute && !await ConfirmExecuteAsync(library, input))
+                return;
+
             AutomationPolicySettings saved;
 
             try
@@ -357,7 +409,16 @@
 
         if (_model.Mode != AutomationMode.Off && (maxBytes is null || target is null))
         {
-            problem = "A dry run needs both most data per run and a free-space target.";
+            problem = _model.Mode == AutomationMode.Execute
+                ? "Execute needs both most data per run and a free-space target."
+                : "A dry run needs both most data per run and a free-space target.";
+
+            return null;
+        }
+
+        if (_model.Mode == AutomationMode.Execute && ExecuteBlockedReason(view) is { } blocked)
+        {
+            problem = blocked;
 
             return null;
         }
@@ -373,6 +434,62 @@
             },
             TargetFreeBytes = target,
         };
+    }
+
+    /// <summary>
+    ///     Why Execute cannot be saved with the limits and target now in the form, as the service decides it: volume mode,
+    ///     then the master switch, then an acknowledged dry-run whose item limit, byte limit and target all match
+    ///     (design 08 O3). The service checks again on save.
+    /// </summary>
+    private string? ExecuteBlockedReason(AutomationSettingsView view)
+    {
+        if (view.VolumeModeConfigured)
+            return AutomationText.VolumeModeReason;
+
+        if (!view.AllowExecution)
+            return AutomationText.MasterSwitchOffReason;
+
+        return view.AcknowledgedDryRun is { } acknowledged &&
+               acknowledged.MaxItemsPerRun == _model.MaxItemsPerRun &&
+               acknowledged.MaxBytesPerRun == ToBytes(_model.MaxBytesPerRunGb) &&
+               acknowledged.TargetFreeBytes == ToBytes(_model.TargetFreeGb)
+            ? null
+            : AutomationText.ExecuteNeedsAcknowledgedDryRunReason;
+    }
+
+    /// <summary>
+    ///     Asks before an Execute policy is saved (design 08 section 14.4), with the limits that will be saved. A dialog
+    ///     that cannot be shown or answered is not a confirmation.
+    /// </summary>
+    private async Task<bool> ConfirmExecuteAsync(AutomationLibrary library, AutomationPolicyInput input)
+    {
+        var message = $"Automation may delete up to {AutomationDisplay.Plural(input.Limits.MaxItemsPerRun, "item")} and " +
+                      $"{AutomationDisplay.Bytes(input.Limits.MaxBytesPerRun)} per run from " +
+                      $"{AutomationDisplay.LibraryInSentence(library)}, at most once every " +
+                      $"{AutomationDisplay.Gap(input.Limits.MinimumGapBetweenRuns)}, until free space reaches " +
+                      $"{AutomationDisplay.Bytes(input.TargetFreeBytes)}. Files are deleted and items are not added to " +
+                      "the import exclusion list.";
+
+        try
+        {
+            var result = await DialogService.ShowMessageBoxAsync("Save in Execute mode?",
+                message,
+                "Save and allow deletion",
+                cancelText: "Cancel",
+                options: new()
+                {
+                    CloseOnEscapeKey = true,
+                    MaxWidth = MaxWidth.Small,
+                    FullWidth = true,
+                });
+
+            return result == true;
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException or
+                                       InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     private static long? ToBytes(double? gigabytes)
