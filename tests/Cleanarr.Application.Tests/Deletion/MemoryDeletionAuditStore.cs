@@ -347,6 +347,19 @@ internal sealed class MemoryDeletionAuditStore : IDeletionAuditStore
             .Take(limit)
             .ToList());
 
+    public Task<IReadOnlyList<DeletionAuditEntry>> GetLatestSeasonAttemptsAsync(
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<DeletionAuditEntry>>(Entries
+            .Select((entry, index) => (entry, index))
+            .Where(pair => pair.entry.MediaKind == DeletionMediaKind.Season)
+            .GroupBy(pair => (pair.entry.ManagerId, pair.entry.SeasonNumber))
+            .Select(group => group
+                .OrderByDescending(pair => pair.entry.AttemptedUtc)
+                .ThenByDescending(pair => pair.index)
+                .First()
+                .entry)
+            .ToList());
+
     private readonly Dictionary<Guid, DeletionAuditReview> _reviews = [];
 
     public IReadOnlyList<DeletionAuditReview> Reviews

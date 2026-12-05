@@ -94,7 +94,32 @@ public sealed record SeasonDeletionPreflight
     public bool DiffersFromRanking => CurrentFileCount != RankedFileCount || CurrentBytes != RankedBytes;
 }
 
-/// <summary>A count-only summary of one season attempt's audit entry, built from its steps.</summary>
+/// <summary>Counts of a season attempt's file steps by state. Counts only.</summary>
+/// <param name="Planned">The file steps the attempt planned.</param>
+/// <param name="Deleted">Files Sonarr deleted, or confirmed were already gone.</param>
+/// <param name="Unknown">Files whose request was sent with no recorded answer: Unknown, or left Sent.</param>
+/// <param name="Failed">Files Sonarr refused with an error.</param>
+/// <param name="NotAttempted">Files never sent: NotAttempted, or still Planned.</param>
+public sealed record SeasonFileStepCounts(int Planned, int Deleted, int Unknown, int Failed, int NotAttempted)
+{
+    /// <summary>Counts the file steps in <paramref name="steps" />; an unmonitor step is not counted.</summary>
+    public static SeasonFileStepCounts From(IEnumerable<DeletionAuditStep> steps)
+    {
+        ArgumentNullException.ThrowIfNull(steps);
+
+        var files = steps
+            .Where(step => step.Kind == DeletionStepKind.DeleteEpisodeFile)
+            .ToList();
+
+        return new(files.Count,
+            files.Count(step => step.State is DeletionStepState.Succeeded or DeletionStepState.AlreadyAbsent),
+            files.Count(step => step.State is DeletionStepState.Unknown or DeletionStepState.Sent),
+            files.Count(step => step.State == DeletionStepState.Failed),
+            files.Count(step => step.State is DeletionStepState.NotAttempted or DeletionStepState.Planned));
+    }
+}
+
+/// <summary>A count-only summary of one season attempt's audit entry.</summary>
 public sealed record SeasonDeletionAttemptSummary
 {
     public required Guid AuditId { get; init; }
@@ -103,18 +128,7 @@ public sealed record SeasonDeletionAttemptSummary
 
     public required DateTimeOffset AttemptedUtc { get; init; }
 
-    /// <summary>The file steps the attempt planned.</summary>
-    public required int FilesPlanned { get; init; }
-
-    /// <summary>Files Sonarr deleted, or confirmed were already gone.</summary>
-    public required int FilesDeleted { get; init; }
-
-    /// <summary>Files whose request was sent with no recorded answer: Unknown, or left Sent.</summary>
-    public required int FilesUnknown { get; init; }
-
-    public required int FilesFailed { get; init; }
-
-    public required int FilesNotAttempted { get; init; }
+    public required SeasonFileStepCounts Files { get; init; }
 
     /// <summary>
     ///     Whether the next attempt is a "Delete remaining files" retry: the entry is Incomplete, or Pending (its outcome
@@ -122,28 +136,17 @@ public sealed record SeasonDeletionAttemptSummary
     /// </summary>
     public bool OffersRetry => Outcome is DeletionAuditOutcome.Incomplete or DeletionAuditOutcome.Pending;
 
-    /// <summary>Summarizes an audit entry's file steps.</summary>
+    /// <summary>Summarizes an audit entry by its file steps.</summary>
     public static SeasonDeletionAttemptSummary From(DeletionAuditEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-
-        var files = entry
-            .Steps
-            .Where(step => step.Kind == DeletionStepKind.DeleteEpisodeFile)
-            .ToList();
 
         return new()
         {
             AuditId = entry.Id,
             Outcome = entry.Outcome,
             AttemptedUtc = entry.AttemptedUtc,
-            FilesPlanned = files.Count,
-            FilesDeleted = files.Count(step => step.State is DeletionStepState.Succeeded
-                or DeletionStepState.AlreadyAbsent),
-            FilesUnknown = files.Count(step => step.State is DeletionStepState.Unknown or DeletionStepState.Sent),
-            FilesFailed = files.Count(step => step.State == DeletionStepState.Failed),
-            FilesNotAttempted = files.Count(step => step.State is DeletionStepState.NotAttempted
-                or DeletionStepState.Planned),
+            Files = SeasonFileStepCounts.From(entry.Steps),
         };
     }
 }
@@ -166,7 +169,7 @@ public sealed record SeasonDeletionResult
     /// <summary>The unmonitor step's state, or null when monitoring was left unchanged.</summary>
     public DeletionStepState? UnmonitorState { get; init; }
 
-    public required SeasonDeletionAttemptSummary Files { get; init; }
+    public required SeasonFileStepCounts Files { get; init; }
 
     /// <summary>Targeted files Sonarr still reported afterwards; null when no post-check ran or it failed.</summary>
     public int? PostCheckRemainingFileCount { get; init; }

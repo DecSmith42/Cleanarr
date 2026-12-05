@@ -7,6 +7,12 @@ public interface IDeletionAuditHistory
     Task<IReadOnlyList<DeletionAuditEntry>> GetRecentAsync(int limit, CancellationToken cancellationToken = default);
 
     /// <summary>
+    ///     Returns the most recent entry, with its steps, of every season that has a <see cref="DeletionMediaKind.Season" />
+    ///     entry: one per Sonarr series ID and season number.
+    /// </summary>
+    Task<IReadOnlyList<DeletionAuditEntry>> GetLatestSeasonAttemptsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
     ///     Returns the manager IDs of entries of <paramref name="kinds" /> that may have changed their media since
     ///     <paramref name="since" />, by the rule in <see cref="DeletionChanges.Classify" />: an unreviewed Pending entry
     ///     of any age, or an entry that sent a DELETE and completed (or a Pending entry reviewed) at or after
