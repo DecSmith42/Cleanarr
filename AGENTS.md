@@ -590,6 +590,16 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
 - Preserve reverse-proxy path prefixes by normalizing base URLs with a trailing slash and using relative API paths without
   a leading slash.
 - Reject base URLs containing a query or fragment and reject line breaks in header values.
+- No client follows redirects. Each registration sets `AllowAutoRedirect = false` on its primary handler
+  (`UseSocketsHttpHandler`), because a followed redirect sends the credential (a header, or Tautulli's and TMDb's
+  query-string key) to whatever address it names, and a 303 turns a DELETE into a GET that can answer 200. A 3xx is a
+  failure: a read fails with an `HttpRequestException` carrying the status, never an empty or valid result, and the
+  Radarr movie DELETE and every Sonarr write (`DeleteSeriesAsync`, `DeleteEpisodeFileAsync`,
+  `SetEpisodesMonitoredAsync`) throw `InvalidDataException`, because the outcome is unknown: never success,
+  `NotFound` or a plain error status. `DeletionAuditor` records that as Failed with `InvalidResponse` and
+  `DeleteRequestSent=true` (a season step as Unknown), so it needs review. The writes also keep a final-request check,
+  in case a handler that follows redirects is ever wired in. No message names the address or the `Location` header.
+  `RedirectTests` runs every client through its real registration against a loopback server that redirects.
 - Do not log API keys, access tokens, authorization headers, request URIs containing secrets, or sensitive activity data.
 - Tautulli requires its API key in the query string. Keep default `HttpClient` logging disabled and ensure transport
   exceptions cannot expose the URI.
@@ -616,9 +626,9 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   exactly the requested episodes, each with the requested flag). Each sends exactly one request and never retries.
   Other failure statuses keep `HttpRequestException.StatusCode`; a transport failure or timeout has none, because
   Sonarr may have applied it, and a timeout carries an inner `TimeoutException`, which `DeletionAuditor` records as
-  `Timeout`. An answer to a followed redirect (the final request has another method or address, such as a DELETE
-  turned into a GET of a login page) is an `InvalidDataException`, never `Deleted`, `NotFound` or a confirmation; the
-  existing reads and the whole-series DELETE do not check this yet. In `src`, only the client, the E2E fake and the auditor reference them until design 06 PR 5
+  `Timeout`. A 3xx answer, or an answer to a followed redirect (the final request has another method or address), is
+  an `InvalidDataException`, never `Deleted`, `NotFound` or a confirmation, as for every write (see the redirect rule
+  above). In `src`, only the client, the E2E fake and the auditor reference them until design 06 PR 5
   (`SeasonWrites_AreReachableFromNoPageOrService` enforces it). `FakeSonarrClient` records file deletes and monitoring
   changes (later reads reflect them), serves a configured queue and media-management settings, and injects faults:
   `FileDeleteFaults` (Fail, TimeOut or NotFound on the Nth file DELETE) and `MonitorException`.

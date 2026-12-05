@@ -283,7 +283,13 @@ have a status card. Plex identity confirms reachability, not credential validity
 
 Integration clients use typed options and typed `HttpClient` registrations. Each implemented client validates its base
 URL and credentials, preserves reverse-proxy path prefixes, and translates service-specific failures. Tests use simulated
-HTTP handlers and never require live services.
+HTTP handlers, or a local loopback server for redirect handling, and never require live services.
+
+No client follows an HTTP redirect, because a redirect could carry the API key to another address. Any 3xx answer is a
+failure: `/status` and ranking report the service as unavailable, and a deletion answered with a redirect is recorded
+as failed with its outcome unknown, so it appears under Needs review on `/deletions`. Set each base URL to the address
+the service answers on directly. One that relied on a redirect, such as `http://` to `https://`, a missing path
+prefix, or a reverse proxy's login page, now fails instead of being followed.
 
 ## Technology
 

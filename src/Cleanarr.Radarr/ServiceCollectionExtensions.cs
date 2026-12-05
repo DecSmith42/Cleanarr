@@ -26,7 +26,10 @@ public static class ServiceCollectionExtensions
             httpClient.BaseAddress = baseUri;
             httpClient.DefaultRequestHeaders.Accept.Add(new("application/json"));
             _ = httpClient.DefaultRequestHeaders.TryAddWithoutValidation("X-Api-Key", options.ApiKey);
-        });
+        })
+        // Never follow a redirect: it would send the credential to whatever address the redirect names, and could
+        // turn a DELETE into a GET that answers 200. A 3xx reaches the client instead, which fails it.
+        .UseSocketsHttpHandler(static (handler, _) => handler.AllowAutoRedirect = false);
 
         return services;
     }
