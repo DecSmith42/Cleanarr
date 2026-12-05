@@ -33,6 +33,17 @@ public interface ISonarrClient
         int seriesId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    ///     Sends one <c>DELETE api/v3/series/{id}</c> that deletes the series and its files, with no import-list exclusion.
+    /// </summary>
+    /// <exception cref="HttpRequestException">
+    ///     Sonarr answered with an unsuccessful status, which <see cref="HttpRequestException.StatusCode" /> carries; or
+    ///     no answer arrived, in which case it is null.
+    /// </exception>
+    /// <exception cref="InvalidDataException">
+    ///     The answer was a redirect (any 3xx), or came from another request than the one sent, so the outcome is
+    ///     unknown.
+    /// </exception>
     Task DeleteSeriesAsync(int seriesId, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -47,6 +58,10 @@ public interface ISonarrClient
     ///     Sonarr answered with another unsuccessful status, which <see cref="HttpRequestException.StatusCode" />
     ///     carries; or no answer arrived (a transport failure or timeout), in which case it is null and the file may or
     ///     may not have been deleted. A timeout's inner exception is a <see cref="TimeoutException" />.
+    /// </exception>
+    /// <exception cref="InvalidDataException">
+    ///     The answer was a redirect (any 3xx, checked before the 404), or came from another request than the one sent,
+    ///     so the outcome is unknown.
     /// </exception>
     Task<SonarrEpisodeFileDeleteResult> DeleteEpisodeFileAsync(
         int episodeFileId,
@@ -63,7 +78,8 @@ public interface ISonarrClient
     ///     means no answer arrived.
     /// </exception>
     /// <exception cref="InvalidDataException">
-    ///     The response was unreadable, or did not confirm the change for exactly the requested episodes.
+    ///     The answer was a redirect (any 3xx) or came from another request than the one sent, the response was
+    ///     unreadable, or it did not confirm the change for exactly the requested episodes.
     /// </exception>
     Task SetEpisodesMonitoredAsync(
         IReadOnlyList<int> episodeIds,

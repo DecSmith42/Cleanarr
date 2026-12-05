@@ -1,3 +1,5 @@
+using System.Net;
+using System.Text.Json;
 using Cleanarr.Domain.Storage;
 using Cleanarr.Seerr;
 using Cleanarr.Seerr.Models;
@@ -452,6 +454,38 @@ public sealed class RadarrMovieManagementServiceTests
         Assert.False(entry.DeleteRequestSent);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.SeeOther)]
+    [InlineData(HttpStatusCode.TemporaryRedirect)]
+    [InlineData(HttpStatusCode.PermanentRedirect)]
+    public async Task DeleteMovieAsync_WhenTheDeleteIsRedirected_AuditsAFailureWithTheRequestSent(HttpStatusCode status)
+    {
+        // What the real client throws when a proxy answers the DELETE with a redirect to its login page.
+        using var http = new HttpClient(new RedirectingHandler(status))
+        {
+            BaseAddress = new("https://radarr.example/"),
+        };
+
+        var redirected = await Assert.ThrowsAnyAsync<Exception>(() => new RadarrClient(http).DeleteMovieAsync(42));
+
+        var harness = new Harness();
+        harness.Client.DeleteFailure = redirected;
+
+        var thrown = await Assert.ThrowsAnyAsync<Exception>(() => harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow));
+
+        Assert.Same(redirected, thrown);
+
+        // Never Deleted: the outcome is unknown, so the entry says the request went out and needs review.
+        var entry = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.Failed, entry.Outcome);
+        Assert.Equal(DeletionFailureCategory.InvalidResponse, entry.FailureCategory);
+        Assert.True(entry.DeleteRequestSent);
+        Assert.Empty(harness.Client.DeletedMovieIds);
+        Assert.DoesNotContain("login", JsonSerializer.Serialize(entry), StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task DeleteMovieAsync_WhenTheMovieIsNotRanked_AuditsTheRadarrTitleWithoutRankingContext()
     {
@@ -812,6 +846,24 @@ public sealed class RadarrMovieManagementServiceTests
                     new LiveDeletionAttempts(),
                     new FrozenClock(Now),
                     NullLogger<DeletionAuditor>.Instance));
+    }
+
+    /// <summary>Answers every request with a redirect to a login page, as a handler that does not follow it reports.</summary>
+    private sealed class RedirectingHandler(HttpStatusCode status) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(status)
+            {
+                RequestMessage = request,
+            };
+
+            response.Headers.Location = new("https://proxy.example/login");
+
+            return Task.FromResult(response);
+        }
     }
 
     private sealed class FakeClient : IRadarrClient

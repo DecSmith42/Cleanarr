@@ -44,6 +44,9 @@ public static class SeerrServiceCollectionExtensions
                 httpClient.DefaultRequestHeaders.Accept.Add(new("application/json"));
                 httpClient.DefaultRequestHeaders.TryAddWithoutValidation("X-Api-Key", options.ApiKey);
             })
+            // Never follow a redirect: it would send the credential to whatever address the redirect names. A 3xx
+            // reaches the client instead, which fails it.
+            .UseSocketsHttpHandler(static (handler, _) => handler.AllowAutoRedirect = false)
             .RemoveAllLoggers();
 
         return services;
