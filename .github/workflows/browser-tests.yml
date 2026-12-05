@@ -8,9 +8,8 @@ name: Browser tests
 #
 # Locally, the same Atom targets used here run through the `atom` global tool or direct `dotnet run`.
 
+# Runs on pull requests and by hand only. A merge to main does not start a run.
 on:
-  push:
-    branches: [master, main]
   pull_request:
     branches: [master, main]
   workflow_dispatch:
