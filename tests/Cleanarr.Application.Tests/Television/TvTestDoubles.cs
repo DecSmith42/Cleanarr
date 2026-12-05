@@ -376,12 +376,22 @@ internal sealed class TvTautulliClient : ITautulliClient
         Children[(showKey, TautulliChildrenParent.Show)] = seasons;
     }
 
+    /// <summary>How many times episode history was read, and the start of the last read. Rows are not filtered.</summary>
+    public int HistoryCalls { get; private set; }
+
+    public DateTimeOffset? LastHistorySince { get; private set; }
+
     public Task<IReadOnlyList<TautulliEpisodeHistoryRecord>> GetEpisodeHistoryAsync(
         DateTimeOffset since,
-        CancellationToken cancellationToken = default) =>
-        Failure is null
+        CancellationToken cancellationToken = default)
+    {
+        HistoryCalls++;
+        LastHistorySince = since;
+
+        return Failure is null
             ? Task.FromResult(Rows)
             : Task.FromException<IReadOnlyList<TautulliEpisodeHistoryRecord>>(Failure);
+    }
 
     public Task<IReadOnlyList<TautulliChildMetadata>> GetChildrenMetadataAsync(
         int ratingKey,

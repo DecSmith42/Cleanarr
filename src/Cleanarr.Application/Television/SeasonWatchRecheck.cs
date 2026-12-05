@@ -1,0 +1,204 @@
+using Cleanarr.Domain.Television;
+
+namespace Cleanarr.Application.Television;
+
+/// <summary>
+///     The targeted watch recheck before a season deletion (design 06 O5, PR 6c). It reads Tautulli episode history since
+///     the ranking's watch as-of time, resolves each Plex show key by the ranking's own rules, and attributes the
+///     series' rows to seasons through <see cref="TvSeasonWatchAttribution" />, so the same numbering proof applies. A
+///     play of the season refuses; so does anything that cannot be read or proven, never read as no plays.
+/// </summary>
+internal sealed class SeasonWatchRecheck(ITautulliClient client)
+{
+    public const string WatchedReason =
+        "season-watched-since-ranking: Tautulli reports plays of this season since the TV ranking; run TV ranking " +
+        "again before deleting.";
+
+    public const string UnavailableReason =
+        "season-watch-recheck-unavailable: Tautulli episode history since the TV ranking could not be read " +
+        "completely, so new plays of this season cannot be ruled out.";
+
+    public const string UnresolvedReason =
+        "season-watch-recheck-unresolved: Episode activity since the TV ranking could not be matched safely to a " +
+        "series and season, so new plays of this season cannot be ruled out.";
+
+    /// <summary>
+    ///     How far before the ranking history is read. Tautulli dates a row by when the session started and records it
+    ///     when it stops, so a session that spanned the ranking was not in its history but is dated before it.
+    /// </summary>
+    internal static readonly TimeSpan SpanningSessionMargin = TimeSpan.FromDays(1);
+
+    /// <summary>Allowance for the Tautulli host's clock running behind Cleanarr's when comparing stop times.</summary>
+    internal static readonly TimeSpan ClockSkewAllowance = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    ///     The refusal reasons for deleting <paramref name="seasonNumber" /> of <paramref name="series" /> (the current,
+    ///     revalidated input), given the ranked watch as-of time. Empty when no play of the season since the ranking is
+    ///     found and every newer row is proven to belong to another show or another season.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> CheckAsync(
+        SeriesScoringInput series,
+        int seasonNumber,
+        DateTimeOffset rankedAsOfUtc,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var asOf = rankedAsOfUtc.ToUniversalTime();
+        var readFrom = asOf - SpanningSessionMargin;
+        IReadOnlyList<TautulliEpisodeHistoryRecord> history;
+
+        try
+        {
+            history = await client
+                .GetEpisodeHistoryAsync(readFrom, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (TvSourceFailure.IsExpected(ex))
+        {
+            // Untrusted exception text may contain a credential-bearing Tautulli URI; the reason is fixed text.
+            return [UnavailableReason];
+        }
+
+        var readFromUnix = readFrom.ToUnixTimeSeconds();
+        var asOfUnix = asOf.ToUnixTimeSeconds();
+        var stoppedCutoffUnix = (asOf - ClockSkewAllowance).ToUnixTimeSeconds();
+
+        // A row is new when it started at or after the ranking, or stopped (or has no stop time) after it.
+        var fresh = history
+            .Where(row => row is not null &&
+                          row.Date >= readFromUnix &&
+                          (row.Date >= asOfUnix || row.Stopped is not { } stopped || stopped >= stoppedCutoffUnix))
+            .ToArray();
+
+        if (fresh.Length == 0)
+            return [];
+
+        if (fresh
+            .GroupBy(row => row.RowId)
+            .Any(group => group
+                              .Distinct()
+                              .Count() >
+                          1))
+            return [UnavailableReason];
+
+        fresh = fresh
+            .DistinctBy(row => row.RowId)
+            .ToArray();
+
+        if (fresh.Any(row => row.RowId <= 0 ||
+                             row.GrandparentRatingKey is not > 0 ||
+                             !string.Equals(row.MediaType, "episode", StringComparison.OrdinalIgnoreCase)))
+            return [UnresolvedReason];
+
+        var sonarrId = series.Identity.SonarrId;
+        List<TautulliEpisodeHistoryRecord> seriesRows = [];
+        HashSet<int> showKeys = [];
+
+        foreach (var group in fresh.GroupBy(row => row.GrandparentRatingKey!.Value))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            switch (await ClassifyShowAsync(series, group.Key, group, cancellationToken)
+                        .ConfigureAwait(false))
+            {
+                case ShowMatch.ThisSeries:
+                    seriesRows.AddRange(group);
+                    showKeys.Add(group.Key);
+
+                    break;
+
+                case ShowMatch.AnotherShow:
+                    break;
+
+                default:
+                    return [UnresolvedReason];
+            }
+        }
+
+        if (seriesRows.Count == 0)
+            return [];
+
+        var attribution = await new TvSeasonWatchAttribution(client)
+            .AttributeAsync([series],
+                new HashSet<int>(),
+                new Dictionary<int, List<TautulliEpisodeHistoryRecord>>
+                {
+                    [sonarrId] = seriesRows,
+                },
+                new Dictionary<int, HashSet<int>>
+                {
+                    [sonarrId] = showKeys,
+                },
+                asOf,
+                now,
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!attribution.TryGetValue(sonarrId, out var watch) || watch.Aggregates is not { } seasons)
+            return [UnresolvedReason];
+
+        return seasons.ContainsKey(seasonNumber)
+            ? [WatchedReason]
+            : [];
+    }
+
+    /// <summary>
+    ///     Resolves one Plex show key against the series alone, by its show metadata and then, only when that names no
+    ///     stable identifier or cannot be read, by the rows' own GUIDs, as watch aggregation does. A show is another
+    ///     show only when its identifiers prove it; titles never decide.
+    /// </summary>
+    private async Task<ShowMatch> ClassifyShowAsync(
+        SeriesScoringInput series,
+        int showKey,
+        IEnumerable<TautulliEpisodeHistoryRecord> rows,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<SeriesScoringInput> candidates = [series];
+        List<int> bounded = [];
+        int? resolved = null;
+        var outside = false;
+
+        try
+        {
+            var metadata = await client
+                .GetShowMetadataAsync(showKey, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (metadata.RatingKey == showKey &&
+                string.Equals(metadata.MediaType, "show", StringComparison.OrdinalIgnoreCase))
+                resolved = TvShowAncestry.Resolve(candidates, TvShowAncestry.ParseIds(metadata), bounded, out outside);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (TvSourceFailure.IsExpected(ex))
+        {
+            // Falls back to the rows' GUIDs below; untrusted exception text is never kept.
+        }
+
+        if (resolved is null && !outside && bounded.Count == 0)
+            resolved = TvShowAncestry.Resolve(candidates,
+                TvShowAncestry.ParseIds(rows.Select(row => row.Guid)),
+                bounded,
+                out outside);
+
+        if (resolved == series.Identity.SonarrId)
+            return ShowMatch.ThisSeries;
+
+        return outside
+            ? ShowMatch.AnotherShow
+            : ShowMatch.Unresolved;
+    }
+
+    private enum ShowMatch
+    {
+        Unresolved,
+        ThisSeries,
+        AnotherShow,
+    }
+}

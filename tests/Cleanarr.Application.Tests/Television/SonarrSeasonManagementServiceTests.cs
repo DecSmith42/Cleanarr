@@ -7,6 +7,7 @@ using Cleanarr.Application.Tests.Deletion;
 using Cleanarr.Application.Tests.Requests;
 using Cleanarr.Domain.Time;
 using Cleanarr.Sonarr;
+using Cleanarr.Tautulli;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Cleanarr.Application.Tests.Television;
@@ -257,6 +258,9 @@ public sealed class SonarrSeasonManagementServiceTests
             reason => reason.StartsWith("season-watch-unavailable:", StringComparison.Ordinal));
 
         Assert.DoesNotContain(exception.Reasons, reason => reason.StartsWith("watch-stale:", StringComparison.Ordinal));
+
+        // With no ranked season watch to compare against, Tautulli is not read again.
+        Assert.Equal(0, harness.Tautulli.HistoryCalls);
     }
 
     [Fact]
@@ -547,6 +551,325 @@ public sealed class SonarrSeasonManagementServiceTests
 
         Assert.Equal(["season-cleanup-disabled: Season cleanup is disabled in the TV policy."], exception.Reasons);
     }
+
+    // ---- Watch recheck (design 06 O5, PR 6c) ----
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WithNoPlaysSinceTheRanking_ReadsHistoryFromADayBeforeItAndDeletes()
+    {
+        var harness = new Harness();
+        harness.Tautulli.Rows = [TvTestData.SeasonRow(1, 1, 1, daysAgo: 3)];
+
+        var result = await harness
+            .CreateService()
+            .DeleteSeasonAsync(Request());
+
+        Assert.Equal(DeletionAuditOutcome.Deleted, result.Outcome);
+        Assert.Equal(1, harness.Tautulli.HistoryCalls);
+
+        // The ranked watch is as of Now; a session that spanned it is dated by its start.
+        Assert.Equal(Now - SeasonWatchRecheck.SpanningSessionMargin, harness.Tautulli.LastHistorySince);
+        Assert.Equal(TimeSpan.Zero, harness.Tautulli.LastHistorySince!.Value.Offset);
+        Assert.Equal(0, harness.Tautulli.MetadataCalls);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task DeleteSeasonAsync_WhenTheSeasonWasPlayedSinceTheRanking_RefusesWithNothingSent(int user)
+    {
+        var harness = new Harness();
+        WithPlexShow(harness);
+        harness.Tautulli.Rows = [NewRow(1, season: 1, episode: 2, user: user)];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.WatchedReason, exception.Reasons);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenAnotherSeasonWasPlayedSinceTheRanking_Deletes()
+    {
+        var harness = new Harness();
+        WithPlexShow(harness);
+        harness.Tautulli.Rows = [NewRow(1, season: 2, episode: 1)];
+
+        var result = await harness
+            .CreateService()
+            .DeleteSeasonAsync(Request());
+
+        Assert.Equal(DeletionAuditOutcome.Deleted, result.Outcome);
+
+        // The row was attributed through the numbering proof, not by its season number alone.
+        Assert.True(harness.Tautulli.ChildrenCalls > 0);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenASessionThatSpannedTheRankingPlayedTheSeason_Refuses()
+    {
+        var harness = new Harness();
+        WithPlexShow(harness);
+
+        harness.Tautulli.Rows =
+        [
+            TvTestData.SeasonRow(1, 1, 1) with
+            {
+                Date = Now
+                    .AddHours(-2)
+                    .ToUnixTimeSeconds(),
+                Stopped = Now
+                    .AddMinutes(10)
+                    .ToUnixTimeSeconds(),
+            },
+        ];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.WatchedReason, exception.Reasons);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenAPlayStoppedBeforeTheRanking_IgnoresItAndDeletes()
+    {
+        var harness = new Harness();
+
+        harness.Tautulli.Rows =
+        [
+            TvTestData.SeasonRow(1, 1, 1) with
+            {
+                Date = Now
+                    .AddHours(-2)
+                    .ToUnixTimeSeconds(),
+                Stopped = Now
+                    .AddHours(-1)
+                    .ToUnixTimeSeconds(),
+            },
+        ];
+
+        var result = await harness
+            .CreateService()
+            .DeleteSeasonAsync(Request());
+
+        Assert.Equal(DeletionAuditOutcome.Deleted, result.Outcome);
+        Assert.Equal(0, harness.Tautulli.MetadataCalls);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenAPlayBeforeTheRankingHasNoStopTime_CountsItAsNew()
+    {
+        var harness = new Harness();
+        WithPlexShow(harness);
+
+        harness.Tautulli.Rows =
+        [
+            TvTestData.SeasonRow(1, 1, 1) with
+            {
+                Date = Now
+                    .AddHours(-2)
+                    .ToUnixTimeSeconds(),
+            },
+        ];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.WatchedReason, exception.Reasons);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenOnlyAnotherShowWasPlayedSinceTheRanking_Deletes()
+    {
+        var harness = new Harness();
+        harness.Tautulli.Shows[60] = TvTestData.Show(60, tmdbId: 999);
+        harness.Tautulli.Rows = [NewRow(1, season: 1, episode: 1, key: 60)];
+
+        var result = await harness
+            .CreateService()
+            .DeleteSeasonAsync(Request());
+
+        Assert.Equal(DeletionAuditOutcome.Deleted, result.Outcome);
+        Assert.Equal(0, harness.Tautulli.ChildrenCalls);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenShowMetadataFails_ResolvesTheShowByTheRowGuids()
+    {
+        var harness = new Harness();
+        harness.Tautulli.AddShowChildren(50, StoredEpisodes);
+
+        harness.Tautulli.Rows =
+        [
+            NewRow(1, season: 1, episode: 1) with
+            {
+                Guid = "com.plexapp.agents.thetvdb://101/1/1?lang=en",
+            },
+        ];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.WatchedReason, exception.Reasons);
+        Assert.Equal(1, harness.Tautulli.MetadataCalls);
+    }
+
+    [Theory]
+    [MemberData(nameof(HistoryFailures))]
+    public async Task DeleteSeasonAsync_WhenTautulliHistoryCannotBeRead_RefusesAsUnavailable(Exception failure)
+    {
+        var harness = new Harness();
+        harness.Tautulli.Failure = failure;
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.UnavailableReason, exception.Reasons);
+        Assert.All(exception.Reasons, reason => Assert.DoesNotContain("Synthetic", reason, StringComparison.Ordinal));
+    }
+
+    public static TheoryData<Exception> HistoryFailures() =>
+    [
+        new HttpRequestException("Synthetic transport failure."),
+        new InvalidDataException("Synthetic truncated history."),
+        new InvalidOperationException("Synthetic failed request."),
+        new ArgumentOutOfRangeException("since", "Synthetic future start."),
+    ];
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenHistoryRepeatsARowIdWithOtherValues_RefusesAsUnavailable()
+    {
+        var harness = new Harness();
+        WithPlexShow(harness);
+        harness.Tautulli.Rows = [NewRow(1, season: 2, episode: 1), NewRow(1, season: 2, episode: 2)];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.UnavailableReason, exception.Reasons);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenANewRowsShowCannotBeResolved_RefusesAsUnresolved()
+    {
+        var harness = new Harness();
+
+        // No metadata and no GUID: the show might be this series.
+        harness.Tautulli.Rows = [NewRow(1, season: 2, episode: 1, key: 70)];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.UnresolvedReason, exception.Reasons);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenANewRowsShowNamesThisSeriesInconsistently_RefusesAsUnresolved()
+    {
+        var harness = new Harness();
+
+        harness.Tautulli.Shows[50] = new()
+        {
+            RatingKey = 50,
+            MediaType = "show",
+            Guids = ["tmdb://201", "tvdb://555"],
+        };
+
+        harness.Tautulli.Rows = [NewRow(1, season: 2, episode: 1)];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.UnresolvedReason, exception.Reasons);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenANewRowHasNoShowKey_RefusesAsUnresolved()
+    {
+        var harness = new Harness();
+
+        harness.Tautulli.Rows =
+        [
+            NewRow(1, season: 2, episode: 1) with
+            {
+                GrandparentRatingKey = null,
+            },
+        ];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.UnresolvedReason, exception.Reasons);
+    }
+
+    [Theory]
+    [InlineData(null, 1)]
+    [InlineData(2, null)]
+    [InlineData(2, 9)]
+    public async Task DeleteSeasonAsync_WhenANewRowOfTheSeriesCannotBeAttributedToASeason_RefusesAsUnresolved(
+        int? season,
+        int? episode)
+    {
+        var harness = new Harness();
+        WithPlexShow(harness);
+        harness.Tautulli.Rows = [NewRow(1, season, episode)];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.UnresolvedReason, exception.Reasons);
+        Assert.DoesNotContain(SeasonWatchRecheck.WatchedReason, exception.Reasons);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenPlexNumberingCannotBeProven_RefusesAsUnresolvedEvenForAnotherSeason()
+    {
+        var harness = new Harness();
+        harness.Tautulli.Shows[50] = TvTestData.Show();
+
+        // Plex lists a season 2 episode Sonarr does not have, so the numbering does not agree.
+        harness.Tautulli.AddShowChildren(50, [.. StoredEpisodes, (2, 3)]);
+        harness.Tautulli.Rows = [NewRow(1, season: 2, episode: 1)];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.UnresolvedReason, exception.Reasons);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenPlexChildrenCannotBeRead_RefusesAsUnresolved()
+    {
+        var harness = new Harness();
+        harness.Tautulli.Shows[50] = TvTestData.Show();
+        harness.Tautulli.ChildrenFailure = new HttpRequestException("Synthetic children failure.");
+        harness.Tautulli.Rows = [NewRow(1, season: 2, episode: 1)];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.UnresolvedReason, exception.Reasons);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_ReportsTheWatchRecheckWithTheOtherSeasonReasons()
+    {
+        var harness = new Harness();
+        harness.Tautulli.Failure = new HttpRequestException("Synthetic transport failure.");
+        harness.Sonarr.Queue.Add(new(1, 7, 1, 1));
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.UnavailableReason, exception.Reasons);
+        Assert.Contains(exception.Reasons, reason => reason.StartsWith("season-download-queued:", StringComparison.Ordinal));
+    }
+
+    /// <summary>Every (season, episode) the harness series has with a file, as Plex lists them when numbering agrees.</summary>
+    private static readonly (int Season, int Episode)[] StoredEpisodes = [(1, 1), (1, 2), (1, 3), (1, 4), (2, 1), (2, 2)];
+
+    /// <summary>Plex show 50 is the harness series (TMDb 201) and numbers its episodes as Sonarr does.</summary>
+    private static void WithPlexShow(Harness harness)
+    {
+        harness.Tautulli.Shows[50] = TvTestData.Show();
+        harness.Tautulli.AddShowChildren(50, StoredEpisodes);
+    }
+
+    /// <summary>A play that started after the ranking's watch as-of time.</summary>
+    private static TautulliEpisodeHistoryRecord NewRow(long id, int? season, int? episode, int key = 50, int user = 1) =>
+        TvTestData.SeasonRow(id, season, episode, key, user) with
+        {
+            Date = Now
+                .AddMinutes(30)
+                .ToUnixTimeSeconds(),
+        };
 
     // ---- Busy ----
 
@@ -1742,6 +2065,9 @@ public sealed class SonarrSeasonManagementServiceTests
 
         public LiveDeletionAttempts Live { get; } = new();
 
+        /// <summary>Tautulli for the watch recheck: no history unless a test adds rows.</summary>
+        public TvTautulliClient Tautulli { get; } = new();
+
         public Guid RunId { get; private set; }
 
         /// <summary>The series row of the latest completed TV ranking, with fresh zero-play watch data.</summary>
@@ -1854,7 +2180,8 @@ public sealed class SonarrSeasonManagementServiceTests
                 Seerr,
                 Audit,
                 Clock,
-                CreateAuditor());
+                CreateAuditor(),
+                Tautulli);
 
         public SonarrSeriesManagementService CreateSeriesService() =>
             new(Sonarr,

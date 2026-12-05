@@ -263,6 +263,11 @@ deletion is not available.
    specials protection. It refuses, sending nothing, when the season's watch data no longer fits the current policy,
    when Sonarr has files in the season that the dialog did not count, or files or episodes that the ranking did not see, a download for the season is queued (or the queue cannot be read), the season has no files left, or
    Sonarr's recycle-bin or unmonitor setting changed since the dialog opened.
+   It also asks Tautulli again for plays since the ranking, by any user, and refuses when the season was played, when
+   Tautulli cannot be reached or returns incomplete history, or when a newer play cannot be matched safely to a series
+   and season. So deleting a season needs Tautulli, unlike deleting a whole series. Plays of the series' other seasons,
+   and of other shows, do not stop it. A play that started more than a day before the ranking but was recorded only
+   after it is not seen.
 5. Cleanarr unmonitors the season's episodes first when you chose that, then deletes the season's files one at a time,
    lowest file ID first, with one Sonarr request per file and no automatic retries. Before each file it checks that the
    TV policy and protection rules were not saved since the attempt started, and that Sonarr still files that file under
@@ -329,7 +334,7 @@ a list very recently may not be protected yet. Check by hand that every enabled 
 | Service | Implemented use |
 |---|---|
 | Radarr | Authenticated status, inventory, import-list membership, metadata, and explicit movie deletion |
-| Tautulli | Authenticated status, paginated movie/episode history, viewer aggregates, movie/show GUIDs, and show season/episode listings for season ranking |
+| Tautulli | Authenticated status, paginated movie/episode history, viewer aggregates, movie/show GUIDs, show season/episode listings for season ranking, and a recheck of episode history before a season deletion |
 | TMDb | Movie and TV details, credits, creators, production companies, and stable IDs |
 | Plex | Public server-identity probe |
 | Sonarr | Authenticated status, series/episode/file inventory, whole-series and season ranking, and explicit series deletion |
