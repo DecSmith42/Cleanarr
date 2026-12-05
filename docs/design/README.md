@@ -13,7 +13,7 @@ design is a proposal for the owner to accept, change or reject; open decisions a
 | 6. Per-season TV cleanup | [06-season-cleanup.md](06-season-cleanup.md) |
 | 7. Multi-volume storage | [07-multi-volume-storage.md](07-multi-volume-storage.md) |
 | 8. Automated cleanup | [08-automated-cleanup.md](08-automated-cleanup.md) |
-| 8, PR 5. Automation notifications (O8) | [10-automation-notifications.md](10-automation-notifications.md) |
+| 8. Automation notifications (design 08 PR 5, O8) | [10-automation-notifications.md](10-automation-notifications.md) |
 
 ## Existing defects found while designing
 

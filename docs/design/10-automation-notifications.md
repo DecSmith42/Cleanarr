@@ -41,7 +41,7 @@ builds it uses whatever names PR 4 shipped.
 | N4 | Channel endpoints and secrets come **only from configuration** (environment, user secrets, the Compose `cleanarr.env`), never from the UI or the database. Setting any key of a channel registers it, and startup validation then checks all of its keys, naming the key and never the value. | The same model as Seerr (`SeerrRegistration.AddCleanarrSeerr`). Someone with the admin session cannot point notifications at a new address, and nothing secret is stored in SQLite. |
 | N5 | The UI owns only **what** is sent: per-event toggles, per-channel enable, in a versioned, insert-only settings table. The title opt-in is a configuration switch (`Notifications:AllowTitles`) and a UI toggle, both needed (O3). | The same split as 08 D4: a hijacked admin session can turn notifications down, but cannot widen what leaves the host. |
 | N6 | The payload is built from a **closed allowlist** of fields: kinds, library, mode, trigger, status, stop reason as an enum name with fixed text, counts, byte figures, UTC timestamps, the run ID and a link. Titles only with the opt-in. Never paths, requester names or IDs, Seerr IDs, external media IDs, refusal reasons, `SkipDetail`, or exception text. | Refusal reasons and skip details can name people, companies or titles. Fixed text from enums cannot. |
-| N7 | Delivery is **at most once per (channel, event)**. Each event key is recorded, under a unique key, before the send that carries it. A send is retried only when it failed before any request byte left Cleanarr (DNS, connection or TLS handshake failure), up to 3 attempts. Any HTTP answer, 429 and 503 included, and any timeout are final: a receiver or a proxy in front of it may have acted on the request. | A POST is not idempotent, and AGENTS.md allows retries only for idempotent operations. A duplicate message is a nuisance; it is still not worth a design that sends one. The delivery history shows what was missed. |
+| N7 | Delivery is **at most once per (channel, event)**. Each event key is recorded, under a unique key, before the send that carries it. A send is retried only when it failed before any request byte left Cleanarr (DNS, connection or TLS handshake failure), up to 3 attempts. Any HTTP answer, 429 and 5xx included, and any timeout are final: a receiver or a proxy in front of it may have acted on the request. | A POST is not idempotent, and AGENTS.md allows retries only for idempotent operations. A duplicate message is a nuisance; it is still not worth a design that sends one. The delivery history shows what was missed. |
 | N8 | A delivery failure is recorded only in `NotificationSends`, with a fixed category enum. It is never a ranking source failure (X3), an audit row, a run status or a latch, and nothing in automation reads it. | Notifications are information, not a safety control. |
 | N9 | The dispatcher skips its tick while `IAutomationRunControl.ActiveRunId` is set, writes one short single-row statement at a time, and never holds a transaction across a send. This reduces contention; it does not exclude it (section 6.5). | It keeps SQLite write contention away from `DeletionAuditor`'s pending write, whose failure is `AuditUnavailable`, which latches (08 D17). |
 | N10 | **Not a liveness monitor.** A dead process, a stopped scheduler, an unreadable database or a run left `Running` produce silence. The README says so, and points to OTLP metrics (08 section 15) for alerting on absence. | The dispatcher runs in the same process and reads the same database. It cannot report its own failure. |
@@ -83,7 +83,7 @@ Facts were checked against each project's own documentation on 2026-12-05. Anyth
 
 **Generic webhook.** There is no standard. The convention that Radarr's own Webhook connection follows is a JSON body
 sent by POST (or PUT, chosen by a setting) with an `eventType` discriminator, plus optional basic auth and custom
-headers ([`WebhookProxy.cs`](https://github.com/Radarr/Radarr/blob/develop/src/NzbDrone.Core/Notifications/Webhook/WebhookProxy.cs),
+headers ([`WebhookProxy.cs`](https://github.com/Radarr/Radarr/blob/baf55ead2b6f83022897346f7fc9d9445ffaec47/src/NzbDrone.Core/Notifications/Webhook/WebhookProxy.cs),
 `WebhookMethod.cs` and `WebhookPayload.cs` in the same folder). The receiver (Home Assistant, n8n, Node-RED, a script)
 decides what to do with it.
 
@@ -385,9 +385,9 @@ The cost is up to 60 seconds of latency, which is fine for a once-a-day run.
 |---|---|---|
 | 2xx | `Sent` | No |
 | DNS failure, connection refused, TLS handshake failure (no request byte was sent) | `Failed` with `Unreachable` or `Tls` | Yes |
-| 429, or 503 | `Failed` with `RateLimited` | No: a proxy or receiver may already have acted on it. The hourly cap keeps Cleanarr far below every documented limit |
+| 429 | `Failed` with `RateLimited` | No: a proxy or receiver may already have acted on it. The hourly cap keeps Cleanarr far below every documented limit |
 | Other 4xx | `Failed` with `Rejected` and the status code | No |
-| Other 5xx | `Failed` with `ServerError` and the status code | No |
+| 5xx, 503 included | `Failed` with `ServerError` and the status code | No |
 | 3xx | `Failed` with `Redirected` | No |
 | Timeout after the request was sent | `Failed` with `Unknown` | No: the receiver may have it |
 | Configuration refused at send time | `Failed` with `InvalidConfiguration` | No |
@@ -546,7 +546,7 @@ secrets for `src/Cleanarr` during development, and in the Compose sample `cleana
   URL is secret.
 - **Exceptions:** each client catches transport and HTTP exceptions and throws its own with fixed text and the
   category. The .NET connect failure message includes the host and port
-  ([`ConnectHelper.cs`](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/ConnectHelper.cs));
+  ([`ConnectHelper.cs`](https://github.com/dotnet/runtime/blob/6d574553e558082e62acb45eec182efb57f44762/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/ConnectHelper.cs));
   the client never copies an inner exception's message, and logs only its type name.
 - **Telemetry:** section 12.
 - **Delivery history:** stores status codes and categories only, never response bodies.
@@ -683,7 +683,7 @@ All tests use simulated HTTP or E2E host fakes, never a live ntfy, Apprise or we
 ### 13.1 `Cleanarr.Integrations.Tests`
 
 - Each client: request method, path, headers and JSON body against a recorded shape; a reverse-proxy prefix kept; a
-  2xx, 4xx, 5xx, 429, 503, timeout, DNS, connection and TLS failure each mapped to its category, with only the
+  2xx, 4xx, 5xx (503 as `ServerError`), 429, timeout, DNS, connection and TLS failure each mapped to its category, with only the
   failures before the request was written marked retryable; one request per send, never a retry inside the client.
 - `RedirectTests` adds the three clients through their real registration.
 - No exception message, log line or category contains the configured URL, path, topic, key or token (distinctive
@@ -703,7 +703,7 @@ All tests use simulated HTTP or E2E host fakes, never a live ntfy, Apprise or we
 - `FirstEnabledUtc`: a run interrupted by the sweep of the start that first configures a channel is announced.
 - Retention: after the cleanup, a tick finds no run or control event to announce again, and an attempt still
   unresolved after 90 days is not announced again.
-- Retry rules: only `Unreachable` and `Tls` retry, at most 3 attempts; 429, 503 and `Unknown` never retry; a `Pending` row at
+- Retry rules: only `Unreachable` and `Tls` retry, at most 3 attempts; 429, 5xx and `Unknown` never retry; a `Pending` row at
   startup becomes `Failed` with `Unknown`.
 - Kill switch: a row that repeats the previous state sends nothing; a pause and then a resume send two messages.
 - One message per run: an interrupted execute run with deleted items sends one `RunInterrupted` message; latched
