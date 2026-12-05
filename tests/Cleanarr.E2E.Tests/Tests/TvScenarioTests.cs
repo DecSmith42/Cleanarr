@@ -391,6 +391,20 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
 
                 await Expect(page.GetByTestId("tv-season-specials-warning"))
                     .ToBeVisibleAsync();
+
+                // Active-series season candidates (design 06 D14) are off by default; the note follows the switch.
+                await Expect(page.GetByTestId("tv-season-active-series-switch"))
+                    .Not.ToBeCheckedAsync();
+
+                await Expect(page.GetByTestId("tv-season-active-series-note"))
+                    .ToHaveCountAsync(0);
+
+                await page
+                    .GetByTestId("tv-season-active-series-switch")
+                    .CheckAsync();
+
+                await Expect(page.GetByTestId("tv-season-active-series-note"))
+                    .ToBeVisibleAsync();
             });
 
     [Theory]

@@ -362,6 +362,67 @@ public sealed class TvSeasonRankingTests
     }
 
     [Fact]
+    public async Task ActiveSeriesModeReachesTheStoredSeasonRowsAndLeavesTheSeriesRowUnchanged()
+    {
+        // A continuing series whose season 2 also lists an unaired episode with no file.
+        var input = TvTestData.SeasonInput() with
+        {
+            Lifecycle = SeriesLifecycle.Continuing,
+            Episodes = [.. TvTestData.SeasonInput().Episodes, new(5, 2, 3, TvTestData.Now.AddDays(10), null)],
+        };
+
+        async Task<(IReadOnlyList<TvSeasonRankingItem> Seasons, TvRankingItem Series)> RunAsync(bool modeOn)
+        {
+            var stores = new TvMemoryStores
+            {
+                Policy = new()
+                {
+                    Season = SeasonsOnSettings with
+                    {
+                        SeasonCandidatesInActiveSeries = modeOn,
+                    },
+                },
+            };
+
+            var gatherer = new SeasonGatherer(new([input], [])
+            {
+                SeasonWatch = new Dictionary<int, TvSeasonWatch>
+                {
+                    [1] = Zero,
+                },
+            });
+
+            await Workflow(stores, gatherer, new RecordingProgress())
+                .RunAsync();
+
+            var run = Assert.Single(stores.Runs);
+            Assert.Equal(RankingRunStatus.Completed, run.Status);
+
+            return (stores.Seasons[run.RunId], Assert.Single(stores.Snapshots[run.RunId]));
+        }
+
+        var off = await RunAsync(false);
+        var on = await RunAsync(true);
+
+        Assert.All(off.Seasons,
+            s => Assert.Contains(s.ProtectionFindings,
+                f => f.Code == SeasonFindingCodes.SeriesProtectionPrefix + SeriesFindingCodes.ContinuingSeries));
+
+        var seasons = on.Seasons.ToDictionary(s => s.SeasonNumber);
+        Assert.Empty(seasons[1].ProtectionFindings);
+        Assert.True(seasons[1].CanRecommend);
+
+        Assert.Equal([SeasonFindingCodes.HasUnaired, SeasonFindingCodes.Latest],
+            seasons[2]
+                .ProtectionFindings
+                .Select(f => f.Code)
+                .Order(StringComparer.Ordinal));
+
+        Assert.Contains(on.Series.ProtectionFindings, f => f.Code == SeriesFindingCodes.ContinuingSeries);
+        Assert.Equal(JsonSerializer.Serialize(off.Series), JsonSerializer.Serialize(on.Series));
+    }
+
+    [Fact]
     public async Task RealPipelineKeepsANumberingMismatchOnTheSeasonRowsOnly()
     {
         var off = await RunRealPipelineAsync(false);

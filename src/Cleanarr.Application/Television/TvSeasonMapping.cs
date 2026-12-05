@@ -12,6 +12,7 @@ public static class TvSeasonMapping
         {
             EnableSeasonCandidates = settings.EnableSeasonCandidates,
             ProtectSpecialsFromSeasonCleanup = settings.ProtectSpecialsFromSeasonCleanup,
+            SeasonCandidatesInActiveSeries = settings.SeasonCandidatesInActiveSeries,
             SeasonEpisodePlaysNormalizationCap = settings.SeasonEpisodePlaysNormalizationCap,
             SeasonDistinctViewersNormalizationCap = settings.SeasonDistinctViewersNormalizationCap,
             SeasonStorageImpactNormalizationCapBytes = settings.SeasonStorageImpactNormalizationCapBytes,

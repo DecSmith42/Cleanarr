@@ -47,6 +47,8 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 - Aggregate episode plays and distinct viewers across a show, with series-level TMDb ratings, creators, cast, and companies.
 - Configure separate TV scoring weights, normalization caps, grace periods, and hard-veto protections.
 - Protect continuing shows by default and protect whole shows when episodes recently aired or files were recently added.
+- Optionally let seasons of continuing or recently aired shows be season candidates, with the latest season and any
+  season with an unaired episode still protected.
 - Optionally protect movies and whole series requested in Seerr within a configurable window, and see the latest
   request date, requester and request count in the ranking details.
 - Preview TV storage recommendations against a separately configured storage volume.
@@ -208,7 +210,14 @@ with series scores, and whole-series ranking is unchanged whether season ranking
   bytes and blocks every season it touches.
 - Every series finding applies to every season, except the series-wide storage, air-date, and addition checks, which
   each season makes for itself. Series protections, including continuing-series protection and the series-wide grace
-  periods, therefore protect every season.
+  periods, therefore protect every season, unless you turn on the setting below.
+- "Allow season candidates in continuing or recently aired series" in `/settings/tv` is off by default. When on, for
+  seasons only, continuing-series protection and the series-wide airing and addition grace periods no longer apply.
+  Instead each season is protected while one of its own episodes aired, or one of its own files (or the series) was
+  added, within those grace periods; the latest regular season of every series is always protected, counting seasons
+  Sonarr lists with no files yet; and so is any season with an unaired or undated episode. Whole series are unchanged,
+  and series, manual, person, company, tag, Season, and Seerr request protections still protect every season they
+  match. Season deletion checks the same protections against the current TV policy.
 - Specials (season 0) are protected from season cleanup by default; the setting can be turned off.
 - Only `standard` and `daily` Sonarr series have season candidates; `anime` series do not.
 - Season watch activity uses Plex's season and episode numbers, so Cleanarr first checks that Plex numbers the show the
