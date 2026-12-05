@@ -45,7 +45,7 @@ internal sealed class AutomationSettingsService(
             .GetRankingPolicyAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        var acknowledged = await GetAcknowledgedDryRunAsync(library, cancellationToken)
+        var acknowledged = await GetAcknowledgedDryRunAsync(library, ranking.Version, cancellationToken)
             .ConfigureAwait(false);
 
         return new()
@@ -81,18 +81,18 @@ internal sealed class AutomationSettingsService(
         if (input.Mode != AutomationMode.Off && volumeMode.IsVolumeModeConfigured)
             throw new AutomationSettingsException(AutomationText.VolumeModeReason);
 
+        var ranking = await source
+            .GetRankingPolicyAsync(cancellationToken)
+            .ConfigureAwait(false);
+
         if (input.Mode == AutomationMode.Execute)
         {
-            var acknowledged = await GetAcknowledgedDryRunAsync(library, cancellationToken)
+            var acknowledged = await GetAcknowledgedDryRunAsync(library, ranking.Version, cancellationToken)
                 .ConfigureAwait(false);
 
             if (ExecuteBlockedReason(acknowledged, input.Limits, input.TargetFreeBytes) is { } blocked)
                 throw new AutomationSettingsException(blocked);
         }
-
-        var ranking = await source
-            .GetRankingPolicyAsync(cancellationToken)
-            .ConfigureAwait(false);
 
         // Turning a library Off is always allowed, even when the ranking buffer has shrunk below the saved target.
         if (input.Mode != AutomationMode.Off &&
@@ -132,13 +132,19 @@ internal sealed class AutomationSettingsService(
 
     public async Task SetPausedAsync(bool paused, CancellationToken cancellationToken = default)
     {
-        // Pausing writes first, then stops the run, so the persisted pause is what the run's check finds.
-        await control
-            .SetPausedAsync(paused, clock.UtcNow, paused ? CancellationToken.None : cancellationToken)
-            .ConfigureAwait(false);
-
-        if (paused)
-            runControl.RequestStop(null, AutomationStopReason.KillSwitch);
+        try
+        {
+            // Pausing writes first, then stops the run, so the persisted pause is what the run's check finds.
+            await control
+                .SetPausedAsync(paused, clock.UtcNow, paused ? CancellationToken.None : cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            // A pause stops the run in progress even when its write failed: stopping must never depend on the store.
+            if (paused)
+                runControl.RequestStop(null, AutomationStopReason.KillSwitch);
+        }
 
         // Open pages in other circuits show or clear their pause warning now, not at their next navigation.
         runControl.NotifyStateChanged();
@@ -156,6 +162,10 @@ internal sealed class AutomationSettingsService(
 
         if (detail?.Run is not { } run)
             throw new AutomationSettingsException("The automation run does not exist.");
+
+        // Again after the read: a run saves its Running row just before it registers.
+        if (runControl.ActiveRunId == runId)
+            throw new AutomationSettingsException("The run is still in progress.");
 
         if (run.AcknowledgedUtc is not null)
             throw new AutomationSettingsException("The automation run has already been acknowledged.");
@@ -215,9 +225,15 @@ internal sealed class AutomationSettingsService(
             : AutomationText.ExecuteNeedsAcknowledgedDryRunReason;
     }
 
-    /// <summary>The latest acknowledged dry-run of the library that ran its plan within the last 7 days, or null.</summary>
+    /// <summary>
+    ///     The latest acknowledged dry-run of the library from the last 7 days that evaluated every planned item (it
+    ///     ended at its projected target, its plan's end or a limit, so nothing was left not attempted) under the current
+    ///     ranking policy, or null. A dry-run under an older ranking policy does not show what the current scoring would
+    ///     delete.
+    /// </summary>
     private async Task<AutomationRunRecord?> GetAcknowledgedDryRunAsync(
         AutomationLibrary library,
+        int rankingPolicyVersion,
         CancellationToken cancellationToken)
     {
         var now = clock.UtcNow;
@@ -227,7 +243,12 @@ internal sealed class AutomationSettingsService(
             .ConfigureAwait(false);
 
         return recent.FirstOrDefault(run => run.Mode == AutomationMode.DryRun &&
+                                            run.StopReason is AutomationStopReason.TargetProjected
+                                                or AutomationStopReason.PlanExhausted
+                                                or AutomationStopReason.MaxItemsReached
+                                                or AutomationStopReason.MaxBytesReached &&
                                             run.Status is AutomationRunStatus.Completed or AutomationRunStatus.Stopped &&
+                                            run.RankingPolicyVersion == rankingPolicyVersion &&
                                             run.AcknowledgedUtc is not null &&
                                             run.StartedUtc <= now &&
                                             now - run.StartedUtc <= AcknowledgedDryRunWindow);
@@ -372,14 +393,15 @@ internal sealed class AutomationQueryService(
 
         try
         {
-            // Read outside the scheduler lock, so the run in progress, which is Running, is dropped.
+            // Read outside the scheduler lock, so the run in progress, which is Running, is dropped. It is read after
+            // the query, because a run saves its Running row just before it registers.
+            var blocking = await runs
+                .GetUnacknowledgedBlockingRunsAsync(source.Library, cancellationToken)
+                .ConfigureAwait(false);
+
             var active = runControl.ActiveRunId;
 
-            latched = (await runs
-                    .GetUnacknowledgedBlockingRunsAsync(source.Library, cancellationToken)
-                    .ConfigureAwait(false))
-                .Where(run => run.Id != active)
-                .ToList();
+            latched = [.. blocking.Where(run => run.Id != active)];
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

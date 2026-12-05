@@ -55,6 +55,8 @@ public sealed class AutomationSettingsServiceTests
     [InlineData("other-target")]
     [InlineData("other-library")]
     [InlineData("failed")]
+    [InlineData("older-ranking-policy")]
+    [InlineData("stopped-before-its-end")]
     public async Task Save_Execute_WithoutAMatchingAcknowledgedRecentDryRun_IsRefused(string seeded)
     {
         var input = Input();
@@ -87,6 +89,17 @@ public sealed class AutomationSettingsServiceTests
                 break;
             case "failed":
                 SeedDryRun(input, acknowledged: true, status: AutomationRunStatus.Failed);
+
+                break;
+            case "older-ranking-policy":
+                SeedDryRun(input, acknowledged: true, rankingPolicyVersion: 2);
+
+                break;
+            case "stopped-before-its-end":
+                SeedDryRun(input,
+                    acknowledged: true,
+                    status: AutomationRunStatus.Stopped,
+                    stopReason: AutomationStopReason.KillSwitch);
 
                 break;
         }
@@ -441,9 +454,17 @@ public sealed class AutomationSettingsServiceTests
         bool acknowledged,
         DateTimeOffset? startedUtc = null,
         AutomationRunStatus status = AutomationRunStatus.Completed,
-        AutomationLibrary library = AutomationLibrary.Movies) =>
-        _runs.Seed(Run(AutomationMode.DryRun, status, null, library) with
+        AutomationLibrary library = AutomationLibrary.Movies,
+        int rankingPolicyVersion = 3,
+        AutomationStopReason? stopReason = null) =>
+        _runs.Seed(Run(AutomationMode.DryRun,
+                status,
+                stopReason ?? (status == AutomationRunStatus.Stopped
+                    ? AutomationStopReason.MaxItemsReached
+                    : AutomationStopReason.PlanExhausted),
+                library) with
         {
+            RankingPolicyVersion = rankingPolicyVersion,
             MaxItemsPerRun = input.Limits.MaxItemsPerRun,
             MaxBytesPerRun = input.Limits.MaxBytesPerRun,
             TargetFreeBytes = input.TargetFreeBytes,

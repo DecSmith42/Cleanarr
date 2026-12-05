@@ -167,6 +167,57 @@ public sealed class DeletionAuditorAutomatedTests
         Assert.False(second.DeleteRequestSent);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheLeaseRefusesPastItsOwnItemOrByteLimit(bool bytes)
+    {
+        // The planner normally cuts the plan first; the lease is the second line.
+        _source.Policy = _source.Policy with
+        {
+            Limits = bytes
+                ? _source.Policy.Limits with { MaxBytesPerRun = 5 * GiB }
+                : _source.Policy.Limits with { MaxItemsPerRun = 1 },
+        };
+
+        var lease = await LeaseForAsync(Movie(1));
+
+        var first = await Auditor()
+            .ExecuteAutomatedAsync(Context(lease, 1), lease, _ => Task.CompletedTask, () => Task.CompletedTask);
+
+        Assert.Null(first.Error);
+
+        var refusal = await lease.CheckItemAsync(Movie(2));
+
+        Assert.Equal(AutomationLeaseRefusalScope.Run, refusal?.Scope);
+        Assert.Equal(bytes
+                ? AutomationStopReason.MaxBytesReached
+                : AutomationStopReason.MaxItemsReached,
+            refusal?.StopReason);
+    }
+
+    [Fact]
+    public async Task AStopRequestDuringRevalidation_IsRefusedAtTheGate()
+    {
+        var lease = await LeaseForAsync(Movie(1));
+        using var registration = _runControl.Register(AutomationLibrary.Movies, _runId, _stop);
+
+        var result = await Auditor()
+            .ExecuteAutomatedAsync(Context(lease, 1),
+                lease,
+                _ =>
+                {
+                    _runControl.RequestStop(null, AutomationStopReason.PolicyChanged);
+
+                    return Task.CompletedTask;
+                },
+                () => Task.CompletedTask);
+
+        Assert.IsType<DeletionRefusedException>(result.Error);
+        Assert.False(result.DeleteRequestSent);
+        Assert.Equal(AutomationStopReason.PolicyChanged, lease.TakeLastRefusal()?.StopReason);
+    }
+
     [Fact]
     public async Task AContextOfAnotherRunOrASeason_IsRejectedBeforeAnything()
     {

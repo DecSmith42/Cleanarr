@@ -327,6 +327,13 @@ internal sealed class MemoryAutomationRunStore : IAutomationRunStore
             if (FailItemsAfter is { } limit && _items.Values.Sum(list => list.Count) >= limit)
                 return Task.FromException(new InvalidOperationException("Synthetic item write failure."));
 
+            if (FailNextItemWrites > 0)
+            {
+                FailNextItemWrites--;
+
+                return Task.FromException(new InvalidOperationException("Synthetic item write failure."));
+            }
+
             if (items.Any(existing => existing.Position == item.Position))
                 return Task.FromException(new AutomationRunStoreException("Already recorded."));
 
@@ -451,6 +458,9 @@ internal sealed class MemoryAutomationRunStore : IAutomationRunStore
 
     /// <summary>Fails every item insert from the given item count on, to simulate a run-store write failing mid-run.</summary>
     public int? FailItemsAfter { get; set; }
+
+    /// <summary>Fails this many item inserts, the next ones first, then lets them through.</summary>
+    public int FailNextItemWrites { get; set; }
 
     public Exception? CompleteFailure { get; set; }
 

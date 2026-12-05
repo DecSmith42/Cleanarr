@@ -83,7 +83,7 @@ deletion are not implemented.
 | `/automation/runs/{id}` | One automation run: pinned versions, limits, start measurement, stop reason, and its items; Acknowledge dry-run |
 | `/settings`, `/settings/movies` | Settings page, one tab per route; both open the movie tab: versioned movie scoring policy and protection-rule editing |
 | `/settings/tv` | Settings tab: independent TV policy, normalization caps, season-candidate settings, and protection-rule editing, Season rules included |
-| `/settings/automation/movies`, `/settings/automation/tv` | Settings tabs: versioned automation policy per library (Off or DryRun only) |
+| `/settings/automation/movies`, `/settings/automation/tv` | Settings tabs: versioned automation policy per library (Off, DryRun or Execute; Execute needs the master switch and an acknowledged matching dry-run) |
 | `/ranking/settings`, `/ranking/movies/settings`, `/ranking/tv/settings`, `/automation/settings/movies`, `/automation/settings/tv` | `GET` endpoints that redirect, path-relative, to the matching settings tab |
 | `/login` | Static sign-in page, anonymous, no circuit |
 | `POST /account/login` | Credential check; anonymous, rate limited, explicit antiforgery |
@@ -428,11 +428,14 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   even during a stop; then `DeletionAuditUnavailableException` is `AuditUnavailable`, `DeletionTargetBusyException`
   (before its base type) is `Busy` and continues uncounted, a refusal continues and counts unless the lease refused (run
   scope stops with its reason), an identity change counts, a cancelled stop token stops with the persisted cause, and
-  anything else is `RevalidationFailed` (nothing sent, no latch). Three counted refusals in a row stop the run. After a
-  deletion the library's single-path provider is read at 0, 20 and 60 seconds from the DELETE's completion (the
-  runner's `Delay`, which tests replace) until the gain since the previous reading reaches half the expected bytes;
-  `AutomationStopRules.AfterDeletion` gives `TargetReached`, a failed reading `MeasurementUnavailable`, and no gain
-  `SpaceNotReclaimed`. A stop during a settle wait still records the item Deleted. `SpaceNotReclaimed`,
+  anything else is `RevalidationFailed` (nothing sent, no latch). Three counted refusals in a row stop the run. The library's
+  single-path provider is read just before each attempt (a failed reading stops with `MeasurementUnavailable` and
+  nothing sent; a reading at the target stops with `TargetReached`), and after a deletion at 0, 20 and 60 seconds from
+  the DELETE's completion (the runner's `Delay`, which tests replace) until the gain over that reading reaches half the
+  expected bytes; `AutomationStopRules.AfterDeletion` gives `TargetReached`, a failed reading `MeasurementUnavailable`,
+  and no gain `SpaceNotReclaimed`. Only host shutdown cuts a settle wait short, and then the space counts as not
+  reclaimed. An attempt the executor returned is recorded with its real outcome even if a later write fails, and the
+  run's final write is separate, so a failed one leaves the run Running (and latched) with its items intact. `SpaceNotReclaimed`,
   `DeleteFailed` and `AuditUnavailable` latch, and so does an execute run left Interrupted, Failed or Running, until
   `IAutomationSettingsService.AcknowledgeRunAsync`; readers outside the scheduler lock drop the run in progress. An
   execute run stores a final measurement in `EndFreeBytes`.
@@ -451,7 +454,8 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   still count toward the cool-down.
 - `IAutomationRunControl` (singleton) holds the run in progress. `IAutomationSettingsService` saves a policy (Off only
   in volume mode, with `AutomationText.VolumeModeReason`; target no larger than the ranking buffer; Execute only with
-  the master switch on and an acknowledged dry-run of that library that ran its plan within the last 7 days with the same
+  the master switch on and an acknowledged dry-run of that library from the last 7 days that evaluated every planned item
+  (it ended at its projected target, its plan's end or a limit) under the current ranking policy version, with the same
   item limit, byte limit and target, design 08 O3), approves it against the current ranking policy version, then calls
   `RequestStop` for that library. `AcknowledgeRunAsync` acknowledges such a dry-run or a latched execute run, never the
   run in progress. Pausing

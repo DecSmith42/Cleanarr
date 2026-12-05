@@ -215,7 +215,7 @@ public sealed class AutomationExecuteTests
     }
 
     [Fact]
-    public async Task AntiChurn_AManualDeleteDuringTheRun_IsRefusedAtTheGateAndNotCountedAsARefusal()
+    public async Task AntiChurn_AManualDeleteBeforeTheItem_ExcludesItAndIsNotCountedAsARefusal()
     {
         _harness.Movies.Preview = Preview(Movie(1), Movie(2), Movie(3), Movie(4));
         _harness.Movies.Policy = _harness.Movies.Policy with
@@ -250,6 +250,192 @@ public sealed class AutomationExecuteTests
         var items = Single().Items;
         Assert.Equal(AutomationItemOutcome.ExcludedAntiChurn, items.Single(item => item.ManagerId == 3).Outcome);
         Assert.Equal(AutomationItemOutcome.Refused, items.Single(item => item.ManagerId == 4).Outcome);
+    }
+
+    [Fact]
+    public async Task AntiChurn_AManualDeleteDuringTheItemsOwnRevalidation_IsRefusedAtTheGateAndNotCounted()
+    {
+        _harness.Movies.Preview = Preview(Movie(1), Movie(2), Movie(3), Movie(4));
+        _harness.Movies.Policy = _harness.Movies.Policy with
+        {
+            TargetFreeBytes = 100 * GiB,
+        };
+
+        _harness.Movies.Revalidator = async (item, _) =>
+        {
+            switch (item.ManagerId)
+            {
+                case 2:
+                    // A manual delete of this very movie lands while it revalidates.
+                    await _harness.Audits.AddAsync(Entry(DeletionMediaKind.Movie, DeletionAuditOutcome.Deleted, true) with
+                    {
+                        ManagerId = 2,
+                        TmdbId = 602,
+                    });
+
+                    return;
+                default:
+                    throw new DeletionRefusedException(["Synthetic veto."]);
+            }
+        };
+
+        var outcome = await ExecuteAsync();
+
+        // Refusals 1, 3 and 4 count as three in a row: the gate-slot anti-churn refusal of 2 neither adds nor resets.
+        Assert.Equal(AutomationStopReason.ConsecutiveRefusals, outcome.StopReason);
+        Assert.Empty(_executor.Deletes);
+
+        var gate = Audits.Single(entry => entry.ManagerId == 2 && entry.Trigger == DeletionTrigger.Automated);
+        Assert.Equal(DeletionAuditOutcome.Refused, gate.Outcome);
+        Assert.Equal([AutomationRunLease.AlreadyDeletedReason], gate.RefusalReasons);
+        Assert.False(gate.DeleteRequestSent);
+        Assert.Equal(AutomationItemOutcome.Refused, Single().Items.Single(item => item.ManagerId == 2).Outcome);
+    }
+
+    [Fact]
+    public async Task AFailedReadingJustBeforeAnAttempt_StopsWithNothingSent()
+    {
+        var reads = 0;
+
+        // The run's own step 6 reading passes; the reading just before the first attempt fails.
+        _harness.Movies.MeasureFactory = () => ++reads == 1
+            ? Measurement(50 * GiB, _harness.Clock.UtcNow)
+            : null;
+
+        var outcome = await ExecuteAsync();
+
+        Assert.Equal(AutomationStopReason.MeasurementUnavailable, outcome.StopReason);
+        Assert.Equal(0, _executor.Calls);
+        Assert.Empty(Audits);
+        Assert.All(Single().Items, item => Assert.Equal(AutomationItemOutcome.NotAttempted, item.Outcome));
+    }
+
+    [Fact]
+    public async Task SpaceFreedBeforeTheAttempt_IsNotCreditedToTheDeletion()
+    {
+        // 3 GiB lands just before the DELETE, and the deletion itself frees nothing.
+        var reads = 0;
+
+        _harness.Movies.MeasureFactory = () => Measurement(++reads == 1
+                ? 50 * GiB
+                : 53 * GiB,
+            _harness.Clock.UtcNow);
+
+        var outcome = await ExecuteAsync();
+
+        Assert.Equal(AutomationStopReason.SpaceNotReclaimed, outcome.StopReason);
+        Assert.Equal([1], _executor.Deletes);
+    }
+
+    [Fact]
+    public async Task Pause_DuringTheSettleWait_StillJudgesTheDeletion()
+    {
+        // Nothing is freed; a pause during the first wait does not cut the schedule short.
+        _harness.Movies.MeasureFactory = () => Measurement(50 * GiB, _harness.Clock.UtcNow);
+
+        _harness.OnWait = async (_, _) =>
+        {
+            await _harness.Control.SetPausedAsync(true, Now);
+            _harness.RunControl.RequestStop(null, AutomationStopReason.KillSwitch);
+        };
+
+        var outcome = await ExecuteAsync();
+
+        Assert.Equal(AutomationStopReason.SpaceNotReclaimed, outcome.StopReason);
+        Assert.Equal([TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(40)], _harness.Waits);
+        Assert.Single(await _harness.Runs.GetUnacknowledgedBlockingRunsAsync(AutomationLibrary.Movies));
+    }
+
+    [Fact]
+    public async Task HostStopping_DuringTheSettleWaitWithNoGain_Latches()
+    {
+        using var host = new CancellationTokenSource();
+
+        _harness.Movies.MeasureFactory = () => Measurement(50 * GiB, _harness.Clock.UtcNow);
+        _harness.OnWait = (_, _) => host.CancelAsync();
+
+        var outcome = await ExecuteAsync(host.Token);
+
+        Assert.Equal(AutomationStopReason.SpaceNotReclaimed, outcome.StopReason);
+        Assert.Equal(AutomationItemOutcome.Deleted, Single().Items[0].Outcome);
+        Assert.Single(await _harness.Runs.GetUnacknowledgedBlockingRunsAsync(AutomationLibrary.Movies));
+    }
+
+    [Fact]
+    public async Task AnItemWriteFailureAfterADeletion_StillRecordsTheItemDeleted()
+    {
+        _harness.Runs.FailNextItemWrites = 1;
+
+        var outcome = await ExecuteAsync();
+
+        Assert.Equal(AutomationRunStatus.Failed, outcome.Status);
+        Assert.Equal([1], _executor.Deletes);
+
+        var (run, items) = Single();
+        Assert.Equal(AutomationItemOutcome.Deleted, items[0].Outcome);
+        Assert.Equal(Audits[0].Id, items[0].DeletionAuditId);
+        Assert.Equal(1, run.ItemsDeleted);
+        Assert.Single(await _harness.Runs.GetUnacknowledgedBlockingRunsAsync(AutomationLibrary.Movies));
+    }
+
+    [Fact]
+    public async Task AFailedFinalWrite_LeavesTheRunRunningAndLatched()
+    {
+        _harness.Runs.CompleteFailure = new IOException("Synthetic write failure.");
+
+        var outcome = await ExecuteAsync();
+
+        Assert.Equal(AutomationRunStatus.Running, outcome.Status);
+        Assert.Equal(AutomationStopReason.TargetReached, outcome.StopReason);
+        Assert.Equal(3, Single().Items.Count(item => item.Outcome == AutomationItemOutcome.Deleted));
+        Assert.Single(await _harness.Runs.GetUnacknowledgedBlockingRunsAsync(AutomationLibrary.Movies));
+    }
+
+    [Fact]
+    public async Task OutcomeWriteFailureOnAOneItemPlan_BlocksTheNextCycle()
+    {
+        _harness.Movies.Policy = _harness.Movies.Policy with
+        {
+            Limits = _harness.Movies.Policy.Limits with
+            {
+                MaxItemsPerRun = 1,
+            },
+        };
+
+        _harness.Audits.CompleteFailure = new IOException("Synthetic write failure.");
+
+        var outcome = await ExecuteAsync();
+
+        Assert.Equal(AutomationStopReason.MaxItemsReached, outcome.StopReason);
+        Assert.Equal(DeletionAuditOutcome.Pending, Assert.Single(Audits).Outcome);
+
+        _harness.Clock.UtcNow += TimeSpan.FromDays(2);
+        _harness.Movies.UseRun(CleanRun(_harness.Clock.UtcNow.AddMinutes(-5)));
+
+        var next = await _harness.RunAsync(AutomationRunTrigger.Scheduled, _harness.Clock.UtcNow.AddMinutes(-10));
+
+        Assert.Equal(AutomationSkipReason.UnresolvedAttempt, next.SkipReason);
+        Assert.Equal([1], _executor.Deletes);
+    }
+
+    [Fact]
+    public async Task ExecuteCoolDown_HoldsTheNextScheduledRunAndADryRunDoesNotResetIt()
+    {
+        await ExecuteAsync();
+
+        _harness.Clock.UtcNow += TimeSpan.FromHours(6);
+        _harness.Movies.UseRun(CleanRun(_harness.Clock.UtcNow.AddMinutes(-5)));
+
+        var held = await _harness.RunAsync(AutomationRunTrigger.Scheduled, _harness.Clock.UtcNow.AddMinutes(-10));
+
+        Assert.Null(held.RunId);
+        Assert.Equal(AutomationSkipReason.CoolDown, held.SkipReason);
+
+        // A manual dry-run counts toward the dry-run cool-down only.
+        await _harness.RunAsync();
+
+        Assert.Equal(_harness.Clock.UtcNow - TimeSpan.FromHours(6),
+            await _harness.Runs.GetLastStartAsync(AutomationLibrary.Movies, AutomationMode.Execute));
     }
 
     [Fact]

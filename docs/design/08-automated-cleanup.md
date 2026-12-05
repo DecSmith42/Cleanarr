@@ -1383,15 +1383,25 @@ As planned:
   gate and `CancellationToken.None` as the token for the pending write, the DELETE and the failure category after the
   gate. The manual path passes its caller's token in both places, as before. Busy (a lock timeout) is inside the
   returned result too.
-- Before the first deletion, the run compares each re-measurement with its own single-path reading from step 6, not
-  the higher of that and the preview's, so the comparison is between readings of one provider; after that, with the
-  previous re-measurement. A stop request during a settle wait still records the item `Deleted` with its audit ID and
-  the last reading, then stops with the persisted cause. An execute run stores a final measurement in `EndFreeBytes`.
+- Section 12.2 does not say what the gain is measured from. The run reads its single-path provider just before each
+  attempt, after the lease's check and before the lock wait and revalidation, and measures the gain from that reading,
+  so space freed or used by other activity since an earlier reading is not credited to or charged against the
+  deletion. A failed reading there stops with `MeasurementUnavailable` and nothing sent; a reading at the target stops
+  with `TargetReached`.
+- A stop request does not cut a settle wait short (section 10.2 left this open): the waits send nothing, and a run
+  must not end without judging whether its deletion freed space. Only host shutdown does, and then the space counts as
+  not reclaimed, which latches. An execute run stores a final measurement in `EndFreeBytes`.
+- An attempt the executor returned is held until its item is written, so a write failure after a DELETE still records
+  the item with its real outcome and audit link, never `NotAttempted`. The final run write is separate from the failure
+  path: if it fails the row stays `Running`, which latches an execute run, with its real stop reason lost but its items
+  intact. A pause stops the run in progress even if the pause write fails. The lease rechecks the stop token as its
+  last step before a pass.
 - An attempt cancelled during the lock wait or revalidation is recorded as an item `Failed`, linked to its
   `Failed(Cancelled)` audit entry, and the run stops with the persisted cause.
 - O3 is implemented as the owner decisions accepted it: `IAutomationSettingsService` refuses Execute unless a dry-run of
-  that library that ran its plan (`Completed` or `Stopped`) and started within the last 7 days was acknowledged and has
-  the same item limit, byte limit and target. The minimum gap is not compared, because runs do not copy it.
+  that library from the last 7 days was acknowledged, evaluated every planned item (it ended at its projected target,
+  its plan's end or a limit), ran under the current ranking policy version, and has the same item limit, byte limit and
+  target. The minimum gap is not compared, because runs do not copy it.
   `AcknowledgeRunAsync` acknowledges such a dry-run, or an execute run that latches (D17), never the run in progress.
 - `IAutomationMasterSwitch` is implemented by `ConfiguredAutomationMasterSwitch` in `src/Cleanarr/Services`
   (`CleanarrAutomationConfiguration`): unset or blank is off, `true` or `false` in any case is read, anything else

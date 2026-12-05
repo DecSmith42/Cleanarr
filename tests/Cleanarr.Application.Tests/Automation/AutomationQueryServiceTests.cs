@@ -32,6 +32,47 @@ public sealed class AutomationQueryServiceTests
     }
 
     [Fact]
+    public async Task Overview_ListsLatchedExecuteRunsButNotTheRunInProgress()
+    {
+        var latched = _runs.Seed(Run(AutomationLibrary.Movies, Now.AddDays(-1), AutomationRunStatus.Failed) with
+        {
+            Mode = AutomationMode.Execute,
+        });
+
+        var running = _runs.Seed(Run(AutomationLibrary.Movies, Now, AutomationRunStatus.Running) with
+        {
+            Mode = AutomationMode.Execute,
+        });
+
+        using var stop = new CancellationTokenSource();
+        using var registration = _runControl.Register(AutomationLibrary.Movies, running.Id, stop);
+
+        var overview = await Service().GetOverviewAsync();
+
+        Assert.Equal([latched.Id], Library(overview, AutomationLibrary.Movies).LatchedRuns!.Select(run => run.Id));
+        Assert.Empty(Library(overview, AutomationLibrary.Television).LatchedRuns!);
+    }
+
+    [Fact]
+    public async Task Overview_NextEligibleTimeOfAnExecutePolicyCountsExecuteRunsOnly()
+    {
+        _movies.Policy = _movies.Policy with
+        {
+            Mode = AutomationMode.Execute,
+        };
+
+        _runs.Seed(Run(AutomationLibrary.Movies, Now.AddHours(-1)));
+        _runs.Seed(Run(AutomationLibrary.Movies, Now.AddHours(-3)) with
+        {
+            Mode = AutomationMode.Execute,
+        });
+
+        var overview = await Service().GetOverviewAsync();
+
+        Assert.Equal(Now.AddHours(21), Library(overview, AutomationLibrary.Movies).NextEligibleUtc);
+    }
+
+    [Fact]
     public async Task Overview_NextEligibleTimeIsNullWhenTheModeIsOff()
     {
         _movies.Policy = _movies.Policy with

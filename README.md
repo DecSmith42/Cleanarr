@@ -176,13 +176,14 @@ runs as a dry run unless you enable execution for that library and in the host c
   projected, never measured.
 - **Execute:** needs the library's policy in **Execute** mode and `Automation:AllowExecution=true` in the host
   configuration (see [Configure](#configure)); without the switch, Execute cannot be saved and an Execute policy's
-  scheduled runs are skipped. Saving Execute also needs a dry run of that library, acknowledged on its run page within
-  the last 7 days, with the same item limit, byte limit and target, and asks you to confirm. Each planned item then goes
+  scheduled runs are skipped. Saving Execute also needs a dry run of that library from the last 7 days, acknowledged on
+  its run page, that went through its whole plan under the current ranking policy with the same item limit, byte limit
+  and target, and asks you to confirm. Each planned item then goes
   through the same revalidation and audit as a confirmed deletion, and is deleted with its files and without adding an
   import exclusion. Its audit entry on `/deletions` shows "Automated" with its run and automation policy version. A delete of
-  an item someone else is already deleting waits up to 30 seconds and is then skipped as busy. After each deletion,
-  free space is measured again (at once, then 20 and 60 seconds later) until at least half the expected bytes appear;
-  the run stops when the target is reached.
+  an item someone else is already deleting waits up to 30 seconds and is then skipped as busy. Free space is measured just before each
+  deletion and again after it (at once, then 20 and 60 seconds later) until at least half the expected bytes appear; a
+  pause does not cut those readings short. The run stops when the target is reached.
 - **What stops an execute run:** the target reached; the item or byte limit; three refusals in a row; Radarr or Sonarr
   unreachable during revalidation; a measurement that fails after a deletion; or a pause, a policy save, a new ranking or
   host shutdown. These end only that run. Some stops **latch** the library, so no further execute run starts until you

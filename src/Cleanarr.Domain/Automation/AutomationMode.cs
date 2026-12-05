@@ -10,8 +10,8 @@ public enum AutomationMode
     DryRun,
 
     /// <summary>
-    ///     Runs send DELETE requests within the policy's limits. No version of Cleanarr accepts it yet: policy
-    ///     validation refuses to save it until execution is implemented.
+    ///     Scheduled runs send DELETE requests within the policy's limits. It takes effect only while the host's master
+    ///     switch, <c>Automation:AllowExecution</c>, is on; a manual run is always a dry-run.
     /// </summary>
     Execute,
 }

@@ -182,6 +182,13 @@ internal sealed class AutomationRunLease
 
         lock (_gate)
         {
+            // The last thing before the pass: a stop that arrived during the reads above still refuses.
+            if (refusal is null && (StopToken.IsCancellationRequested || _hostStopping.IsCancellationRequested))
+                refusal = Run(_hostStopping.IsCancellationRequested
+                        ? AutomationStopReason.HostStopping
+                        : _runControl.RequestedStopReason ?? AutomationStopReason.HostStopping,
+                    StoppedReason);
+
             if (refusal is null && current is not null)
             {
                 _passed++;

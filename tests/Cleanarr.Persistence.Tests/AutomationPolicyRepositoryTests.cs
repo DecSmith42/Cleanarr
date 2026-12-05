@@ -93,15 +93,19 @@ public sealed class AutomationPolicyRepositoryTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Libraries))]
-    public async Task SaveNewVersionAsync_Execute_ThrowsAndInsertsNothing(AutomationLibrary library)
+    public async Task SaveNewVersionAsync_Execute_RoundTrips(AutomationLibrary library)
     {
-        await Assert.ThrowsAsync<ArgumentException>(() => Store(library)
+        // Whether Execute may be chosen is the settings service's check (master switch, acknowledged dry-run); the
+        // store keeps the mode by name like any other.
+        var saved = await Store(library)
             .SaveNewVersionAsync(DryRun() with
             {
                 Mode = AutomationMode.Execute,
-            }));
+            });
 
-        Assert.Equal(0, await CountAsync(library));
+        Assert.Equal(AutomationMode.Execute, saved.Mode);
+        Assert.Equal(AutomationMode.Execute, (await Store(library).GetCurrentAsync()).Mode);
+        Assert.Equal(1, await CountAsync(library));
     }
 
     public static TheoryData<AutomationLibrary, string> InvalidDryRunCases =>
