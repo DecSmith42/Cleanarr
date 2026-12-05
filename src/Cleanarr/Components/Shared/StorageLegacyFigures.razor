@@ -1,0 +1,43 @@
+@using Cleanarr.Application.Storage
+@using Cleanarr.Components.Pages
+@* One library's single-path figures on /storage in legacy mode. Figures and fixed texts only, never a path. *@
+@if (Preview.State == StorageOverviewPreviewState.Available)
+{
+    <MudSimpleTable Dense="true" Elevation="0" aria-label="@($"{Library} storage figures")">
+        <tbody>
+        <tr>
+            <th scope="row">Free / total</th>
+            <td data-testid="storage-legacy-free">
+                @StoragePage.FormatBytes(Preview.FreeBytes) / @StoragePage.FormatBytes(Preview.TotalBytes)
+            </td>
+        </tr>
+        <tr>
+            <th scope="row">Buffer</th>
+            <td>@StoragePage.FormatBytes(Preview.BufferBytes)</td>
+        </tr>
+        <tr>
+            <th scope="row">Preview</th>
+            <td>
+                <StoragePreviewCell Preview="Preview" Library="@Library"/>
+            </td>
+        </tr>
+        </tbody>
+    </MudSimpleTable>
+}
+else
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" data-testid="storage-preview-withheld">
+        @Preview.WithheldReason
+    </MudAlert>
+}
+
+@code {
+
+    [Parameter][EditorRequired]
+    public required StorageOverviewPreview Preview { get; set; }
+
+    /// <summary>The library's lower-case display name, such as "movie" or "TV".</summary>
+    [Parameter][EditorRequired]
+    public required string Library { get; set; }
+
+}

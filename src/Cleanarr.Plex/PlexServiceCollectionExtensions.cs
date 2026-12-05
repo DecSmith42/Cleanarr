@@ -19,7 +19,11 @@ public static class PlexServiceCollectionExtensions
                 "The Plex client configuration is invalid.")
             .ValidateOnStart();
 
-        services.AddHttpClient<IPlexClient, PlexClient>();
+        services
+            .AddHttpClient<IPlexClient, PlexClient>()
+            // Never follow a redirect: it would send the credential to whatever address the redirect names. A 3xx
+            // reaches the client instead, which fails it.
+            .UseSocketsHttpHandler(static (handler, _) => handler.AllowAutoRedirect = false);
 
         return services;
     }

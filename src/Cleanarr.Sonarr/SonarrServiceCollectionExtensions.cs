@@ -27,7 +27,10 @@ public static class SonarrServiceCollectionExtensions
             httpClient.BaseAddress = baseAddress;
             httpClient.DefaultRequestHeaders.Accept.Add(new("application/json"));
             httpClient.DefaultRequestHeaders.Add("X-Api-Key", options.ApiKey);
-        });
+        })
+        // Never follow a redirect: it would send the credential to whatever address the redirect names, and could
+        // turn a DELETE into a GET that answers 200. A 3xx reaches the client instead, which fails it.
+        .UseSocketsHttpHandler(static (handler, _) => handler.AllowAutoRedirect = false);
 
         return services;
     }

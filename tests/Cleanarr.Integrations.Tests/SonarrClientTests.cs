@@ -252,6 +252,23 @@ public sealed class SonarrClientTests
             .SetEpisodesMonitoredAsync([11], false));
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.SeeOther)]
+    [InlineData(HttpStatusCode.TemporaryRedirect)]
+    [InlineData(HttpStatusCode.PermanentRedirect)]
+    public async Task SetEpisodesMonitoredAsync_ARedirectStatusIsNeverAConfirmationOrAPlainError(HttpStatusCode status)
+    {
+        // The registered handler does not follow redirects, so the 3xx itself reaches the client.
+        var handler = SnapshotHttpMessageHandler.Returning("""[{"id":11,"monitored":false}]""", status);
+        await using var provider = CreateProvider(handler);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => provider
+            .GetRequiredService<ISonarrClient>()
+            .SetEpisodesMonitoredAsync([11], false));
+
+        Assert.Single(handler.Requests);
+    }
+
     /// <summary>
     ///     Answers the way HttpClient reports a followed redirect: the response's request message is the final request,
     ///     with the method and address the redirect led to.

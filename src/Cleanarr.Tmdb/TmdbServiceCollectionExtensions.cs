@@ -32,6 +32,9 @@ public static class TmdbServiceCollectionExtensions
                 if (!string.IsNullOrWhiteSpace(options.AccessToken))
                     httpClient.DefaultRequestHeaders.Authorization = new("Bearer", options.AccessToken);
             })
+            // Never follow a redirect: it would send the credential to whatever address the redirect names. A 3xx
+            // reaches the client instead, which fails it.
+            .UseSocketsHttpHandler(static (handler, _) => handler.AllowAutoRedirect = false)
             .RemoveAllLoggers();
 
         return services;

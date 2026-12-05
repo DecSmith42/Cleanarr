@@ -183,7 +183,7 @@ and 06 both follow this.
     (`SonarrSeasonManagementService` on the shared series revalidator's new season entry point, the read-only preflight,
     `SeasonDeleteDialog`, the season row delete and "Delete remaining files"; differences from the design are listed
     under PR 5 in design 06). The optional 6a-c remain.
-11. 07 PRs 1-6, after 01 PR 3. Done: 07 PRs 1-5. 07 PR 1, volume identity and the shared `StorageVolumeMeasurer`; 07 PR 2,
+11. 07 PRs 1-6, after 01 PR 3. Done: 07 PRs 1-6 (ships item 7). 07 PR 1, volume identity and the shared `StorageVolumeMeasurer`; 07 PR 2,
     storage layout configuration and startup validation, with volume mode withholding every preview; 07 PR 3, Radarr
     and Sonarr paths, allocation during movie and TV runs, and the `AddMultiVolumeStorage` migration (fingerprints,
     allocations, and the volume measurement tables PR 4 writes); 07 PR 4, the measurement-set service with timeouts,
@@ -193,7 +193,9 @@ and 06 both follow this.
     `IVolumeModeIndicator` to the registered `StorageLayout`. 07 PR 5, the per-volume cards on both ranking pages with
     each group's own delete-through-rank and its per-group checks, the Volume column, the run volume tables, the TV
     `FailureAffects` cases for `Storage` and `StorageAllocation`, and the `MultiVolume` E2E scenario (differences from
-    the design are listed under PR 5 in design 07). PR 6 (`/storage`) remains.
+    the design are listed under PR 5 in design 07). 07 PR 6, `IStorageOverviewService` and the read-only `/storage` page
+    with the same-group movie plus TV projection, and the documentation (differences are listed under PR 6 in design
+    07; the `/storage` link from the TV page is a follow-up).
 12. Done: 08 PR 2 (persistence, domain models, and the deletion review flow). Done: 08 PR 3 (dry run: the dry-run
     runner, scheduler integration, startup sweep, cool-down, kill switch, `/automation` pages, and
     `IVolumeModeIndicator` wired to the registered `StorageLayout`).

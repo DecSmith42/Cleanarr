@@ -21,6 +21,9 @@ the series details, one season at a time, after explicit confirmation in a dialo
 file-level writes and the stepped audit model. Bulk season deletion, per-episode deletion, Sonarr import-list protection, the Seerr requester watch signal, clearing Seerr records after a deletion, and automated cleanup
 execution are not implemented. Automated cleanup is dry-run only (design 08 PR 3): each library's versioned automation
 policy is Off or DryRun, and a dry-run records what automation would delete within its limits and sends nothing.
+Storage can be measured on one path per library or, in volume mode (design 07), on several configured volumes, with
+items allocated to volumes at ranking time, per-volume-group previews on the ranking pages, and the read-only
+`/storage` overview.
 `deploy/compose/` is a supported sample Compose deployment for a LAN host. Keep user-facing claims and tests explicit about that boundary.
 
 ## Repository layout
@@ -72,6 +75,7 @@ deletion are not implemented.
 | `/ranking/movies` | Movie ranking, credits/protection actions, preview recommendations, and confirmed Radarr deletion |
 | `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations with a Whole series / Seasons toggle (the season preview has no delete action), confirmed Sonarr deletion, and season tables with Protect season and a confirmed season delete action in the details |
 | `/deletions` | Deletion audit trail (most recent attempts first), with a Needs review section and review dialog; season attempts show their target season, a step summary, the post-check and an expandable step list |
+| `/storage` | Read-only per-volume storage overview and same-volume movie plus TV projection; in legacy mode, each library's single preview side by side |
 | `/automation` | Automation overview: per-library status and blockers, Pause all / Resume, Run dry-run now, run history |
 | `/automation/runs/{id}` | One automation run: pinned versions, limits, start measurement, stop reason, and its items |
 | `/settings`, `/settings/movies` | Settings page, one tab per route; both open the movie tab: versioned movie scoring policy and protection-rule editing |
@@ -239,6 +243,15 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   read withholds the preview with `DeletionHistoryUnavailableReason`. The previews report the excluded series as
   `ExcludedChangedSonarrIds` and `ExcludedPendingSonarrIds` (per group as counts in volume mode), and the page
   says how many were excluded and marks their rows.
+- `IStorageOverviewService` (`Cleanarr.Application.Storage`, scoped) serves `/storage` and has no destructive member.
+  In volume mode it takes one measurement set and passes that one instance to the movie and TV workflows'
+  measurement-set overloads, sequentially because they share the scope's database context, with the latest movie
+  snapshots and the latest completed TV run (its own fingerprint and allocations, as the TV query reads them). Rows come
+  from the set (each group, and each volume that formed no group), never from either outcome, and each library's entry is
+  joined by group name. Whether a library maps a row is read from the layout, so a mapped row with no entry is withheld,
+  not shown as unmapped. Legacy mode never measures volumes, calls the legacy overloads and never combines. The page
+  (`Components/Pages/StoragePage.razor`) shows labels, figures and fixed texts (`StorageOverviewText`,
+  `StorageVolumeDisplay`) only, and no delete control.
 - Recommendations remain preview-only. The Radarr and Sonarr management services revalidate stable identities and then,
   immediately before each explicitly confirmed deletion request, re-run the ranking eligibility and protection evaluators
   against current manager data, current rules and policy, and TMDb metadata. Watch activity is not re-aggregated: the
@@ -621,6 +634,16 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
 - Preserve reverse-proxy path prefixes by normalizing base URLs with a trailing slash and using relative API paths without
   a leading slash.
 - Reject base URLs containing a query or fragment and reject line breaks in header values.
+- No client follows redirects. Each registration sets `AllowAutoRedirect = false` on its primary handler
+  (`UseSocketsHttpHandler`), because a followed redirect sends the credential (a header, or Tautulli's and TMDb's
+  query-string key) to whatever address it names, and a 303 turns a DELETE into a GET that can answer 200. A 3xx is a
+  failure: a read fails with an `HttpRequestException` carrying the status, never an empty or valid result, and the
+  Radarr movie DELETE and every Sonarr write (`DeleteSeriesAsync`, `DeleteEpisodeFileAsync`,
+  `SetEpisodesMonitoredAsync`) throw `InvalidDataException`, because the outcome is unknown: never success,
+  `NotFound` or a plain error status. `DeletionAuditor` records that as Failed with `InvalidResponse` and
+  `DeleteRequestSent=true` (a season step as Unknown), so it needs review. The writes also keep a final-request check,
+  in case a handler that follows redirects is ever wired in. No message names the address or the `Location` header.
+  `RedirectTests` runs every client through its real registration against a loopback server that redirects.
 - Do not log API keys, access tokens, authorization headers, request URIs containing secrets, or sensitive activity data.
 - Tautulli requires its API key in the query string. Keep default `HttpClient` logging disabled and ensure transport
   exceptions cannot expose the URI.
@@ -647,10 +670,10 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   exactly the requested episodes, each with the requested flag). Each sends exactly one request and never retries.
   Other failure statuses keep `HttpRequestException.StatusCode`; a transport failure or timeout has none, because
   Sonarr may have applied it, and a timeout carries an inner `TimeoutException`, which `DeletionAuditor` records as
-  `Timeout`. An answer to a followed redirect (the final request has another method or address, such as a DELETE
-  turned into a GET of a login page) is an `InvalidDataException`, never `Deleted`, `NotFound` or a confirmation; the
-  existing reads and the whole-series DELETE do not check this yet. In `src`, only the client, the E2E fake, the auditor and
-  the season management service reference them (`SeasonWrites_AreReachableOnlyThroughTheSeasonService` enforces it). `FakeSonarrClient` records file deletes and monitoring
+  `Timeout`. A 3xx answer, or an answer to a followed redirect (the final request has another method or address), is
+  an `InvalidDataException`, never `Deleted`, `NotFound` or a confirmation, as for every write (see the redirect rule
+  above). In `src`, only the client, the E2E fake, the auditor and the season management service reference
+  them (`SeasonWrites_AreReachableOnlyThroughTheSeasonService` enforces it). `FakeSonarrClient` records file deletes and monitoring
   changes (later reads reflect them), serves a configured queue and media-management settings, and injects faults:
   `FileDeleteFaults` (Fail, TimeOut or NotFound on the Nth file DELETE) and `MonitorException`.
 - `/status` must continue checking Radarr, Sonarr, Plex, and Tautulli independently, and Seerr when it is configured;
@@ -731,8 +754,11 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   top-billed people displayed in the UI. TV critic scoring and automatic import-list protection are not implemented.
 - TV and movie storage previews are independent alternatives, not additive savings. In volume mode each item is
   allocated to a volume at ranking time and each library previews per volume group; movie and TV selections never
-  mix. TV deletion is whole-series, through `SonarrSeriesManagementService`, or one season's files, through
-  `SonarrSeasonManagementService`.
+  mix. The only combined figure is `/storage`'s projection (design 07 section 11): the group's free bytes from the one
+  measurement set, counted once, plus the movie reclaim plus the TV reclaim, shown only when both previews are
+  available for that same group in that set. There is never one across groups, in legacy mode, or with either preview
+  withheld, and it is a projection, not a selection or a recommendation. TV deletion is whole-series, through
+  `SonarrSeriesManagementService`, or one season's files, through `SonarrSeasonManagementService`.
 - The season preview (`RecommendSeasonsAsync`, design 06 section 9) is an alternative to the whole-series preview,
   never added to it, and preview only: the page shows one at a time and the preview offers no season delete (each
   season row has its own). It runs the same

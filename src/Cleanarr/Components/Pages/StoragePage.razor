@@ -1,0 +1,205 @@
+@page "/storage"
+@rendermode InteractiveServer
+@implements IDisposable
+@using Cleanarr.Application.Storage
+@using Cleanarr.Domain.Storage
+@inject IStorageOverviewService OverviewService
+@inject ILogger<StoragePage> Logger
+
+@* Read-only: this page never deletes. It shows labels and figures only, never a path. *@
+<PageTitle>Storage</PageTitle>
+
+<MudStack Spacing="4" data-testid="storage-page">
+    <div class="d-flex justify-space-between align-center gap-4 flex-wrap">
+        <div>
+            <MudText Typo="Typo.h3" GutterBottom="true">Storage</MudText>
+            <MudText Color="Color.Secondary">
+                Free space on each storage volume, with the movie and TV storage previews for it. Deletion stays on the
+                ranking pages.
+            </MudText>
+        </div>
+        <MudButton Variant="Variant.Outlined"
+                   StartIcon="@Icons.Material.Filled.Refresh"
+                   Disabled="_loading"
+                   OnClick="@LoadAsync">
+            Refresh
+        </MudButton>
+    </div>
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary"/>
+    }
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_error</MudAlert>
+    }
+
+    @if (_overview is { IsVolumeMode: false })
+    {
+        <MudPaper Class="pa-4" data-testid="storage-legacy">
+            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-3" data-testid="storage-not-configured">
+                @StorageOverviewText.NotConfigured
+            </MudAlert>
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
+                Each library has its own storage path and its own preview. Each is a separate preview, not additional
+                savings.
+            </MudText>
+            <MudGrid>
+                <MudItem xs="12" md="6">
+                    <MudPaper Outlined="true" Class="pa-4" Height="100%" data-testid="storage-legacy-movies">
+                        <MudText Typo="Typo.h6" HtmlTag="h2" GutterBottom="true">Movies</MudText>
+                        <StorageLegacyFigures Preview="_overview.LegacyMovie!" Library="movie"/>
+                    </MudPaper>
+                </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudPaper Outlined="true" Class="pa-4" Height="100%" data-testid="storage-legacy-tv">
+                        <MudText Typo="Typo.h6" HtmlTag="h2" GutterBottom="true">TV</MudText>
+                        <StorageLegacyFigures Preview="_overview.LegacyTv!" Library="TV"/>
+                    </MudPaper>
+                </MudItem>
+            </MudGrid>
+        </MudPaper>
+    }
+    else if (_overview is { IsVolumeMode: true })
+    {
+        <MudPaper Class="pa-4" data-testid="storage-volumes">
+            <MudText Typo="Typo.h6" HtmlTag="h2" GutterBottom="true">Volumes</MudText>
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3" data-testid="storage-projection-text">
+                @StorageOverviewText.Projection
+            </MudText>
+            @if (_overview.Rows.Count == 0)
+            {
+                <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">No storage volumes were measured.</MudAlert>
+            }
+            else
+            {
+                <MudTable Items="_overview.Rows" Dense="true" Elevation="0" Breakpoint="Breakpoint.Sm"
+                          aria-label="Storage volumes" data-testid="storage-volume-table">
+                    <HeaderContent>
+                        <MudTh>Volume</MudTh>
+                        <MudTh>Free / total</MudTh>
+                        <MudTh>Movie preview</MudTh>
+                        <MudTh>TV preview</MudTh>
+                        <MudTh>Both previews together</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd DataLabel="Volume" data-testid="@($"storage-row-{context.GroupName}")">
+                            <MudText Typo="Typo.body2"><strong>@context.GroupName</strong></MudText>
+                            @if (context.Members.Count > 1)
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                    One filesystem: @string.Join(", ", context.Members.Select(member => member.Value))
+                                </MudText>
+                            }
+                            @if (context.Status != StorageVolumeStatus.Available)
+                            {
+                                <MudChip T="string" Size="Size.Small" Color="Color.Warning">
+                                    @StorageVolumeDisplay.StatusLabel(context.Status)
+                                </MudChip>
+                            }
+                            @if (context.IdenticalFiguresWarning)
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Warning">
+                                    Another volume group reports exactly the same free and total space. If they are
+                                    one filesystem, the previews overlap.
+                                </MudText>
+                            }
+                        </MudTd>
+                        <MudTd DataLabel="Free / total" data-testid="storage-free">
+                            @(context.Status == StorageVolumeStatus.Available
+                                ? $"{FormatBytes(context.FreeBytes)} / {FormatBytes(context.TotalBytes)}"
+                                : StorageVolumeDisplay.WithheldMessage(context.Status, context.FailureCategory))
+                        </MudTd>
+                        <MudTd DataLabel="Movie preview" data-testid="storage-movie">
+                            <StoragePreviewCell Preview="context.Movie" Library="movie"/>
+                        </MudTd>
+                        <MudTd DataLabel="TV preview" data-testid="storage-tv">
+                            <StoragePreviewCell Preview="context.Tv" Library="TV"/>
+                        </MudTd>
+                        <MudTd DataLabel="Both previews together" data-testid="storage-combined">
+                            @if (context.CombinedFreeBytes is { } combined)
+                            {
+                                <MudText Typo="Typo.body2"><strong>@FormatBytes(combined) free</strong></MudText>
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">
+                                    Not combined: @context.NotCombinedReason
+                                </MudText>
+                            }
+                        </MudTd>
+                    </RowTemplate>
+                </MudTable>
+            }
+        </MudPaper>
+    }
+</MudStack>
+
+@code
+{
+    private readonly CancellationTokenSource _lifetime = new();
+    private StorageOverview? _overview;
+    private bool _loading = true;
+    private bool _disposed;
+    private int _loadVersion;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RendererInfo.IsInteractive)
+            return;
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (_disposed)
+            return;
+
+        var version = ++_loadVersion;
+        _loading = true;
+        _error = null;
+
+        StorageOverview? overview = null;
+        string? error = null;
+
+        try
+        {
+            overview = await OverviewService.GetAsync(_lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Could not load the storage overview ({ExceptionType}).", ex.GetType().Name);
+            error = "Unable to load the storage overview.";
+        }
+
+        // A newer load started while this one waited, so its result is the current one.
+        if (_disposed || version != _loadVersion)
+            return;
+
+        _overview = overview ?? _overview;
+        _error = error;
+        _loading = false;
+    }
+
+    internal static string FormatBytes(long? bytes) =>
+        bytes is null
+            ? "Unknown"
+            : $"{bytes.Value / (1024d * 1024 * 1024):N1} GB";
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

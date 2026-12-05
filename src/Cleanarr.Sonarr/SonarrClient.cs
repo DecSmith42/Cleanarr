@@ -151,12 +151,15 @@ public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(seriesId);
 
+        var path = $"api/v3/series/{seriesId}?deleteFiles=true&addImportListExclusion=false";
+
         try
         {
             using var response = await httpClient
-                .DeleteAsync($"api/v3/series/{seriesId}?deleteFiles=true&addImportListExclusion=false",
-                    cancellationToken)
+                .DeleteAsync(path, cancellationToken)
                 .ConfigureAwait(false);
+
+            ThrowIfRedirected(response, HttpMethod.Delete, path);
 
             if (!response.IsSuccessStatusCode)
                 throw new HttpRequestException($"Sonarr returned HTTP status {(int)response.StatusCode}.",
@@ -277,14 +280,18 @@ public sealed class SonarrClient(HttpClient httpClient) : ISonarrClient
     }
 
     /// <summary>
-    ///     Fails a write whose answer did not come from the request this client sent. The handler follows redirects, so a
-    ///     303 can turn a DELETE into a GET of a login page that answers 200, and a 307 or 308 can send the write again
-    ///     to another address. Neither answer tells Cleanarr what Sonarr did, so it reads as unreadable, never success.
+    ///     Fails a write whose answer is a redirect, or came from another request than the one this client sent. The
+    ///     registered handler never follows redirects, so a 3xx arrives here; it says nothing about what Sonarr did, so it
+    ///     reads as unreadable, never success, not found or a plain error. The final-request check guards a handler that
+    ///     does follow them, where a 303 turns a DELETE into a GET of a login page that answers 200 and a 307 or 308 sends
+    ///     the write again to another address. The message names neither the address nor the <c>Location</c> header.
     /// </summary>
     private void ThrowIfRedirected(HttpResponseMessage response, HttpMethod method, string path)
     {
-        // The handler that follows redirects always attaches the final request; with none attached, nothing was
-        // redirected.
+        if ((int)response.StatusCode is >= 300 and <= 399)
+            throw new InvalidDataException("Sonarr redirected the request, so its outcome is unknown.");
+
+        // A handler that follows redirects attaches the final request; with none attached, nothing was redirected.
         if (response.RequestMessage is not { } request)
             return;
 

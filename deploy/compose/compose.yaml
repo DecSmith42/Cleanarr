@@ -38,6 +38,10 @@ services:
       Storage__Path: /media/movies
       # Remove this line and the /media/tv mount below to withhold TV storage previews.
       Storage__TvPath: /media/tv
+      # Several volumes (see "Several volumes" in the README): remove Storage__Path and Storage__TvPath above, which
+      # cannot be combined with volumes, add one path per volume, and put the path mappings in cleanarr.env.
+      # Storage__Volumes__disk_a__Path: /media/disk_a
+      # Storage__Volumes__disk_b__Path: /media/disk_b
 
     volumes:
       # SQLite database and its journal files. Mount a directory, never the database file alone. Use a local disk:
@@ -62,6 +66,20 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # Several volumes: replace the two media mounts above with one read-only mount per volume, each a directory on
+      # that volume.
+      # - type: bind
+      #   source: /path/to/disk_a/movies
+      #   target: /media/disk_a
+      #   read_only: true
+      #   bind:
+      #     create_host_path: false
+      # - type: bind
+      #   source: /path/to/disk_b/media
+      #   target: /media/disk_b
+      #   read_only: true
+      #   bind:
+      #     create_host_path: false
 
     # Hardening. The application writes only to /data, /tmp, and the app user's home directory.
     read_only: true
