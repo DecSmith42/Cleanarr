@@ -8,8 +8,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 > Cleanarr is in early development. Recommendations remain previews and are never executed automatically: automated
 > cleanup runs only as a dry run, which records what it would delete and sends nothing. The ranking
 > pages offer explicit, confirmed Radarr and Sonarr actions that delete selected movie or whole-series records and
-> their media files. Seasons can be ranked, previewed, and protected, but per-season and per-episode deletion is not
-> supported.
+> their media files, or one season's files at a time. Per-episode deletion is not supported.
 
 > [!WARNING]
 > Cleanarr requires a single-admin login, and it still must not be exposed to the internet. It can delete media, and on
@@ -41,7 +40,9 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 - Check Radarr, Sonarr, Plex, and Tautulli independently on the service-status page, and Seerr when it is configured.
 - Rank each Sonarr series as one candidate, including all its locally stored seasons, episodes, and specials.
 - Optionally rank each season of each series for review, with its own scores, owned files, and watch activity, and
-  preview seasons as an alternative to the whole-series preview. Season deletion is not available.
+  preview seasons as an alternative to the whole-series preview.
+- Delete one season's files from its row, after confirming in a dialog that asks what to do with monitoring, with a
+  step-by-step audit entry and a "Delete remaining files" retry when an attempt stopped part-way.
 - Protect a single season. A season protection also blocks deleting the whole series, which would delete that season.
 - Aggregate episode plays and distinct viewers across a show, with series-level TMDb ratings, creators, cast, and companies.
 - Configure separate TV scoring weights, normalization caps, grace periods, and hard-veto protections.
@@ -62,7 +63,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 | `/status` | Independent Radarr, Sonarr, Plex, and Tautulli health checks, plus an optional Seerr check |
 | `/radarr` | Radarr movie inventory joined with Tautulli watch counts and last-watched dates |
 | `/ranking/movies` | Movie ranking, credits, protection actions, preview recommendations, and confirmed Radarr deletion |
-| `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, whole-series or season preview recommendations, confirmed Sonarr deletion, and season rows with a Protect season action |
+| `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, whole-series or season preview recommendations, confirmed Sonarr deletion, and season rows with Protect season and a confirmed season delete action |
 | `/storage` | Read-only storage overview: each library's free space and preview, or, with several volumes, every volume with its movie and TV previews and their combined projection on the same volume |
 | `/deletions` | Audit trail of the most recent movie, series and season deletion attempts, and a Needs review section for attempts whose outcome is unknown |
 | `/automation` | Automation status per library, Pause all automation / Resume, Run dry-run now, and run history |
@@ -135,8 +136,7 @@ more conservative stable-ID correlation described above.
   section lists every unresolved attempt however old, even ones beyond the 200 rows the history table shows.
 - **Upgrade note:** pending and failed-after-sending attempts recorded by earlier versions appear in Needs review, and
   raise the banner, straight after upgrading. Review each one once.
-- The audit trail can also record season attempts, ready for season deletion, which no page can start yet. A season
-  entry shows "Sonarr #id, season N", the monitoring choice, a step summary such as "Unmonitored 12 episodes; deleted 3
+- A season attempt's entry shows "Sonarr #id, season N", the monitoring choice, a step summary such as "Unmonitored 12 episodes; deleted 3
   of 5 files; 1 failed; 1 not attempted", what Sonarr reported afterwards, and an expandable list of each request with
   its Sonarr file ID, size, state, failure and time (never a path). A season entry is **Incomplete** when some files
   were deleted and some were not, or an outcome is unknown; Incomplete entries, pending ones, and failed ones after a
@@ -190,8 +190,8 @@ explicit findings, never favorable cleanup signals.
 
 #### Season ranking and the season preview
 
-Seasons are ranked for review and can be previewed and protected; season deletion is not available. Season ranking
-is off by default. Turn on "Rank seasons as candidates" in `/settings/tv`; the next TV run then adds a
+Seasons are ranked for review and can be previewed, protected, and deleted one at a time (see
+[Season deletion](#season-deletion)). Season ranking is off by default. Turn on "Rank seasons as candidates" in `/settings/tv`; the next TV run then adds a
 **Seasons** table to each series' details, with every season's status, season score, reclaimable bytes, plays, distinct
 viewers, last watched date, findings, and score breakdown. Season scores are comparable only with other seasons, never
 with series scores, and whole-series ranking is unchanged whether season ranking is on or off.
@@ -217,7 +217,8 @@ with series scores, and whole-series ranking is unchanged whether season ranking
 The **Whole series** / **Seasons** toggle above the storage recommendation switches between two previews. The season
 preview picks the highest-scoring recommendable seasons, across all series, until the free-space buffer is met, and each
 series' Seasons table shows its season ranks. It is an alternative to the whole-series preview, not additional savings:
-the page shows one at a time and never adds them together. It is preview only and has no delete action. It is withheld
+the page shows one at a time and never adds them together. It is preview only and has no delete action; each season row
+has its own. It is withheld
 under the same conditions as the whole-series preview (storage not measured or stale, a changed policy, stale source
 data, or protections changed since the ranking), when the ranking has no season rows, and whenever storage volumes are
 configured ("Season previews are not available when storage volumes are configured.").
@@ -231,6 +232,53 @@ Both TV previews leave out any series that a deletion attempt may have changed s
 deletion was sent and finished after the ranking started, until the next TV run, and one with an attempt that has no
 recorded outcome, until you review it on `/deletions` and TV ranking runs again. Their sizes are out of date, so the preview says how many it
 left out and their rows say why. Attempts that were refused or sent nothing are not counted.
+
+#### Season deletion
+
+Each season in a series' **Seasons** table has a **Delete** action in its expanded details, beside "Protect season",
+for a season that owns files. It deletes that season's files through Sonarr, and keeps the series in Sonarr. It
+needs season ranking turned on in the current TV policy and the season in the latest completed TV ranking. Bulk season
+deletion is not available.
+
+1. Cleanarr first reads, without changing anything, the files the season owns in Sonarr now, Sonarr's recycle-bin and
+   "unmonitor deleted episodes" settings, and the season's latest deletion attempt. If any of it cannot be read, nothing
+   opens and nothing is sent.
+2. The dialog shows the series, the season, and its file count and size now, and says so if they differ from the
+   ranking. It says whether Sonarr has a recycle bin (the files are moved there) or not (they are deleted permanently);
+   no path is ever shown. Season cleanup always removes files: Sonarr's episode-file delete has no "keep files" option.
+3. You must choose what happens to monitoring; nothing is preselected and the delete button stays disabled until you
+   choose. **Unmonitor** every episode of the season, so Sonarr does not download it again, or **leave monitoring
+   unchanged**, in which case Sonarr may download the episodes again. If Sonarr is set to unmonitor deleted episodes,
+   the dialog says it will unmonitor them either way. Cancel or closing the dialog sends nothing.
+4. Cleanarr then checks everything again against current data, like a whole-series delete: every series-level check
+   (identity, the ranking, eligibility, every series protection, stale watch data, and the live Seerr check when the
+   request rule is on), then the season's own checks and protections, including a Season rule for that season and
+   specials protection. It refuses, sending nothing, when the season's watch data no longer fits the current policy,
+   when Sonarr has files in the season that the dialog did not count, or files or episodes that the ranking did not see, a download for the season is queued (or the queue cannot be read), the season has no files left, or
+   Sonarr's recycle-bin or unmonitor setting changed since the dialog opened.
+5. Cleanarr unmonitors the season's episodes first when you chose that, then deletes the season's files one at a time,
+   lowest file ID first, with one Sonarr request per file and no automatic retries. Before each file it checks that the
+   TV policy and protection rules were not saved since the attempt started, and that Sonarr still files that file under
+   the same season with the same episodes; any change stops the attempt before that file. No request is sent more than
+   10 minutes after the checks began.
+6. The attempt stops at the first request that fails or gets no answer. A file Sonarr says is already gone counts as
+   deleted only after Cleanarr reads the series' files again and the file is not there. Afterwards Cleanarr reads the
+   files again and reports any targeted file Sonarr still lists, and any new file that arrived in the season during the
+   attempt, which it never touches.
+
+The result is shown when the attempt ends, and the page reloads its ranking; the series is then marked as changed and
+left out of both previews until the next TV run. Its whole-series delete and its other seasons' deletes stay available.
+
+On `/deletions` the attempt is **Deleted**, **Refused** (nothing was deleted; it can still have unmonitored episodes),
+**Failed** (no file was deleted), or **Incomplete**: some files were deleted and some were not, or a request's outcome
+is unknown. When a season's latest attempt is Incomplete, or has no recorded outcome, its **Delete** action reads
+**Delete remaining files**: a new, fully checked attempt that deletes only the files Sonarr still lists. A file whose earlier request had
+no answer is either gone or deleted again by the same file ID. A retry does not resolve the earlier entry, which stays
+in Needs review until you review it.
+
+The season's own monitored flag in Sonarr is not changed, so episodes a metadata refresh adds to that season later may
+be monitored. If your session ends while a season's files are being deleted, the rest of that season is still deleted,
+because you confirmed the whole season while signed in.
 
 TV has its own Seerr request rule with the same behavior as the movie rule, off by default, and the same requests
 block in each series' details. A request for any season
@@ -875,8 +923,8 @@ pixel-perfect baselines; never commit them.
 
 Cleanarr is not ready to manage a production library automatically. Movie and whole-series TV ranking, preview
 recommendations, explicitly confirmed deletion through Radarr or Sonarr, an audit trail of deletion attempts, and
-automated cleanup as a dry run only are implemented. Seasons can be ranked, previewed, and protected, but not deleted.
-Per-episode ranking, per-season and per-episode deletion, Sonarr import-list protection, automated cleanup execution,
+automated cleanup as a dry run only are implemented. Seasons can be ranked, previewed, protected, and deleted one at a
+time. Per-episode ranking, bulk season deletion, per-episode deletion, Sonarr import-list protection, automated cleanup execution,
 a Seerr requester watch signal, and clearing Seerr records after a deletion remain unimplemented. Access control is a single admin login by design; additional users,
 roles, or viewer accounts are not planned.
 

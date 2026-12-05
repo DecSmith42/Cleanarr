@@ -58,6 +58,7 @@ public static class ApplicationServiceCollectionExtensions
             sp.GetRequiredService<IClock>(),
             sp.GetRequiredService<ILogger<DeletionAuditor>>()));
         services.AddScoped<ISonarrSeriesManagementService, SonarrSeriesManagementService>();
+        services.AddScoped<ISonarrSeasonManagementService, SonarrSeasonManagementService>();
         // The shared revalidators, for automation's dry-run. The management services build their own from the same
         // dependencies, so manual deletion is unchanged and every path runs the same revalidation code.
         services.AddScoped<IMovieDeletionRevalidator, MovieDeletionRevalidator>();

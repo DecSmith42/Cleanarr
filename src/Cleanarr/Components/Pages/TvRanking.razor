@@ -5,7 +5,10 @@
 @inject ITvRankingQueryService RankingService
 @inject ITvRankingSettingsService SettingsService
 @inject ITvRankingProgressReporter Progress
+@using Cleanarr.Application.Protection
 @inject ISonarrSeriesManagementService SonarrSeriesManagement
+@inject ISonarrSeasonManagementService SonarrSeasonManagement
+@inject IDialogService DialogService
 @inject IJSRuntime JavaScript
 @inject ISnackbar Snackbar
 @inject Cleanarr.Domain.Storage.StorageLayout StorageLayout
@@ -19,7 +22,7 @@
             <MudText Color="Color.Secondary">
                 Review whole-series cleanup candidates ranked by the current TV scoring policy, and, when season
                 candidates are on, each series' seasons, with a season preview as an alternative to the whole-series
-                preview. Nothing is deleted automatically.
+                preview. Each season's files can be deleted from its row. Nothing is deleted automatically.
             </MudText>
         </div>
         <MudStack Row="true" Spacing="2">
@@ -37,7 +40,9 @@
     <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
         Recommendations are a dry-run report. Deleting a series is a separate, explicit action that requires
         confirmation and removes its Sonarr record and every locally stored episode file. Seasons can be reviewed in
-        each series' details, previewed, and protected, but season deletion is not available.
+        each series' details, previewed, and protected. Deleting a season is a separate action from its row in the
+        series' Seasons table: it asks you to confirm and to choose what happens to monitoring, then deletes only the
+        episode files the season owns and keeps the Sonarr record.
     </MudAlert>
     <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
         Sonarr import-list protection is not implemented. Use TV series, people, company, tag, or manual protections
@@ -146,8 +151,8 @@
             <MudPaper Class="pa-4" data-testid="tv-season-recommendation">
                 <MudText Typo="Typo.h6" GutterBottom="true">Season storage recommendation</MudText>
                 <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
-                    This is an alternative to the other preview, not additional savings. Season deletion is not
-                    available, so this preview offers no delete action.
+                    This is an alternative to the other preview, not additional savings. It is preview only and offers
+                    no bulk delete; a season can be deleted from its row in the series' Seasons table.
                 </MudText>
                 <TvChangedSeriesNotice Changed="@_overview.SeasonRecommendations.ExcludedChangedSonarrIds.Count"
                                        Pending="@_overview.SeasonRecommendations.ExcludedPendingSonarrIds.Count"/>
@@ -669,7 +674,10 @@
                                                    SeasonRanks="@_seasonRanks.GetValueOrDefault(context.SonarrId)"
                                                    OnProtect="@ProtectSeasonAsync"
                                                    IsProtected="@IsSeasonProtected"
-                                                   Protecting="@_protecting"/>
+                                                   Protecting="@_protecting"
+                                                   OnDelete="@ConfirmDeleteSeasonAsync"
+                                                   OffersRetry="@SeasonOffersRetry"
+                                                   Deleting="@_deleteInProgress"/>
 
                                     <MudText Typo="Typo.caption" Class="mt-2">
                                         Source timestamps - Sonarr: @FormatDate(context.InventoryAsOfUtc);
@@ -711,6 +719,11 @@
     private TvRankingOverview? _overview;
     private IReadOnlyList<TvRankingItem> _rows = [];
     private IReadOnlyList<TvProtectionRule> _protections = [];
+
+    // The latest audit entry of each season that has one, so a row can offer "Delete remaining files".
+    private IReadOnlyDictionary<SeasonAttemptKey, SeasonDeletionAttemptSummary> _seasonAttempts =
+        new Dictionary<SeasonAttemptKey, SeasonDeletionAttemptSummary>();
+
     private TvRankingProgress? _progress;
     private Task? _progressMonitor;
     private bool _loading = true;
@@ -760,8 +773,10 @@
         // the circuit may add to the original.
         var overview = await RankingService.GetOverviewAsync(_deletedSonarrIds.ToHashSet(), _lifetime.Token);
         var protections = await SettingsService.GetActiveProtectionRulesAsync(_lifetime.Token);
+        var seasonAttempts = await LoadSeasonAttemptsAsync();
 
         _overview = overview;
+        _seasonAttempts = seasonAttempts;
         _seriesBySonarrId = overview.Snapshots.DistinctBy(item => item.SonarrId).ToDictionary(item => item.SonarrId);
         _protections = protections;
 
@@ -848,6 +863,183 @@
                 : $"{SeriesLabel(series)}, {label}",
         });
     }
+
+    /// <summary>
+    ///     Reads the latest season attempts. A failure is not the page's: the rows then offer a plain delete, and the
+    ///     dialog's preflight still reads the season's own latest attempt.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<SeasonAttemptKey, SeasonDeletionAttemptSummary>> LoadSeasonAttemptsAsync()
+    {
+        try
+        {
+            return await SonarrSeasonManagement.GetLatestAttemptsAsync(_lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return new Dictionary<SeasonAttemptKey, SeasonDeletionAttemptSummary>();
+        }
+    }
+
+    private bool SeasonOffersRetry(TvSeasonRankingItem season) =>
+        _seasonAttempts.TryGetValue(new(season.SonarrId, season.SeasonNumber), out var attempt) && attempt.OffersRetry;
+
+    private static string SeasonLabel(int seasonNumber) =>
+        seasonNumber == 0
+            ? "Specials (season 0)"
+            : $"Season {seasonNumber}";
+
+    private Task ConfirmDeleteSeasonAsync(TvSeasonRankingItem season) =>
+        RunExclusiveDeleteAsync(() => DeleteSeasonAsync(season));
+
+    /// <summary>
+    ///     Design 06 section 10.2: a read-only preflight, then the dialog, then one confirmed attempt. Nothing is sent
+    ///     unless the preflight succeeded and the dialog returned a request. Every exception is handled here, so the
+    ///     gate's "nothing was deleted" message can never follow a request that was sent. After any attempt that
+    ///     reached the service the overview and latest attempts are reloaded and nothing is removed locally (section
+    ///     11.10), so design 06 D17 marks the series and excludes it from both previews.
+    /// </summary>
+    private async Task DeleteSeasonAsync(TvSeasonRankingItem season)
+    {
+        var label = $"{SeasonLabel(season.SeasonNumber)} of {GetSeriesLabel(season.SonarrId)}";
+        SeasonDeletionPreflight preflight;
+
+        try
+        {
+            preflight = await SonarrSeasonManagement.GetDeletionPreflightAsync(season.SonarrId,
+                season.SeasonNumber,
+                _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (SeasonDeletionPreflightException ex)
+        {
+            Snackbar.Add($"Unable to prepare the season deletion: {ex.Message}", Severity.Error);
+
+            return;
+        }
+        catch (Exception)
+        {
+            Snackbar.Add("Unable to prepare the season deletion. Nothing was deleted.", Severity.Error);
+
+            return;
+        }
+
+        SeasonDeletionRequest request;
+
+        // A dialog that cannot be shown or answered is not a confirmation.
+        try
+        {
+            var dialog = await DialogService.ShowAsync<SeasonDeleteDialog>(null,
+                new DialogParameters<SeasonDeleteDialog>
+                {
+                    { x => x.Preflight, preflight },
+                },
+                new()
+                {
+                    CloseOnEscapeKey = true,
+                    MaxWidth = MaxWidth.Small,
+                    FullWidth = true,
+                });
+
+            var result = await dialog.Result;
+
+            if (result is not { Canceled: false, Data: SeasonDeletionRequest confirmed })
+                return;
+
+            request = confirmed;
+        }
+        catch (Exception)
+        {
+            // Nothing has been sent yet.
+            return;
+        }
+
+        try
+        {
+            var result = await SonarrSeasonManagement.DeleteSeasonAsync(request, CancellationToken.None);
+            var (message, severity) = DescribeSeasonResult(label, result);
+            Snackbar.Add(message, severity);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (DeletionTargetBusyException)
+        {
+            Snackbar.Add($"Unable to delete {label}: another deletion of this series is in progress; nothing was " +
+                         "deleted.",
+                Severity.Warning);
+        }
+        catch (Exception ex)
+        {
+            // Every thrown case stops before anything is sent: a refusal, a changed identity, an unavailable audit or
+            // a source failure during revalidation. Their messages are fixed text, as for a series.
+            Snackbar.Add($"Unable to delete {label}: {ex.Message}", Severity.Error);
+        }
+
+        await ReloadAfterDeletionAsync();
+    }
+
+    /// <summary>The results snackbar for an attempt that passed its write-ahead (design 06 section 11.3 step 16).</summary>
+    private static (string Message, Severity Severity) DescribeSeasonResult(string label, SeasonDeletionResult result)
+    {
+        var files = result.Files;
+        var summary = SeasonDeleteDialog.SummarizeFiles(files);
+
+        var newFiles = result.PostCheckNewFileCount is { } count and > 0
+            ? count == 1
+                ? " A new file arrived in the season during the attempt and was not touched."
+                : $" {count} new files arrived in the season during the attempt and were not touched."
+            : string.Empty;
+
+        // A Refused attempt stopped before its first file DELETE, so only the record of that is missing.
+        if (!result.OutcomeRecorded && result.Outcome == DeletionAuditOutcome.Refused)
+            return ($"{label}: no files were deleted, because {DescribeSeasonStop(result.FailureCategory)} before the " +
+                    "first file, but the outcome could not be recorded; /deletions shows the attempt as pending. " +
+                    $"Confirm again to retry.{newFiles}",
+                Severity.Warning);
+
+        if (!result.OutcomeRecorded || result.Outcome == DeletionAuditOutcome.Pending)
+            return ($"The outcome of deleting {label} could not be recorded, so some files may have been deleted. " +
+                    $"Check /deletions, which shows the requests that were sent.{newFiles}",
+                Severity.Warning);
+
+        return result.Outcome switch
+        {
+            DeletionAuditOutcome.Deleted =>
+                ($"{label}: {SeasonDeleteDialog.FileCount(files.Deleted)} deleted.{newFiles}", Severity.Success),
+            DeletionAuditOutcome.Incomplete =>
+                ($"{label}: {summary}. Some files were not deleted; see /deletions, or use \"Delete remaining " +
+                 $"files\" to try again.{newFiles}",
+                    Severity.Warning),
+            DeletionAuditOutcome.Refused =>
+                ($"{label}: no files were deleted, because {DescribeSeasonStop(result.FailureCategory)} before the " +
+                 $"first file. Confirm again to retry.{newFiles}",
+                    Severity.Warning),
+            _ => ($"{label}: the deletion failed ({DescribeSeasonStop(result.FailureCategory)}); {summary}. See " +
+                  $"/deletions.{newFiles}",
+                Severity.Error),
+        };
+    }
+
+    private static string DescribeSeasonStop(DeletionFailureCategory? category) =>
+        category switch
+        {
+            DeletionFailureCategory.ConditionsChanged => "Sonarr or the TV settings changed",
+            DeletionFailureCategory.TimeLimitReached => "the attempt reached its time limit",
+            DeletionFailureCategory.Cancelled => "the attempt was cancelled",
+            DeletionFailureCategory.Timeout => "a request timed out",
+            DeletionFailureCategory.ServiceUnavailable => "a service was unavailable",
+            DeletionFailureCategory.InvalidResponse => "a service returned an unreadable response",
+            DeletionFailureCategory.AuditUnavailable => "the audit record could not be saved",
+            _ => "an unexpected error occurred",
+        };
 
     private enum PreviewMode
     {

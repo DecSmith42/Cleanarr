@@ -137,9 +137,53 @@ public sealed class FakeSonarrClient(
         if (InventoryException is not null)
             throw InventoryException;
 
-        return Series
-            .Where(series => !_deletedSeriesIds.Contains(series.Id))
+        lock (_gate)
+            return Series
+                .Where(series => !_deletedSeriesIds.Contains(series.Id))
+                .Select(WithCurrentStatistics)
+                .ToArray();
+    }
+
+    /// <summary>
+    ///     Sonarr's summary counts follow deleted episode files, so a series whose files were deleted reports smaller
+    ///     statistics afterwards, as Sonarr does. Call under the gate.
+    /// </summary>
+    private SonarrSeries WithCurrentStatistics(SonarrSeries series)
+    {
+        if (_deletedFileIds.Count == 0 ||
+            series.Statistics is not { } statistics ||
+            !EpisodeFiles.TryGetValue(series.Id, out var files))
+            return series;
+
+        var deleted = files
+            .Where(file => _deletedFileIds.Contains(file.Id))
             .ToArray();
+
+        if (deleted.Length == 0)
+            return series;
+
+        return new()
+        {
+            Id = series.Id,
+            TvdbId = series.TvdbId,
+            TmdbId = series.TmdbId,
+            ImdbId = series.ImdbId,
+            Title = series.Title,
+            Year = series.Year,
+            Status = series.Status,
+            Monitored = series.Monitored,
+            SeriesType = series.SeriesType,
+            Added = series.Added,
+            Path = series.Path,
+            Tags = series.Tags,
+            Statistics = new()
+            {
+                EpisodeCount = statistics.EpisodeCount,
+                TotalEpisodeCount = statistics.TotalEpisodeCount,
+                EpisodeFileCount = statistics.EpisodeFileCount - deleted.Length,
+                SizeOnDisk = statistics.SizeOnDisk - deleted.Sum(file => file.Size),
+            },
+        };
     }
 
     public async Task<SonarrMediaManagementSettings> GetMediaManagementSettingsAsync(

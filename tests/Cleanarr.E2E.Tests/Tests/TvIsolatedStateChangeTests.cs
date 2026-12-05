@@ -973,6 +973,450 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                     .ToContainTextAsync("season 1");
             });
 
+    /// <summary>
+    ///     Design 06 PR 5, the dialog flow: Delete runs the preflight and opens the dialog, which shows what Sonarr
+    ///     reports for the season now and keeps the confirm button disabled until a monitoring option is chosen. The
+    ///     confirmed attempt unmonitors the season and deletes both owned files through Sonarr, the row stays on the
+    ///     page, and <c>/deletions</c> records one Deleted season entry.
+    /// </summary>
+    [Fact]
+    public Task TvSeasonDeletion_DialogFlowDeletesTheOwnedFilesAndIsAudited() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                await PrepareSeasonDeletionAsync(host);
+                var details = await ExpandSeasonAsync(page);
+                var delete = details.GetByTestId("delete-ranking-season");
+
+                await Expect(delete)
+                    .ToHaveTextAsync("Delete");
+
+                await delete.ClickAsync();
+
+                var dialog = page.GetByRole(AriaRole.Dialog);
+
+                await Expect(dialog)
+                    .ToContainTextAsync("Delete season 2 files?");
+
+                await Expect(dialog.GetByTestId("season-delete-target"))
+                    .ToContainTextAsync("Moss Archive, season 2: Sonarr reports 2 files owned by this season now, 2.8 GB.");
+
+                await Expect(dialog.GetByTestId("season-delete-differs"))
+                    .ToHaveCountAsync(0);
+
+                await Expect(dialog.GetByTestId("season-delete-files"))
+                    .ToHaveTextAsync(
+                        "Sonarr deletes these files. A recycle bin is configured in Sonarr, so it moves them there.");
+
+                await Expect(dialog.GetByTestId("season-delete-auto-unmonitor"))
+                    .ToHaveCountAsync(0);
+
+                var confirm = page.GetByTestId("season-delete-confirm");
+
+                await Expect(confirm)
+                    .ToHaveTextAsync("Delete season files");
+
+                await Expect(confirm)
+                    .ToBeDisabledAsync();
+
+                await dialog
+                    .GetByText("Unmonitor every episode in season 2, so Sonarr does not download it again.")
+                    .ClickAsync();
+
+                await Expect(confirm)
+                    .ToBeEnabledAsync();
+
+                await confirm.ClickAsync();
+
+                await Expect(page.GetByText("Season 2 of Moss Archive (2018): 2 files deleted."))
+                    .ToBeVisibleAsync();
+
+                await Expect(dialog)
+                    .ToHaveCountAsync(0);
+
+                var sonarr = Sonarr(host);
+                Assert.Equal([1_000_021, 1_000_023], sonarr.DeletedEpisodeFileIds.Order());
+                Assert.Equal(2, sonarr.EpisodeFileDeleteRequests);
+                Assert.Equal(1, sonarr.MonitorRequests);
+
+                // Both episodes of season 2 were set unmonitored.
+                var monitored = sonarr.MonitoredOverrides;
+                Assert.Equal([10_000_221, 10_000_222], monitored.Keys.Order());
+                Assert.All(monitored.Values, Assert.False);
+
+                Assert.Empty(sonarr.DeletedSeriesIds);
+
+                // Nothing is removed locally: the series row stays, now marked as changed.
+                await Expect(SeriesRow(page, SeasonSeriesId).GetByTestId("tv-series-changed"))
+                    .ToHaveTextAsync("Changed by a deletion since this ranking; sizes are out of date.");
+
+                await session.GotoAsync(AppRoutes.DeletionHistory);
+                var history = page.GetByTestId("deletion-audit-table");
+
+                await Expect(Ui.CellsFor(history, "Target"))
+                    .ToHaveCountAsync(1);
+
+                await Expect(Ui.CellsFor(history, "Target"))
+                    .ToContainTextAsync($"Sonarr #{SeasonSeriesId}, season {SeasonNumber}");
+
+                await Expect(Ui.CellsFor(history, "Action"))
+                    .ToContainTextAsync("Single row");
+
+                await Expect(Ui.CellsFor(history, "Outcome"))
+                    .ToContainTextAsync("Deleted");
+            });
+
+    /// <summary>
+    ///     The monitoring choice is required: the dialog opens with nothing selected and the confirm button disabled.
+    ///     Closing it with Escape sends nothing.
+    /// </summary>
+    [Fact]
+    public Task TvSeasonDeletion_RequiresAMonitoringChoice() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                await PrepareSeasonDeletionAsync(host);
+                var details = await ExpandSeasonAsync(page);
+
+                await details
+                    .GetByTestId("delete-ranking-season")
+                    .ClickAsync();
+
+                var dialog = page.GetByRole(AriaRole.Dialog);
+                var confirm = page.GetByTestId("season-delete-confirm");
+
+                await Expect(confirm)
+                    .ToBeDisabledAsync();
+
+                await Expect(dialog.GetByRole(AriaRole.Radio))
+                    .ToHaveCountAsync(2);
+
+                // The required group is named by its heading, so screen readers announce its purpose.
+                await Expect(dialog.GetByRole(AriaRole.Radiogroup,
+                        new()
+                        {
+                            Name = "Monitoring after deletion",
+                        }))
+                    .ToBeVisibleAsync();
+
+                foreach (var radio in await dialog
+                             .GetByRole(AriaRole.Radio)
+                             .AllAsync())
+                    await Expect(radio)
+                        .Not
+                        .ToBeCheckedAsync();
+
+                await dialog
+                    .GetByText("Leave monitoring unchanged. Sonarr may download these episodes again.")
+                    .ClickAsync();
+
+                await Expect(confirm)
+                    .ToBeEnabledAsync();
+
+                await page.Keyboard.PressAsync("Escape");
+
+                await Expect(dialog)
+                    .ToHaveCountAsync(0);
+
+                await AssertNothingSentAsync(session, host);
+            });
+
+    /// <summary>
+    ///     A double click opens one dialog, because the page's delete gate is held across the preflight and the dialog.
+    ///     Cancel sends nothing: no monitoring change, no file DELETE, and no audit entry.
+    /// </summary>
+    [Fact]
+    public Task TvSeasonDeletion_CancelSendsNothing() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                await PrepareSeasonDeletionAsync(host);
+                var details = await ExpandSeasonAsync(page);
+
+                await details
+                    .GetByTestId("delete-ranking-season")
+                    .DblClickAsync();
+
+                var dialog = page.GetByRole(AriaRole.Dialog);
+
+                await Expect(dialog)
+                    .ToHaveCountAsync(1);
+
+                await dialog
+                    .GetByText("Unmonitor every episode in season 2, so Sonarr does not download it again.")
+                    .ClickAsync();
+
+                await page
+                    .GetByTestId("season-delete-cancel")
+                    .ClickAsync();
+
+                await Expect(dialog)
+                    .ToHaveCountAsync(0);
+
+                await Expect(details.GetByTestId("delete-ranking-season"))
+                    .ToBeEnabledAsync();
+
+                await AssertNothingSentAsync(session, host);
+            });
+
+    /// <summary>
+    ///     A failure on the second file DELETE leaves the first file deleted and the attempt Incomplete on
+    ///     <c>/deletions</c>. The row then offers "Delete remaining files", whose dialog summarizes the earlier attempt,
+    ///     and the retry deletes only the file that remained.
+    /// </summary>
+    [Fact]
+    public Task TvSeasonDeletion_PartialFailureIsIncompleteAndTheRetryDeletesOnlyTheRemainingFile() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                await PrepareSeasonDeletionAsync(host);
+
+                var sonarr = Sonarr(host);
+
+                sonarr.FileDeleteFaults = new Dictionary<int, FakeSonarrFileFault>
+                {
+                    [2] = FakeSonarrFileFault.Fail,
+                };
+
+                var details = await ExpandSeasonAsync(page);
+                var delete = details.GetByTestId("delete-ranking-season");
+
+                await delete.ClickAsync();
+                await ConfirmSeasonDeletionAsync(page, "Delete season files");
+
+                await Expect(page.GetByText(
+                        "Season 2 of Moss Archive (2018): 1 of 2 files deleted; 1 failed. Some files were not deleted",
+                        new()
+                        {
+                            Exact = false,
+                        }))
+                    .ToBeVisibleAsync();
+
+                await Expect(delete)
+                    .ToHaveTextAsync("Delete remaining files");
+
+                var deletedFirst = Assert.Single(sonarr.DeletedEpisodeFileIds);
+                Assert.Equal(2, sonarr.EpisodeFileDeleteRequests);
+
+                await session.GotoAsync(AppRoutes.DeletionHistory);
+                var history = page.GetByTestId("deletion-audit-table");
+
+                await Expect(Ui.CellsFor(history, "Outcome"))
+                    .ToHaveCountAsync(1);
+
+                await Expect(Ui.CellsFor(history, "Outcome"))
+                    .ToContainTextAsync("Incomplete");
+
+                await session.GotoAsync(AppRoutes.TvRanking);
+                details = await ExpandSeasonAsync(page);
+                delete = details.GetByTestId("delete-ranking-season");
+
+                await Expect(delete)
+                    .ToHaveTextAsync("Delete remaining files");
+
+                await delete.ClickAsync();
+
+                await Expect(page
+                        .GetByRole(AriaRole.Dialog)
+                        .GetByTestId("season-delete-latest-attempt"))
+                    .ToContainTextAsync("The latest attempt on this season was incomplete: 1 of 2 files deleted; 1 failed.");
+
+                await Expect(page
+                        .GetByRole(AriaRole.Dialog)
+                        .GetByTestId("season-delete-target"))
+                    .ToContainTextAsync("Sonarr reports 1 file owned by this season now");
+
+                await ConfirmSeasonDeletionAsync(page, "Delete remaining files");
+
+                await Expect(page.GetByText("Season 2 of Moss Archive (2018): 1 file deleted."))
+                    .ToBeVisibleAsync();
+
+                Assert.Equal([1_000_021, 1_000_023], sonarr.DeletedEpisodeFileIds.Order());
+                Assert.Contains(deletedFirst, sonarr.DeletedEpisodeFileIds);
+                Assert.Equal(3, sonarr.EpisodeFileDeleteRequests);
+                Assert.Equal(0, sonarr.MonitorRequests);
+
+                await Expect(delete)
+                    .ToHaveTextAsync("Delete");
+
+                await session.GotoAsync(AppRoutes.DeletionHistory);
+
+                await Expect(Ui.CellsFor(page.GetByTestId("deletion-audit-table"), "Outcome"))
+                    .ToHaveCountAsync(2);
+            });
+
+    /// <summary>
+    ///     Design 06 section 11.10: after a season deletion the page reloads and removes nothing, and D17 excludes the
+    ///     series from both previews, which count it, while its row says why.
+    /// </summary>
+    [Fact]
+    public Task TvSeasonDeletion_ExcludesTheSeriesFromBothPreviews() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                var before = await PrepareSeasonDeletionAsync(host);
+
+                Assert.Contains(before.Recommendations.Items, item => item.SonarrId == SeasonSeriesId);
+                Assert.Contains(before.SeasonRecommendations.Items, season => season.SonarrId == SeasonSeriesId);
+
+                var row = SeriesRow(page, SeasonSeriesId);
+
+                await Expect(Ui.CellsFor(row, "Recommended"))
+                    .Not
+                    .ToHaveTextAsync("No");
+
+                var details = await ExpandSeasonAsync(page);
+
+                await details
+                    .GetByTestId("delete-ranking-season")
+                    .ClickAsync();
+
+                await ConfirmSeasonDeletionAsync(page, "Delete season files");
+
+                await Expect(row.GetByTestId("tv-series-changed"))
+                    .ToHaveTextAsync("Changed by a deletion since this ranking; sizes are out of date.");
+
+                await Expect(Ui.CellsFor(row, "Recommended"))
+                    .ToHaveTextAsync("No");
+
+                await Expect(page
+                        .GetByTestId("tv-ranking-recommendation")
+                        .GetByTestId("tv-preview-excluded-changed"))
+                    .ToBeVisibleAsync();
+
+                await page
+                    .GetByTestId("tv-preview-toggle-seasons")
+                    .ClickAsync();
+
+                await Expect(page
+                        .GetByTestId("tv-season-recommendation")
+                        .GetByTestId("tv-preview-excluded-changed"))
+                    .ToBeVisibleAsync();
+
+                // The series' delete actions stay available (design 06 section 10.1).
+                await Expect(row.GetByTestId("delete-ranking-series"))
+                    .ToBeEnabledAsync();
+
+                await using var scope = host.Services.CreateAsyncScope();
+
+                var after = await scope
+                    .ServiceProvider
+                    .GetRequiredService<ITvRankingQueryService>()
+                    .GetOverviewAsync();
+
+                Assert.DoesNotContain(after.Recommendations.Items, item => item.SonarrId == SeasonSeriesId);
+                Assert.DoesNotContain(after.SeasonRecommendations.Items, season => season.SonarrId == SeasonSeriesId);
+                Assert.Contains(SeasonSeriesId, after.Recommendations.ExcludedChangedSonarrIds);
+                Assert.Contains(SeasonSeriesId, after.SeasonRecommendations.ExcludedChangedSonarrIds);
+            });
+
+    /// <summary>Moss Archive: an ended, unwatched series whose season 2 owns two files.</summary>
+    private const int SeasonSeriesId = 100_002;
+
+    private const int SeasonNumber = 2;
+
+    private static FakeSonarrClient Sonarr(CleanarrE2EHost host) =>
+        Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
+
+    private static ILocator SeriesRow(IPage page, int sonarrId) =>
+        page
+            .GetByTestId("tv-ranking-snapshot-table")
+            .Locator("tr")
+            .Filter(new()
+            {
+                Has = page.Locator($"[aria-controls=\"tv-series-details-{sonarrId}\"]"),
+            });
+
+    /// <summary>
+    ///     Checks that the scenario's target season can pass revalidation, so a scenario problem never looks like a UI
+    ///     failure, and moves the host clock past the seeded rules and policy: the clock is frozen at the instant they
+    ///     were saved, and the step recheck stops on a rule saved at or after the attempt's revalidation began.
+    /// </summary>
+    private static async Task<TvRankingOverview> PrepareSeasonDeletionAsync(CleanarrE2EHost host)
+    {
+        TvRankingOverview overview;
+
+        await using (var scope = host.Services.CreateAsyncScope())
+            overview = await scope
+                .ServiceProvider
+                .GetRequiredService<ITvRankingQueryService>()
+                .GetOverviewAsync();
+
+        var season = Assert.Single(overview.Seasons[SeasonSeriesId], s => s.SeasonNumber == SeasonNumber);
+        Assert.True(season.CanRecommend, "The target season must be recommendable.");
+        Assert.Equal(2, season.StoredFileCount);
+
+        Assert
+            .IsType<ScenarioClock>(host.Services.GetRequiredService<Cleanarr.Domain.Time.IClock>())
+            .Advance(TimeSpan.FromMinutes(1));
+
+        return overview;
+    }
+
+    /// <summary>Opens the target series' details and its season row's details, and returns the series details.</summary>
+    private static async Task<ILocator> ExpandSeasonAsync(IPage page)
+    {
+        var details = await ExpandSeriesAsync(page, SeasonSeriesId);
+
+        await details
+            .Locator($"[data-testid=\"tv-season-row\"][data-season=\"{SeasonNumber}\"]")
+            .GetByTestId("tv-season-row-toggle")
+            .ClickAsync();
+
+        await Expect(details.GetByTestId("tv-season-row-details"))
+            .ToBeVisibleAsync();
+
+        return details;
+    }
+
+    /// <summary>Leaves monitoring unchanged in the open dialog and confirms with the expected button.</summary>
+    private static async Task ConfirmSeasonDeletionAsync(IPage page, string confirmText)
+    {
+        var dialog = page.GetByRole(AriaRole.Dialog);
+        var confirm = page.GetByTestId("season-delete-confirm");
+
+        await Expect(confirm)
+            .ToHaveTextAsync(confirmText);
+
+        await dialog
+            .GetByText("Leave monitoring unchanged. Sonarr may download these episodes again.")
+            .ClickAsync();
+
+        await confirm.ClickAsync();
+
+        await Expect(dialog)
+            .ToHaveCountAsync(0);
+    }
+
+    /// <summary>No season write reached Sonarr and <c>/deletions</c> records nothing.</summary>
+    private static async Task AssertNothingSentAsync(PageSession session, CleanarrE2EHost host)
+    {
+        var sonarr = Sonarr(host);
+        Assert.Equal(0, sonarr.EpisodeFileDeleteRequests);
+        Assert.Equal(0, sonarr.MonitorRequests);
+        Assert.Empty(sonarr.DeletedSeriesIds);
+
+        await session.GotoAsync(AppRoutes.DeletionHistory);
+
+        await Expect(session.Page.GetByTestId("deletion-audit-table"))
+            .ToContainTextAsync("No deletion attempts have been recorded.");
+    }
+
     private static async Task<ILocator> ExpandSeriesAsync(IPage page, int sonarrId)
     {
         await page

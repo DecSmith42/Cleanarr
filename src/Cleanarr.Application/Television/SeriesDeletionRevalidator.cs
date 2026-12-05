@@ -13,7 +13,33 @@ internal interface ISeriesDeletionRevalidator
         int? tmdbId,
         DeletionAuditContext audit,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    ///     Runs the same revalidation for a season attempt of the series (design 06 section 11.1). Every series finding
+    ///     refuses, as for <see cref="RevalidateAsync" />, except those a season does not inherit
+    ///     (<see cref="SeasonInheritance" />), matched by raw series code. Returns what the season checks build on.
+    /// </summary>
+    Task<SeriesRevalidation> RevalidateForSeasonAsync(
+        int sonarrId,
+        int tvdbId,
+        int? tmdbId,
+        DeletionAuditContext audit,
+        CancellationToken cancellationToken);
 }
+
+/// <summary>
+///     What a passed season revalidation of the series hands to the season checks: the revalidated current series input,
+///     its evaluation (at <see cref="SeriesEvaluation.EvaluatedUtc" />), and the policy, policy version and active rules
+///     it loaded, so the season checks use the same ones.
+/// </summary>
+internal sealed record SeriesRevalidation(
+    SeriesScoringInput Input,
+    SeriesEvaluation Evaluation,
+    SeriesPolicy Policy,
+    IReadOnlyList<SeriesProtectionRule> Rules,
+    Guid RunId,
+    TvRankingItem Ranked
+);
 
 /// <summary>
 ///     Default <see cref="ISeriesDeletionRevalidator" />. It rebuilds the series input from the current Sonarr series,
@@ -36,11 +62,44 @@ internal sealed class SeriesDeletionRevalidator(
 ) : ISeriesDeletionRevalidator
 {
     /// <summary>Completes only when the series may still be deleted, recording what it learns in the audit.</summary>
-    public async Task RevalidateAsync(
+    public Task RevalidateAsync(
         int sonarrId,
         int? tvdbId,
         int? tmdbId,
         DeletionAuditContext audit,
+        CancellationToken cancellationToken) =>
+        RevalidateCoreAsync(sonarrId, tvdbId, tmdbId, audit, static _ => true, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<SeriesRevalidation> RevalidateForSeasonAsync(
+        int sonarrId,
+        int tvdbId,
+        int? tmdbId,
+        DeletionAuditContext audit,
+        CancellationToken cancellationToken) =>
+        await RevalidateCoreAsync(sonarrId,
+                tvdbId,
+                tmdbId,
+                audit,
+                RefusesSeason,
+                cancellationToken)
+            .ConfigureAwait(false);
+
+    /// <summary>A season attempt refuses on every series finding except those a season does not inherit.</summary>
+    private static bool RefusesSeason(SeriesFinding finding) =>
+        !SeasonInheritance.ExcludedEligibilityCodes.Contains(finding.Code, StringComparer.Ordinal) &&
+        !SeasonInheritance.ExcludedProtectionCodes.Contains(finding.Code, StringComparer.Ordinal);
+
+    /// <summary>
+    ///     The one body of series revalidation. Every series eligibility and protection finding for which
+    ///     <paramref name="refuses" /> is true is a refusal reason; so are a missing ranking and stale watch activity.
+    /// </summary>
+    private async Task<SeriesRevalidation> RevalidateCoreAsync(
+        int sonarrId,
+        int? tvdbId,
+        int? tmdbId,
+        DeletionAuditContext audit,
+        Func<SeriesFinding, bool> refuses,
         CancellationToken cancellationToken)
     {
         if (tvdbId is not > 0 && tmdbId is not > 0)
@@ -85,7 +144,7 @@ internal sealed class SeriesDeletionRevalidator(
 
         audit.Title ??= series.Title;
 
-        var vetoes = await GetCurrentVetoesAsync(series,
+        var (vetoes, current) = await GetCurrentVetoesAsync(series,
                 catalog,
                 tvdbId,
                 tmdbId,
@@ -93,11 +152,14 @@ internal sealed class SeriesDeletionRevalidator(
                 policy,
                 rules,
                 requestRead,
+                refuses,
                 cancellationToken)
             .ConfigureAwait(false);
 
-        if (vetoes.Count > 0)
+        if (vetoes.Count > 0 || current is null || ranked is not { } rankedItem)
             throw new DeletionRefusedException(vetoes);
+
+        return new(current.Value.Input, current.Value.Evaluation, policy, rules, rankedItem.RunId, rankedItem.Item);
     }
 
     private async Task<(Guid RunId, TvRankingItem Item)?> GetLatestRankedItemAsync(
@@ -136,7 +198,8 @@ internal sealed class SeriesDeletionRevalidator(
                 .ToList(),
         };
 
-    private async Task<IReadOnlyList<string>> GetCurrentVetoesAsync(
+    private async Task<(IReadOnlyList<string> Vetoes, (SeriesScoringInput Input, SeriesEvaluation Evaluation)? Current)>
+        GetCurrentVetoesAsync(
         SonarrSeries series,
         IReadOnlyList<SonarrSeries> catalog,
         int? tvdbId,
@@ -145,14 +208,15 @@ internal sealed class SeriesDeletionRevalidator(
         SeriesPolicy policy,
         IReadOnlyList<SeriesProtectionRule> rules,
         RequestRead? requestRead,
+        Func<SeriesFinding, bool> refuses,
         CancellationToken cancellationToken)
     {
         if (ranked is null)
-            return
+            return (
             [
                 "ranking-missing: The series is not part of the latest completed TV ranking; run TV ranking again " +
                 "before deleting it.",
-            ];
+            ], null);
 
         var now = clock.UtcNow;
 
@@ -200,6 +264,7 @@ internal sealed class SeriesDeletionRevalidator(
         var vetoes = evaluation
             .EligibilityFindings
             .Concat(evaluation.ProtectionFindings)
+            .Where(refuses)
             .Select(finding => $"{finding.Code}: {finding.Message}")
             .ToList();
 
@@ -208,7 +273,7 @@ internal sealed class SeriesDeletionRevalidator(
                        $"the {policy.DataFreshnessThreshold.TotalDays:0}-day freshness threshold; run TV ranking again " +
                        "before deleting.");
 
-        return vetoes;
+        return (vetoes, (input, evaluation));
     }
 
     /// <summary>

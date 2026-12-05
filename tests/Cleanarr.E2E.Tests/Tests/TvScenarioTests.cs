@@ -182,7 +182,7 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
     [Theory]
     [InlineData(Viewport.Desktop)]
     [InlineData(Viewport.Mobile)]
-    public Task SeasonTable_ShowsProtectedSpecialsAndOffersNoSeasonDeletion(Viewport viewport) =>
+    public Task SeasonTable_ShowsProtectedSpecialsAndOffersSeasonDeletionOnlyInTheSeasonDetails(Viewport viewport) =>
         RunAsync(viewport,
             AppRoutes.TvRanking,
             async session =>
@@ -190,6 +190,13 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
                 var page = session.Page;
 
                 await Expect(page.GetByText("season deletion is not available",
+                            new()
+                            {
+                                Exact = false,
+                            }))
+                    .ToHaveCountAsync(0);
+
+                await Expect(page.GetByText("Deleting a season is a separate action from its row",
                             new()
                             {
                                 Exact = false,
@@ -207,7 +214,7 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
                     .ToBeVisibleAsync();
 
                 await Expect(details)
-                    .ToContainTextAsync("Season deletion is not available.");
+                    .ToContainTextAsync("Deleting a season removes only the files it owns.");
 
                 await Expect(details.GetByTestId("tv-season-numbering"))
                     .ToHaveCountAsync(0);
@@ -228,18 +235,11 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
                 await Expect(seasons.Locator("[data-testid=\"tv-season-row\"][data-season=\"1\"]"))
                     .ToContainTextAsync("Season 1");
 
-                // The table has only expand toggles; nothing deletes or previews a season.
+                // Collapsed rows have only expand toggles; the actions sit in a season's own details.
                 await Expect(seasons.GetByRole(AriaRole.Button))
                     .ToHaveCountAsync(3);
 
-                await Expect(seasons.GetByRole(AriaRole.Button,
-                        new()
-                        {
-                            NameRegex = new Regex("delete|remove|preview", RegexOptions.IgnoreCase),
-                        }))
-                    .ToHaveCountAsync(0);
-
-                await Expect(page.Locator("[data-testid*=\"season\"][data-testid*=\"delete\"]"))
+                await Expect(seasons.GetByTestId("delete-ranking-season"))
                     .ToHaveCountAsync(0);
 
                 await specials
@@ -250,6 +250,18 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
 
                 await Expect(specialsDetails)
                     .ToHaveCountAsync(1);
+
+                // A protected season still offers the attempt, which the service revalidates and refuses; nothing
+                // previews a season from the table.
+                await Expect(specialsDetails.GetByTestId("delete-ranking-season"))
+                    .ToHaveTextAsync("Delete");
+
+                await Expect(specialsDetails.GetByRole(AriaRole.Button,
+                        new()
+                        {
+                            NameRegex = new Regex("preview", RegexOptions.IgnoreCase),
+                        }))
+                    .ToHaveCountAsync(0);
 
                 await Expect(specialsDetails.GetByTestId("tv-season-finding")
                         .Filter(new()

@@ -422,6 +422,60 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
             .ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyList<DeletionAuditEntry>> GetLatestSeasonAttemptsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var season = nameof(DeletionMediaKind.Season);
+
+        // Season attempts are few, so the latest per season is picked in memory from their keys alone.
+        var keys = await db
+            .Set<DeletionAuditEntity>()
+            .AsNoTracking()
+            .Where(a => a.MediaKind == season)
+            .Select(a => new
+            {
+                a.Id,
+                a.ManagerId,
+                a.SeasonNumber,
+                a.AttemptedUtc,
+                a.Sequence,
+            })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var latestIds = keys
+            .GroupBy(a => (a.ManagerId, a.SeasonNumber))
+            .Select(group => group
+                .OrderByDescending(a => a.AttemptedUtc)
+                .ThenByDescending(a => a.Sequence)
+                .First()
+                .Id)
+            .ToList();
+
+        if (latestIds.Count == 0)
+            return [];
+
+        var entities = await db
+            .Set<DeletionAuditEntity>()
+            .AsNoTracking()
+            .AsSplitQuery()
+            .Include(a => a.RefusalReasons)
+            .Include(a => a.Contributions)
+            .Include(a => a.Steps)
+            .Where(a => latestIds.Contains(a.Id))
+            .OrderByDescending(a => a.AttemptedUtc)
+            .ThenByDescending(a => a.Sequence)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return await ToEntriesAsync(db, entities, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<DeletionAuditEntry>> GetUnresolvedSentAttemptsAsync(
         IReadOnlySet<DeletionMediaKind>? kinds,
         CancellationToken cancellationToken = default)

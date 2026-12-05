@@ -251,12 +251,14 @@ public sealed class TvScenarioTests
     }
 
     [Fact]
-    public void SeasonWrites_AreReachableFromNoPageOrService()
+    public void SeasonWrites_AreReachableOnlyThroughTheSeasonService()
     {
-        // Design 06 PR 4 acceptance: no page can start a season deletion yet. The file DELETE, the monitoring change and
-        // the stepped auditor are called only by their own definitions and the E2E fake until PR 5 adds the service.
+        // Design 06 PR 5: the file DELETE, the monitoring change and the stepped auditor are called only by their own
+        // definitions, the E2E fake and the season management service. Pages reach them through the service alone.
         string[] allowed =
         [
+            Path.Combine("Cleanarr.Application", "Television", "ISonarrSeasonManagementService.cs"),
+            Path.Combine("Cleanarr.Application", "Television", "SonarrSeasonManagementService.cs"),
             Path.Combine("Cleanarr.Sonarr", "ISonarrClient.cs"),
             Path.Combine("Cleanarr.Sonarr", "SonarrClient.cs"),
             Path.Combine("Cleanarr.E2EHost", "Fakes", "FakeSonarrClient.cs"),

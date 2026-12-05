@@ -139,6 +139,19 @@ internal sealed class TvMemoryStores : ITvPolicyStore,
             .Take(limit)
             .ToList());
 
+    public Task<IReadOnlyList<DeletionAuditEntry>> GetLatestSeasonAttemptsAsync(
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<DeletionAuditEntry>>(DeletionAttempts
+            .Select((attempt, index) => (attempt.Entry, index))
+            .Where(pair => pair.Entry.MediaKind == DeletionMediaKind.Season)
+            .GroupBy(pair => (pair.Entry.ManagerId, pair.Entry.SeasonNumber))
+            .Select(group => group
+                .OrderByDescending(pair => pair.Entry.AttemptedUtc)
+                .ThenByDescending(pair => pair.index)
+                .First()
+                .Entry)
+            .ToList());
+
     public Task<DeletionChangedTargets> GetSentSinceAsync(
         DateTimeOffset since,
         IReadOnlySet<DeletionMediaKind> kinds,

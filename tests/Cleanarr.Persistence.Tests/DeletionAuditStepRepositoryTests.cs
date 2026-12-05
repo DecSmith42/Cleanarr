@@ -459,6 +459,104 @@ public sealed class DeletionAuditStepRepositoryTests : IDisposable
         Assert.Equal([10], changed.Pending);
     }
 
+    [Fact]
+    public async Task GetLatestSeasonAttemptsAsync_WithNoSeasonRows_IsEmpty()
+    {
+        await Repository.AddAsync(SingleRequest() with
+        {
+            Outcome = DeletionAuditOutcome.Refused,
+            DeleteRequestSent = false,
+        });
+
+        Assert.Empty(await Repository.GetLatestSeasonAttemptsAsync());
+    }
+
+    [Fact]
+    public async Task GetLatestSeasonAttemptsAsync_ReturnsTheLatestSeasonEntryPerSeriesAndSeasonWithItsSteps()
+    {
+        // Series 7, season 2: an older Incomplete attempt, then a newer write-ahead.
+        var older = await SeasonAsync(DeletionAuditOutcome.Incomplete, true);
+
+        var newer = WriteAhead() with
+        {
+            AttemptedUtc = Now.AddMinutes(5),
+        };
+
+        await Repository.AddWithStepsAsync(newer);
+
+        // Series 7, season 3: only a Busy refusal, which has no steps.
+        var busy = SeasonRefusal(7, 3, Now.AddMinutes(1));
+        await Repository.AddAsync(busy);
+
+        // Series 8, season 2: its own latest, kept apart from series 7.
+        var otherSeries = WriteAhead() with
+        {
+            ManagerId = 8,
+            AttemptedUtc = Now.AddMinutes(-5),
+        };
+
+        await Repository.AddWithStepsAsync(otherSeries);
+
+        // A later whole-series entry of series 7 is not a season attempt.
+        await Repository.AddAsync(SingleRequest() with
+        {
+            AttemptedUtc = Now.AddMinutes(10),
+        });
+
+        var latest = await Repository.GetLatestSeasonAttemptsAsync();
+
+        Assert.Equal(3, latest.Count);
+        Assert.All(latest, entry => Assert.Equal(DeletionMediaKind.Season, entry.MediaKind));
+        Assert.DoesNotContain(latest, entry => entry.Id == older);
+
+        Assert.Equal([newer.Id, busy.Id, otherSeries.Id], latest.Select(entry => entry.Id));
+
+        var latestOfSeason = latest.Single(entry => entry.Id == newer.Id);
+        Assert.Equal(DeletionAuditOutcome.Pending, latestOfSeason.Outcome);
+        Assert.Equal(2, latestOfSeason.SeasonNumber);
+        Assert.Equal([0, 1, 2], latestOfSeason.Steps.Select(step => step.Position));
+        Assert.Equal([7001, 7002], latestOfSeason.Steps.Skip(1).Select(step => step.EpisodeFileId));
+
+        var refusal = latest.Single(entry => entry.Id == busy.Id);
+        Assert.Equal(3, refusal.SeasonNumber);
+        Assert.Empty(refusal.Steps);
+        Assert.Equal(busy.RefusalReasons, refusal.RefusalReasons);
+
+        Assert.Equal(3, latest.Single(entry => entry.Id == otherSeries.Id).Steps.Count);
+    }
+
+    [Fact]
+    public async Task GetLatestSeasonAttemptsAsync_BreaksAnAttemptTimeTieByInsertionOrder()
+    {
+        var first = SeasonRefusal(7, 2, Now);
+        var second = SeasonRefusal(7, 2, Now);
+        var third = SeasonRefusal(7, 2, Now);
+
+        await Repository.AddAsync(first);
+        await Repository.AddAsync(second);
+        await Repository.AddAsync(third);
+
+        var latest = Assert.Single(await Repository.GetLatestSeasonAttemptsAsync());
+        Assert.Equal(third.Id, latest.Id);
+    }
+
+    private static DeletionAuditEntry SeasonRefusal(int managerId, int seasonNumber, DateTimeOffset attemptedUtc) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            MediaKind = DeletionMediaKind.Season,
+            ManagerId = managerId,
+            TvdbId = 101,
+            Trigger = DeletionTrigger.SingleRow,
+            AttemptedUtc = attemptedUtc,
+            CompletedUtc = attemptedUtc,
+            Outcome = DeletionAuditOutcome.Refused,
+            DeleteRequestSent = false,
+            SeasonNumber = seasonNumber,
+            MonitoringChoice = DeletionMonitoringChoice.LeaveUnchanged,
+            RefusalReasons = ["synthetic-busy: Another attempt holds the series."],
+        };
+
     /// <summary>A season row reached through the real transitions, never written straight into its final state.</summary>
     private async Task<Guid> SeasonAsync(DeletionAuditOutcome outcome, bool fileDeleteSent, int managerId = 7)
     {

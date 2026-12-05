@@ -1,0 +1,144 @@
+@using Cleanarr.Application.Deletion
+@using Cleanarr.Application.Television
+@* The season delete dialog (design 06 section 10.2). It opens only after a read-only preflight succeeded, and shows
+   what Sonarr reports for the season now: never a path. The monitoring choice is required and nothing is preselected.
+   Confirming returns the request; Cancel, closing the dialog or a dropped circuit returns nothing, and nothing is
+   sent. *@
+<MudDialog data-testid="season-delete-dialog">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Delete @SeasonLabel files?</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudStack Spacing="3">
+            <MudText data-testid="season-delete-target">
+                @Preflight.SeriesTitle, @SeasonLabel: Sonarr reports
+                @FileCount(Preflight.CurrentFileCount) owned by this season now, @FormatBytes(Preflight.CurrentBytes).
+            </MudText>
+
+            @if (Preflight.DiffersFromRanking)
+            {
+                <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true"
+                          data-testid="season-delete-differs">
+                    This differs from the ranking, which saw @FileCount(Preflight.RankedFileCount),
+                    @FormatBytes(Preflight.RankedBytes). Only the files Sonarr reports now are deleted.
+                </MudAlert>
+            }
+
+            <MudText Typo="Typo.body2" data-testid="season-delete-files">
+                @(Preflight.RecycleBinConfigured
+                    ? "Sonarr deletes these files. A recycle bin is configured in Sonarr, so it moves them there."
+                    : "No recycle bin is configured in Sonarr, so the files are deleted permanently.")
+            </MudText>
+
+            @if (Preflight.LatestAttempt is { OffersRetry: true } latest)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true"
+                          data-testid="season-delete-latest-attempt">
+                    @(latest.Outcome == DeletionAuditOutcome.Pending
+                        ? "The latest attempt on this season has no recorded outcome"
+                        : "The latest attempt on this season was incomplete"):
+                    @SummarizeFiles(latest.Files). This attempt deletes only the files Sonarr still reports.
+                </MudAlert>
+            }
+
+            <div>
+                <MudText Typo="Typo.subtitle2" id="season-delete-monitoring-label">Monitoring after deletion</MudText>
+                <MudRadioGroup T="DeletionMonitoringChoice?" @bind-Value="_monitoring" role="radiogroup"
+                               aria-labelledby="season-delete-monitoring-label" aria-required="true"
+                               data-testid="season-delete-monitoring">
+                    <MudRadio T="DeletionMonitoringChoice?" Color="Color.Primary"
+                              Value="@((DeletionMonitoringChoice?)DeletionMonitoringChoice.UnmonitorSeasonEpisodes)"
+                              data-testid="season-delete-unmonitor">
+                        Unmonitor every episode in @SeasonLabel, so Sonarr does not download it
+                        again.
+                    </MudRadio>
+                    <MudRadio T="DeletionMonitoringChoice?" Color="Color.Primary"
+                              Value="@((DeletionMonitoringChoice?)DeletionMonitoringChoice.LeaveUnchanged)"
+                              data-testid="season-delete-leave-monitoring">
+                        Leave monitoring unchanged. Sonarr may download these episodes again.
+                    </MudRadio>
+                </MudRadioGroup>
+                @if (Preflight.SonarrAutoUnmonitor)
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Secondary" data-testid="season-delete-auto-unmonitor">
+                        Sonarr is set to unmonitor deleted episodes, so it will unmonitor them even if you leave
+                        monitoring unchanged.
+                    </MudText>
+                }
+            </div>
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel" data-testid="season-delete-cancel">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Error" StartIcon="@Icons.Material.Filled.DeleteForever"
+                   Disabled="@(_monitoring is null)" OnClick="Confirm" data-testid="season-delete-confirm">
+            @(Preflight.LatestAttempt?.OffersRetry == true
+                ? "Delete remaining files"
+                : "Delete season files")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+
+    private DeletionMonitoringChoice? _monitoring;
+
+    [CascadingParameter]
+    private IMudDialogInstance MudDialog { get; set; } = null!;
+
+    /// <summary>What Sonarr reports for the season now, read by the preflight.</summary>
+    [Parameter]
+    [EditorRequired]
+    public SeasonDeletionPreflight Preflight { get; set; } = null!;
+
+    private void Cancel() => MudDialog.Cancel();
+
+    private void Confirm()
+    {
+        if (_monitoring is not { } monitoring)
+            return;
+
+        MudDialog.Close(DialogResult.Ok(new SeasonDeletionRequest(Preflight.SonarrId,
+            Preflight.SeriesTvdbId,
+            Preflight.SeriesTmdbId,
+            Preflight.SeasonNumber,
+            DeletionTrigger.SingleRow,
+            monitoring,
+            Preflight.RecycleBinConfigured,
+            Preflight.SonarrAutoUnmonitor,
+            Preflight.CurrentFileIds)));
+    }
+
+    private string SeasonLabel =>
+        Preflight.SeasonNumber == 0
+            ? "specials (season 0)"
+            : $"season {Preflight.SeasonNumber}";
+
+    /// <summary>Summarizes an attempt's file steps, for example "3 of 5 files deleted; 1 outcome unknown".</summary>
+    internal static string SummarizeFiles(SeasonFileStepCounts files)
+    {
+        var parts = new List<string> { $"{files.Deleted} of {FileCount(files.Planned)} deleted" };
+
+        if (files.Unknown > 0)
+            parts.Add(files.Unknown == 1
+                ? "1 outcome unknown"
+                : $"{files.Unknown} outcomes unknown");
+
+        if (files.Failed > 0)
+            parts.Add($"{files.Failed} failed");
+
+        if (files.NotAttempted > 0)
+            parts.Add($"{files.NotAttempted} not attempted");
+
+        return string.Join("; ", parts);
+    }
+
+    internal static string FileCount(int count) =>
+        count == 1
+            ? "1 file"
+            : $"{count} files";
+
+    private static string FormatBytes(long bytes) =>
+        $"{bytes / (1024d * 1024 * 1024):N1} GB";
+
+}

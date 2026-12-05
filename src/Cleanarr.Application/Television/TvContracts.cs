@@ -373,7 +373,8 @@ public sealed record TvRankingOverview
 
     /// <summary>
     ///     The snapshot run's season rows, keyed by Sonarr series ID, each list in season-number order. Empty when the
-    ///     run ranked no seasons. Seasons cannot be deleted; they can be previewed in <see cref="SeasonRecommendations" />.
+    ///     run ranked no seasons. Each season is deleted on its own, through <see cref="ISonarrSeasonManagementService" />,
+    ///     and previewed in <see cref="SeasonRecommendations" />.
     /// </summary>
     public IReadOnlyDictionary<int, IReadOnlyList<TvSeasonRankingItem>> Seasons { get; init; } =
         new Dictionary<int, IReadOnlyList<TvSeasonRankingItem>>();

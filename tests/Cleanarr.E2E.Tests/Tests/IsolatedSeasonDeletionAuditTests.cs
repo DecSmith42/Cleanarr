@@ -9,8 +9,9 @@ using static Microsoft.Playwright.Assertions;
 namespace Cleanarr.E2E.Tests.Tests;
 
 /// <summary>
-///     Season attempts on <c>/deletions</c> (design 06 PR 4). No page can start one yet, so each test seeds its entries
-///     into its own host's store through the same one-way transitions the auditor uses.
+///     Season attempts on <c>/deletions</c> (design 06 PR 4). Each test seeds its entries into its own host's store
+///     through the same one-way transitions the auditor uses, so it can show states the page flow cannot reach on
+///     demand. <see cref="TvIsolatedStateChangeTests" /> covers attempts started from the TV ranking page.
 /// </summary>
 [Collection(Collections.Isolated)]
 public sealed class IsolatedSeasonDeletionAuditTests(IsolatedHostFixture fixture) : E2ETestBase
