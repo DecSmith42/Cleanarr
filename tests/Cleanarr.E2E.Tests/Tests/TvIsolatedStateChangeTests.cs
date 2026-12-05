@@ -10,6 +10,7 @@ using Cleanarr.E2EHost;
 using Cleanarr.E2EHost.Fakes;
 using Cleanarr.Seerr;
 using Cleanarr.Sonarr;
+using Cleanarr.Tautulli;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
@@ -1167,6 +1168,129 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
 
                 await AssertNothingSentAsync(session, host);
             });
+
+    /// <summary>
+    ///     Design 06 O5 (PR 6c): a play of the season recorded in Tautulli after the ranking refuses the deletion at
+    ///     revalidation. The dialog's confirm reports the refusal, nothing reaches Sonarr, and <c>/deletions</c> records
+    ///     the refused attempt.
+    /// </summary>
+    [Fact]
+    public Task TvSeasonDeletion_APlayOfTheSeasonSinceTheRankingRefusesWithNothingSent() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                await PrepareSeasonDeletionAsync(host);
+                AddSeasonPlaySinceRanking(host);
+
+                var details = await ExpandSeasonAsync(page);
+
+                await details
+                    .GetByTestId("delete-ranking-season")
+                    .ClickAsync();
+
+                await ConfirmSeasonDeletionAsync(page, "Delete season files");
+
+                await Expect(page.GetByText("Tautulli reports plays of this season since the TV ranking",
+                        new()
+                        {
+                            Exact = false,
+                        }))
+                    .ToBeVisibleAsync();
+
+                var sonarr = Sonarr(host);
+                Assert.Equal(0, sonarr.EpisodeFileDeleteRequests);
+                Assert.Equal(0, sonarr.MonitorRequests);
+
+                await session.GotoAsync(AppRoutes.DeletionHistory);
+
+                await Expect(Ui.CellsFor(page.GetByTestId("deletion-audit-table"), "Outcome"))
+                    .ToHaveTextAsync("Refused");
+            });
+
+    /// <summary>
+    ///     Gives the target series a Plex show whose numbering matches Sonarr's, and records one play of the target
+    ///     season at the host clock's current instant, after the ranking's watch as-of time.
+    /// </summary>
+    private static void AddSeasonPlaySinceRanking(CleanarrE2EHost host)
+    {
+        const int showKey = 7_700;
+        var sonarr = Sonarr(host);
+        var tautulli = Assert.IsType<FakeTautulliClient>(host.Services.GetRequiredService<ITautulliClient>());
+        var series = sonarr.Series.Single(s => s.Id == SeasonSeriesId);
+
+        var stored = sonarr
+            .Episodes[SeasonSeriesId]
+            .Where(e => e.EpisodeFileId is > 0)
+            .Select(e => (e.SeasonNumber, e.EpisodeNumber))
+            .ToArray();
+
+        tautulli.ShowMetadata = new Dictionary<int, TautulliShowMetadata>(tautulli.ShowMetadata)
+        {
+            [showKey] = new()
+            {
+                RatingKey = showKey,
+                MediaType = "show",
+                Guids = [$"tmdb://{series.TmdbId}", $"tvdb://{series.TvdbId}"],
+            },
+        };
+
+        var children =
+            new Dictionary<(int RatingKey, TautulliChildrenParent Parent), IReadOnlyList<TautulliChildMetadata>>(
+                tautulli.ChildrenMetadata);
+
+        var seasons = stored
+            .GroupBy(e => e.SeasonNumber)
+            .OrderBy(g => g.Key)
+            .ToArray();
+
+        children[(showKey, TautulliChildrenParent.Show)] = seasons
+            .Select(g => new TautulliChildMetadata(showKey * 10 + g.Key, showKey, g.Key, null))
+            .ToArray();
+
+        foreach (var season in seasons)
+        {
+            var seasonKey = showKey * 10 + season.Key;
+
+            children[(seasonKey, TautulliChildrenParent.Season)] = season
+                .Select(e => new TautulliChildMetadata(seasonKey * 100 + e.EpisodeNumber,
+                    seasonKey,
+                    e.EpisodeNumber,
+                    season.Key))
+                .ToArray();
+        }
+
+        tautulli.ChildrenMetadata = children;
+
+        var now = host
+            .Services
+            .GetRequiredService<Cleanarr.Domain.Time.IClock>()
+            .UtcNow;
+
+        var episode = stored.First(e => e.SeasonNumber == SeasonNumber);
+
+        tautulli.EpisodeHistory =
+        [
+            .. tautulli.EpisodeHistory,
+            new()
+            {
+                RowId = 9_001,
+                Date = now.ToUnixTimeSeconds(),
+                Started = now.ToUnixTimeSeconds(),
+                Stopped = now
+                    .AddMinutes(1)
+                    .ToUnixTimeSeconds(),
+                UserId = 1,
+                RatingKey = 9_002,
+                GrandparentRatingKey = showKey,
+                ParentMediaIndex = SeasonNumber,
+                MediaIndex = episode.EpisodeNumber,
+                MediaType = "episode",
+            },
+        ];
+    }
 
     /// <summary>
     ///     A failure on the second file DELETE leaves the first file deleted and the attempt Incomplete on
