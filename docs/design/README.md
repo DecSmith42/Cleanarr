@@ -1,7 +1,10 @@
 # Roadmap designs
 
-Detailed implementation designs for the items in [`ROADMAP.md`](../../ROADMAP.md). Nothing here is implemented. Each
-design is a proposal for the owner to accept, change or reject; open decisions are listed at the end of each file.
+Detailed implementation designs for the items in [`ROADMAP.md`](../../ROADMAP.md). Each design started as a proposal
+for the owner to accept, change or reject, with open decisions listed at the end of the file. Shipped designs are kept,
+marked shipped, as architecture records, and closed designs are kept as the record of what was considered. Item 5 is
+closed: references to it in other designs (its rule, migration, status card and merge order) are historical and
+describe nothing that will land.
 
 | Item | Design |
 |---|---|
@@ -9,7 +12,7 @@ design is a proposal for the owner to accept, change or reject; open decisions a
 | 2. TLS reverse proxy | [02-reverse-proxy.md](02-reverse-proxy.md) |
 | 3. Seerr request history | [03-seerr-requests.md](03-seerr-requests.md) |
 | 4. Sonarr import-list protection | [04-import-list-protection.md](04-import-list-protection.md) |
-| 5. TV critic scoring | [05-tv-critic-scoring.md](05-tv-critic-scoring.md) |
+| 5. TV critic scoring (closed, not planned) | [05-tv-critic-scoring.md](05-tv-critic-scoring.md) |
 | 6. Per-season TV cleanup | [06-season-cleanup.md](06-season-cleanup.md) |
 | 7. Multi-volume storage | [07-multi-volume-storage.md](07-multi-volume-storage.md) |
 | 8. Automated cleanup | [08-automated-cleanup.md](08-automated-cleanup.md) |
