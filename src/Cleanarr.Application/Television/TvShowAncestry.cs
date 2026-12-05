@@ -128,5 +128,8 @@ internal static class TvShowAncestry
     internal sealed record StableIds(IReadOnlySet<int> Tvdb, IReadOnlySet<int> Tmdb, IReadOnlySet<string> Imdb)
     {
         public bool HasStableIdentifier => Tvdb.Count == 1 || Tmdb.Count == 1 || Imdb.Count == 1;
+
+        /// <summary>Whether any identifier was named, including conflicting ones (two of one kind).</summary>
+        public bool HasAnyIdentifier => Tvdb.Count > 0 || Tmdb.Count > 0 || Imdb.Count > 0;
     }
 }

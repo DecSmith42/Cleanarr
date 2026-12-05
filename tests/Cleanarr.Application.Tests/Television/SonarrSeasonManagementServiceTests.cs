@@ -841,6 +841,57 @@ public sealed class SonarrSeasonManagementServiceTests
     }
 
     [Fact]
+    public async Task DeleteSeasonAsync_WhenShowMetadataNamesConflictingIds_RefusesWithoutFallingBackToRowGuids()
+    {
+        var harness = new Harness();
+
+        // Two TVDb IDs, one of them the series': conflicting ancestry, never resolved by a weaker source.
+        harness.Tautulli.Shows[50] = new()
+        {
+            RatingKey = 50,
+            MediaType = "show",
+            Guids = ["tvdb://101", "tvdb://999"],
+        };
+
+        harness.Tautulli.Rows =
+        [
+            NewRow(1, season: 1, episode: 1) with
+            {
+                Guid = "com.plexapp.agents.thetvdb://999/1/1",
+                GrandparentTitle = "Another Show",
+            },
+        ];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.UnresolvedReason, exception.Reasons);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenRowGuidsNameConflictingIds_RefusesWithoutFallingBackToTheTitle()
+    {
+        var harness = new Harness();
+
+        harness.Tautulli.Rows =
+        [
+            NewRow(1, season: 1, episode: 1, key: 70) with
+            {
+                Guid = "com.plexapp.agents.thetvdb://101/1/1",
+                GrandparentTitle = "Another Show",
+            },
+            NewRow(2, season: 1, episode: 2, key: 70) with
+            {
+                Guid = "com.plexapp.agents.thetvdb://999/1/2",
+                GrandparentTitle = "Another Show",
+            },
+        ];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.UnresolvedReason, exception.Reasons);
+    }
+
+    [Fact]
     public async Task DeleteSeasonAsync_WhenANewRowHasNoShowKey_RefusesAsUnresolved()
     {
         var harness = new Harness();

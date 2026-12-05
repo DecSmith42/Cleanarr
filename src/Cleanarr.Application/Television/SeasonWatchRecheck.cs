@@ -147,11 +147,11 @@ internal sealed class SeasonWatchRecheck(ITautulliClient client)
     }
 
     /// <summary>
-    ///     Resolves one Plex show key against the series alone, by its show metadata and then, only when that names no
-    ///     stable identifier or cannot be read, by the rows' own GUIDs, as watch aggregation does. Only identifiers
-    ///     resolve a show to the series. When neither names one, the rows' title bounds it as in watch aggregation: one
-    ///     shared title that differs from the series' title is another show; no title, several titles, or the series'
-    ///     own title stays unresolved.
+    ///     Resolves one Plex show key against the series alone, by its show metadata and then, only when that cannot be
+    ///     read or names no identifier at all, by the rows' own GUIDs. Only identifiers resolve a show to the series.
+    ///     When neither names any identifier, the rows' title bounds it as in watch aggregation: one shared title that
+    ///     differs from the series' title is another show; no title, several titles, or the series' own title stays
+    ///     unresolved. Identifiers that conflict (two of one kind) never fall through to a weaker source.
     /// </summary>
     private async Task<ShowMatch> ClassifyShowAsync(
         SeriesScoringInput series,
@@ -172,7 +172,14 @@ internal sealed class SeasonWatchRecheck(ITautulliClient client)
 
             if (metadata.RatingKey == showKey &&
                 string.Equals(metadata.MediaType, "show", StringComparison.OrdinalIgnoreCase))
-                resolved = TvShowAncestry.Resolve(candidates, TvShowAncestry.ParseIds(metadata), bounded, out outside);
+            {
+                var ids = TvShowAncestry.ParseIds(metadata);
+
+                if (ids.HasAnyIdentifier && !ids.HasStableIdentifier)
+                    return ShowMatch.Unresolved;
+
+                resolved = TvShowAncestry.Resolve(candidates, ids, bounded, out outside);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -184,10 +191,14 @@ internal sealed class SeasonWatchRecheck(ITautulliClient client)
         }
 
         if (resolved is null && !outside && bounded.Count == 0)
-            resolved = TvShowAncestry.Resolve(candidates,
-                TvShowAncestry.ParseIds(rows.Select(row => row.Guid)),
-                bounded,
-                out outside);
+        {
+            var ids = TvShowAncestry.ParseIds(rows.Select(row => row.Guid));
+
+            if (ids.HasAnyIdentifier && !ids.HasStableIdentifier)
+                return ShowMatch.Unresolved;
+
+            resolved = TvShowAncestry.Resolve(candidates, ids, bounded, out outside);
+        }
 
         if (resolved == series.Identity.SonarrId)
             return ShowMatch.ThisSeries;

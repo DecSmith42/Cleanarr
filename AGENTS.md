@@ -323,7 +323,7 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   before the ranked watch as-of time, never filtered by show key: a row is new when it started at or after that time,
   stopped at or after five minutes before it, or has no stop time. Each show key in the new rows is resolved against
   the series alone with the ranking's rules (`TvShowAncestry`, show metadata then the rows' GUIDs, no identity
-  cache; with no stable identifier, one shared title other than the series' own makes it another show), and the series' rows are attributed through `TvSeasonWatchAttribution` against the revalidated episodes. A
+  cache; conflicting identifiers refuse, and with no identifier at all one shared title other than the series' own makes it another show), and the series' rows are attributed through `TvSeasonWatchAttribution` against the revalidated episodes. A
   play of the season by any user refuses (`season-watched-since-ranking`); history that cannot be read completely
   (`season-watch-recheck-unavailable`) or a show key, row or numbering that cannot be proven
   (`season-watch-recheck-unresolved`) refuses too, never read as no plays; other seasons and other shows do not. Its
