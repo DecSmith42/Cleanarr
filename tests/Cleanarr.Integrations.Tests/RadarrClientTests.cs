@@ -410,6 +410,37 @@ public sealed class RadarrClientTests
     }
 
     [Fact]
+    public async Task GetMediaManagementSettingsAsync_TimesOutWhenTheBodyStalls()
+    {
+        var handler = new SnapshotHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StallingContent() }));
+
+        await using var provider = IntegrationTestServices.Build<IRadarrClient>(handler,
+            services =>
+            {
+                services.AddRadarrClient(options =>
+                {
+                    options.BaseUrl = "https://radarr.example/proxy/radarr";
+                    options.ApiKey = ApiKey;
+                });
+
+                services
+                    .AddHttpClient(nameof(IRadarrClient))
+                    .ConfigureHttpClient(static client => client.Timeout = TimeSpan.FromMilliseconds(200));
+            });
+
+        var request = provider
+            .GetRequiredService<IRadarrClient>()
+            .GetMediaManagementSettingsAsync();
+
+        // Without a caller token, only the client timeout can end a stalled body read.
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            request.WaitAsync(TimeSpan.FromSeconds(30)));
+
+        Assert.Null(exception.StatusCode);
+    }
+
+    [Fact]
     public void MediaManagementSettings_HaveNoStringMember()
     {
         const BindingFlags all = BindingFlags.Instance |
@@ -436,6 +467,25 @@ public sealed class RadarrClientTests
 
         Assert.NotEmpty(memberTypes);
         Assert.All(memberTypes, static type => Assert.Equal(typeof(bool), type));
+    }
+
+    /// <summary>Response content whose body never arrives, as from a server that sends headers and then stalls.</summary>
+    private sealed class StallingContent : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            Task.Delay(Timeout.InfiniteTimeSpan);
+
+        protected override Task SerializeToStreamAsync(
+            Stream stream,
+            TransportContext? context,
+            CancellationToken cancellationToken) =>
+            Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
     }
 
     private static ServiceProvider CreateProvider(SnapshotHttpMessageHandler handler) =>

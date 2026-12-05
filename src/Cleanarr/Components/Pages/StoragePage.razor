@@ -195,19 +195,25 @@
     }
 
     /// <summary>
-    ///     Reads both recycle-bin settings live, together and apart from the overview, so a slow or unreachable manager
-    ///     never holds the page in its loading state. The service throws only on cancellation; a failed read is Unknown.
+    ///     Reads both recycle-bin settings live, apart from the overview and from each other, so a slow or unreachable
+    ///     manager never holds the page in its loading state or hides the other manager's notice. The service throws
+    ///     only on cancellation; a failed read is Unknown.
     /// </summary>
-    private async Task LoadRecycleBinsAsync(int version)
+    private Task LoadRecycleBinsAsync(int version) =>
+        Task.WhenAll(LoadRecycleBinAsync(version, RecycleBinStatus.GetRadarrAsync, state => _radarrRecycleBin = state),
+            LoadRecycleBinAsync(version, RecycleBinStatus.GetSonarrAsync, state => _sonarrRecycleBin = state));
+
+    private async Task LoadRecycleBinAsync(int version,
+        Func<CancellationToken, Task<RecycleBinState>> read,
+        Action<RecycleBinState> apply)
     {
-        RecycleBinState[] states;
+        RecycleBinState state;
 
         try
         {
-            states = await Task.WhenAll(RecycleBinStatus.GetRadarrAsync(_lifetime.Token),
-                RecycleBinStatus.GetSonarrAsync(_lifetime.Token));
+            state = await read(_lifetime.Token);
         }
-        catch (OperationCanceledException)
+        catch (Exception exception) when (exception is OperationCanceledException or ObjectDisposedException)
         {
             return;
         }
@@ -216,8 +222,7 @@
         if (_disposed || version != _loadVersion)
             return;
 
-        _radarrRecycleBin = states[0];
-        _sonarrRecycleBin = states[1];
+        apply(state);
         await InvokeAsync(StateHasChanged);
     }
 

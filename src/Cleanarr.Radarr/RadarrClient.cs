@@ -80,8 +80,10 @@ public sealed class RadarrClient(HttpClient httpClient) : IRadarrClient
 
         try
         {
+            // ResponseContentRead, so the client timeout covers the body as well as the headers: a Radarr that sends
+            // headers and then stalls times out instead of holding the read open. The answer is small.
             using var response = await httpClient
-                .GetAsync("api/v3/config/mediamanagement", HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .GetAsync("api/v3/config/mediamanagement", HttpCompletionOption.ResponseContentRead, cancellationToken)
                 .ConfigureAwait(false);
 
             if (!response.IsSuccessStatusCode)
