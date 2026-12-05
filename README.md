@@ -8,7 +8,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 > Cleanarr is in early development. Recommendations remain previews and are never executed automatically: automated
 > cleanup runs only as a dry run, which records what it would delete and sends nothing. The ranking
 > pages offer explicit, confirmed Radarr and Sonarr actions that delete selected movie or whole-series records and
-> their media files, or one season's files at a time. Per-episode deletion is not supported.
+> their media files, or season files, one season per attempt. Per-episode deletion is not supported.
 
 > [!WARNING]
 > Cleanarr requires a single-admin login, and it still must not be exposed to the internet. It can delete media, and on
@@ -63,7 +63,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 | `/status` | Independent Radarr, Sonarr, Plex, and Tautulli health checks, plus an optional Seerr check |
 | `/radarr` | Radarr movie inventory joined with Tautulli watch counts and last-watched dates |
 | `/ranking/movies` | Movie ranking, credits, protection actions, preview recommendations, and confirmed Radarr deletion |
-| `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, whole-series or season preview recommendations, confirmed Sonarr deletion, and season rows with Protect season and a confirmed season delete action |
+| `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, whole-series or season preview recommendations, confirmed Sonarr deletion (whole series, or seasons through a rank of the season preview), and season rows with Protect season and a confirmed season delete action |
 | `/storage` | Read-only storage overview: each library's free space and preview, or, with several volumes, every volume with its movie and TV previews and their combined projection on the same volume |
 | `/deletions` | Audit trail of the most recent movie, series and season deletion attempts, and a Needs review section for attempts whose outcome is unknown |
 | `/automation` | Automation status per library, Pause all automation / Resume, Run dry-run now, and run history |
@@ -197,7 +197,7 @@ explicit findings, never favorable cleanup signals.
 
 #### Season ranking and the season preview
 
-Seasons are ranked for review and can be previewed, protected, and deleted one at a time (see
+Seasons are ranked for review and can be previewed, protected, and deleted, one season per attempt (see
 [Season deletion](#season-deletion)). Season ranking is off by default. Turn on "Rank seasons as candidates" in `/settings/tv`; the next TV run then adds a
 **Seasons** table to each series' details, with every season's status, season score, reclaimable bytes, plays, distinct
 viewers, last watched date, findings, and score breakdown. Season scores are comparable only with other seasons, never
@@ -224,8 +224,9 @@ with series scores, and whole-series ranking is unchanged whether season ranking
 The **Whole series** / **Seasons** toggle above the storage recommendation switches between two previews. The season
 preview picks the highest-scoring recommendable seasons, across all series, until the free-space buffer is met, and each
 series' Seasons table shows its season ranks. It is an alternative to the whole-series preview, not additional savings:
-the page shows one at a time and never adds them together. It is preview only and has no delete action; each season row
-has its own. It is withheld
+the page shows one at a time and never adds them together. It has its own **Delete season recommendations** action
+(see [Deleting recommended seasons together](#deleting-recommended-seasons-together)), and each season row has its own
+delete. It is withheld
 under the same conditions as the whole-series preview (storage not measured or stale, a changed policy, stale source
 data, or protections changed since the ranking), when the ranking has no season rows, and whenever storage volumes are
 configured ("Season previews are not available when storage volumes are configured.").
@@ -244,8 +245,9 @@ left out and their rows say why. Attempts that were refused or sent nothing are 
 
 Each season in a series' **Seasons** table has a **Delete** action in its expanded details, beside "Protect season",
 for a season that owns files. It deletes that season's files through Sonarr, and keeps the series in Sonarr. It
-needs season ranking turned on in the current TV policy and the season in the latest completed TV ranking. Bulk season
-deletion is not available.
+needs season ranking turned on in the current TV policy and the season in the latest completed TV ranking. The season
+preview can also delete its recommended seasons together; see
+[Deleting recommended seasons together](#deleting-recommended-seasons-together).
 
 1. Cleanarr first reads, without changing anything, the files the season owns in Sonarr now, Sonarr's recycle-bin and
    "unmonitor deleted episodes" settings, and the season's latest deletion attempt. If any of it cannot be read, nothing
@@ -286,6 +288,29 @@ in Needs review until you review it.
 The season's own monitored flag in Sonarr is not changed, so episodes a metadata refresh adds to that season later may
 be monitored. If your session ends while a season's files are being deleted, the rest of that season is still deleted,
 because you confirmed the whole season while signed in.
+
+#### Deleting recommended seasons together
+
+In the **Seasons** preview, **Delete season recommendations** deletes the files of every recommended season from rank 1
+through the rank you choose. It keeps every series in Sonarr.
+
+1. Cleanarr first reloads the ranking, leaving out series changed by a deletion since the ranking, and sends nothing if
+   the season preview is no longer available. It is never offered while storage volumes are configured, because the
+   season preview is withheld then.
+2. It reads each selected season's files and Sonarr's settings, as the single-season dialog does, and sends nothing if
+   any of them cannot be read.
+3. The dialog lists every selected season with its rank and its file count and size now, says whether Sonarr has a
+   recycle bin, and asks one monitoring question that applies to every season; nothing is preselected. Cancel or closing
+   the dialog sends nothing.
+4. The seasons are then deleted one at a time, in rank order, each exactly like a single-season delete: every season is
+   checked again against current data immediately before its files are deleted, and recorded on `/deletions` as a
+   **Bulk** attempt. A season that no longer qualifies is refused and the next season goes ahead.
+5. The action stops at the first season where only some files were deleted, where the deletion failed after a file
+   request was sent, or whose outcome is unknown or could not be recorded, so you can check Sonarr and `/deletions` before anything else is
+   deleted. The remaining seasons are not attempted.
+
+The preview panel then lists each season's result, and the page reloads; series that changed are marked and left out of
+both previews until the next TV run.
 
 TV has its own Seerr request rule with the same behavior as the movie rule, off by default, and the same requests
 block in each series' details. A request for any season
@@ -930,8 +955,8 @@ pixel-perfect baselines; never commit them.
 
 Cleanarr is not ready to manage a production library automatically. Movie and whole-series TV ranking, preview
 recommendations, explicitly confirmed deletion through Radarr or Sonarr, an audit trail of deletion attempts, and
-automated cleanup as a dry run only are implemented. Seasons can be ranked, previewed, protected, and deleted one at a
-time. Per-episode ranking, bulk season deletion, per-episode deletion, Sonarr import-list protection, automated cleanup execution,
+automated cleanup as a dry run only are implemented. Seasons can be ranked, previewed, protected, and deleted, singly
+or through a rank of the season preview. Per-episode ranking, per-episode deletion, Sonarr import-list protection, automated cleanup execution,
 a Seerr requester watch signal, and clearing Seerr records after a deletion remain unimplemented. Access control is a single admin login by design; additional users,
 roles, or viewer accounts are not planned.
 

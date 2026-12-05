@@ -74,6 +74,7 @@ Recorded 2026-11-28. These override the matching open decision in each design.
   when that item is built.
 - **Remaining item 1 and 2 decisions** (healthcheck, restart policy, base image pinning, sample location, HSTS, origin
   guard) take the design's recommendation.
+- **06 PR 6a-c approved (2026-12-05):** build the three optional design 06 PR 6 items, each its own PR, in order.
 - **Design docs after shipping:** keep each one, marked shipped, as an architecture record. The PR that ships an item
   updates its design to match the code.
 
@@ -185,7 +186,8 @@ and 06 both follow this.
     `Incomplete` and `Season`, and the `/deletions` display of season attempts); 06 PR 5, single-row season deletion
     (`SonarrSeasonManagementService` on the shared series revalidator's new season entry point, the read-only preflight,
     `SeasonDeleteDialog`, the season row delete and "Delete remaining files"; differences from the design are listed
-    under PR 5 in design 06). The optional 6a-c remain.
+    under PR 5 in design 06); 06 PR 6a, bulk season deletion through rank in the season preview (`SeasonBulkDeletion`
+    and `SeasonBulkDeleteDialog`, one season service attempt per season with the 11.8 stop rule). 6b and 6c remain.
 11. 07 PRs 1-6, after 01 PR 3. Done: 07 PRs 1-6 (ships item 7). 07 PR 1, volume identity and the shared `StorageVolumeMeasurer`; 07 PR 2,
     storage layout configuration and startup validation, with volume mode withholding every preview; 07 PR 3, Radarr
     and Sonarr paths, allocation during movie and TV runs, and the `AddMultiVolumeStorage` migration (fingerprints,

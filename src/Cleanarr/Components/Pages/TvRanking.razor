@@ -22,7 +22,8 @@
             <MudText Color="Color.Secondary">
                 Review whole-series cleanup candidates ranked by the current TV scoring policy, and, when season
                 candidates are on, each series' seasons, with a season preview as an alternative to the whole-series
-                preview. Each season's files can be deleted from its row. Nothing is deleted automatically.
+                preview. Each season's files can be deleted from its row, or the season preview's seasons through a
+                rank. Nothing is deleted automatically.
             </MudText>
         </div>
         <MudStack Row="true" Spacing="2">
@@ -42,7 +43,8 @@
         confirmation and removes its Sonarr record and every locally stored episode file. Seasons can be reviewed in
         each series' details, previewed, and protected. Deleting a season is a separate action from its row in the
         series' Seasons table: it asks you to confirm and to choose what happens to monitoring, then deletes only the
-        episode files the season owns and keeps the Sonarr record.
+        episode files the season owns and keeps the Sonarr record. The season preview can delete its recommended
+        seasons through a rank the same way, one season at a time.
     </MudAlert>
     <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
         Sonarr import-list protection is not implemented. Use TV series, people, company, tag, or manual protections
@@ -151,8 +153,8 @@
             <MudPaper Class="pa-4" data-testid="tv-season-recommendation">
                 <MudText Typo="Typo.h6" GutterBottom="true">Season storage recommendation</MudText>
                 <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
-                    This is an alternative to the other preview, not additional savings. It is preview only and offers
-                    no bulk delete; a season can be deleted from its row in the series' Seasons table.
+                    This is an alternative to the other preview, not additional savings. A season can be deleted from
+                    its row in the series' Seasons table, or the recommended seasons through a rank together.
                 </MudText>
                 <TvChangedSeriesNotice Changed="@_overview.SeasonRecommendations.ExcludedChangedSonarrIds.Count"
                                        Pending="@_overview.SeasonRecommendations.ExcludedPendingSonarrIds.Count"/>
@@ -196,6 +198,58 @@
                     <MudText Class="mt-2" data-testid="tv-season-recommendation-count">
                         @seasonRecommendation.Items.Count selected season(s). Open a series to see its season ranks.
                     </MudText>
+
+                    @if (seasonRecommendation.Items.Count > 0)
+                    {
+                        <MudDivider Class="my-4"/>
+
+                        <MudStack Row="true" AlignItems="AlignItems.End" Spacing="2" Class="flex-wrap">
+                            <MudNumericField T="int"
+                                             Label="Delete through rank"
+                                             Min="1"
+                                             Max="@seasonRecommendation.Items.Count"
+                                             Variant="Variant.Outlined"
+                                             @bind-Value="_seasonDeleteThroughRank"
+                                             Style="max-width: 12rem"
+                                             data-testid="tv-season-delete-through-rank"/>
+                            <MudButton Variant="Variant.Filled"
+                                       Color="Color.Error"
+                                       StartIcon="@Icons.Material.Filled.DeleteSweep"
+                                       Disabled="@(_deleteInProgress || _seasonDeleteThroughRank < 1)"
+                                       OnClick="ConfirmDeleteSeasonsThroughRankAsync"
+                                       data-testid="tv-season-delete-recommendations">
+                                Delete season recommendations
+                            </MudButton>
+                        </MudStack>
+
+                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2">
+                            Deletes the episode files of every recommended season from rank 1 through the selected rank,
+                            one season at a time, and keeps each series in Sonarr. You confirm the seasons and choose
+                            what happens to monitoring first.
+                        </MudText>
+                    }
+                }
+
+                @if (_seasonBulkProgress is { } progress)
+                {
+                    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mt-3"
+                              data-testid="tv-season-bulk-progress">
+                        @progress
+                    </MudAlert>
+                }
+
+                @if (_seasonBulkResults.Count > 0)
+                {
+                    <MudAlert Severity="@_seasonBulkSeverity" Variant="Variant.Outlined" Class="mt-3"
+                              data-testid="tv-season-bulk-results">
+                        <MudText Typo="Typo.body2" data-testid="tv-season-bulk-summary">@_seasonBulkSummary</MudText>
+                        <ul class="mt-1">
+                            @foreach (var line in _seasonBulkResults)
+                            {
+                                <li data-testid="tv-season-bulk-result">@line</li>
+                            }
+                        </ul>
+                    </MudAlert>
                 }
             </MudPaper>
         }
@@ -731,6 +785,13 @@
     private bool _protecting;
     private bool _deleteInProgress;
     private int _deleteThroughRank = 1;
+    private int _seasonDeleteThroughRank = 1;
+
+    // The last bulk season action's per-season results, shown in the season preview panel.
+    private IReadOnlyList<string> _seasonBulkResults = [];
+    private string? _seasonBulkSummary;
+    private Severity _seasonBulkSeverity = Severity.Info;
+    private string? _seasonBulkProgress;
     private string? _error;
     private string? _runError;
 
@@ -987,8 +1048,16 @@
     }
 
     /// <summary>The results snackbar for an attempt that passed its write-ahead (design 06 section 11.3 step 16).</summary>
-    private static (string Message, Severity Severity) DescribeSeasonResult(string label, SeasonDeletionResult result)
+    private static (string Message, Severity Severity) DescribeSeasonResult(
+        string label,
+        SeasonDeletionResult result,
+        bool bulk = false)
     {
+        // A bulk action has no single confirm to press again; the season's own row delete retries it.
+        var retry = bulk
+            ? "Delete it from its row to retry."
+            : "Confirm again to retry.";
+
         var files = result.Files;
         var summary = SeasonDeleteDialog.SummarizeFiles(files);
 
@@ -1002,7 +1071,7 @@
         if (!result.OutcomeRecorded && result.Outcome == DeletionAuditOutcome.Refused)
             return ($"{label}: no files were deleted, because {DescribeSeasonStop(result.FailureCategory)} before the " +
                     "first file, but the outcome could not be recorded; /deletions shows the attempt as pending. " +
-                    $"Confirm again to retry.{newFiles}",
+                    $"{retry}{newFiles}",
                 Severity.Warning);
 
         if (!result.OutcomeRecorded || result.Outcome == DeletionAuditOutcome.Pending)
@@ -1020,7 +1089,7 @@
                     Severity.Warning),
             DeletionAuditOutcome.Refused =>
                 ($"{label}: no files were deleted, because {DescribeSeasonStop(result.FailureCategory)} before the " +
-                 $"first file. Confirm again to retry.{newFiles}",
+                 $"first file. {retry}{newFiles}",
                     Severity.Warning),
             _ => ($"{label}: the deletion failed ({DescribeSeasonStop(result.FailureCategory)}); {summary}. See " +
                   $"/deletions.{newFiles}",
@@ -1041,6 +1110,204 @@
             _ => "an unexpected error occurred",
         };
 
+    private Task ConfirmDeleteSeasonsThroughRankAsync() =>
+        RunExclusiveDeleteAsync(DeleteSeasonsThroughRankAsync);
+
+    /// <summary>
+    ///     Design 06 PR 6a. The overview is reloaded first (without series deleted in this page session, and with the
+    ///     design 06 D17 exclusions), and nothing is sent unless the reloaded season preview is available. A read-only
+    ///     preflight then runs for every target, and nothing is sent if any fails or they read different Sonarr settings.
+    ///     The dialog names the reloaded targets with what Sonarr reports for each now, and takes one monitoring choice.
+    ///     Each season's request comes from its own preflight, as in the single-row dialog, and the seasons are deleted
+    ///     one at a time through the season service, which stops at the first attempt the stop rule names (section 11.8).
+    /// </summary>
+    private async Task DeleteSeasonsThroughRankAsync()
+    {
+        var throughRank = _seasonDeleteThroughRank;
+
+        try
+        {
+            await LoadOverviewAsync();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Unable to confirm the current season recommendations: {ex.Message}", Severity.Error);
+
+            return;
+        }
+
+        var selection = SeasonBulkDeletion.SelectTargets(_overview!.SeasonRecommendations,
+            !StorageLayout.IsLegacy,
+            throughRank);
+
+        if (selection.RefusalReason is { } refusal)
+        {
+            Snackbar.Add(refusal, Severity.Warning);
+
+            return;
+        }
+
+        var targets = new List<SeasonBulkDeleteDialog.Target>(selection.Targets.Count);
+
+        // Sequential: the preflights share the circuit scope's database context. Each one reads the Sonarr series
+        // catalog, the series' episodes and files, the settings and the audit history, so the wait before the dialog
+        // grows with the selected rank; accepted, because nothing may be confirmed without a current read.
+        for (var index = 0; index < selection.Targets.Count; index++)
+        {
+            var season = selection.Targets[index];
+            var label = $"{SeasonLabel(season.SeasonNumber)} of {GetSeriesLabel(season.SonarrId)}";
+
+            try
+            {
+                var preflight = await SonarrSeasonManagement.GetDeletionPreflightAsync(season.SonarrId,
+                    season.SeasonNumber,
+                    _lifetime.Token);
+
+                targets.Add(new(index + 1, GetSeriesLabel(season.SonarrId), preflight));
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (SeasonDeletionPreflightException ex)
+            {
+                Snackbar.Add($"Unable to prepare the deletion of {label}: {ex.Message} Nothing was deleted.",
+                    Severity.Error);
+
+                return;
+            }
+            catch (Exception)
+            {
+                Snackbar.Add($"Unable to prepare the deletion of {label}. Nothing was deleted.", Severity.Error);
+
+                return;
+            }
+        }
+
+        var preflights = targets.Select(target => target.Preflight).ToList();
+
+        if (!SeasonBulkDeletion.SettingsAgree(preflights))
+        {
+            Snackbar.Add(SeasonBulkDeletion.SettingsDisagreeReason, Severity.Warning);
+
+            return;
+        }
+
+        DeletionMonitoringChoice monitoring;
+
+        // A dialog that cannot be shown or answered is not a confirmation.
+        try
+        {
+            var dialog = await DialogService.ShowAsync<SeasonBulkDeleteDialog>(null,
+                new DialogParameters<SeasonBulkDeleteDialog>
+                {
+                    { x => x.Targets, targets },
+                },
+                new()
+                {
+                    CloseOnEscapeKey = true,
+                    MaxWidth = MaxWidth.Medium,
+                    FullWidth = true,
+                });
+
+            var result = await dialog.Result;
+
+            if (result is not { Canceled: false, Data: DeletionMonitoringChoice confirmed })
+                return;
+
+            monitoring = confirmed;
+        }
+        catch (Exception)
+        {
+            // Nothing has been sent yet.
+            return;
+        }
+
+        var requests = SeasonBulkDeletion.CreateRequests(preflights, monitoring);
+        _seasonBulkResults = [];
+        _seasonBulkSummary = null;
+
+        IReadOnlyList<SeasonBulkItemResult> results;
+
+        try
+        {
+            results = await SeasonBulkDeletion.RunAsync(SonarrSeasonManagement,
+                requests,
+                _lifetime.Token,
+                async index =>
+                {
+                    var target = targets[index];
+                    _seasonBulkProgress = $"Deleting season {index + 1} of {targets.Count}: " +
+                                          $"{SeasonLabel(target.Preflight.SeasonNumber)} of {target.SeriesLabel}.";
+                    await InvokeAsync(StateHasChanged);
+                });
+        }
+        finally
+        {
+            _seasonBulkProgress = null;
+        }
+
+        ShowSeasonBulkResults(targets, results);
+
+        // Nothing is removed locally (section 11.10): the reload lets D17 mark and exclude every changed series.
+        if (!_lifetime.IsCancellationRequested)
+            await ReloadAfterDeletionAsync();
+    }
+
+    /// <summary>Reports each season's result in the season preview panel, with a summary snackbar.</summary>
+    private void ShowSeasonBulkResults(
+        IReadOnlyList<SeasonBulkDeleteDialog.Target> targets,
+        IReadOnlyList<SeasonBulkItemResult> results)
+    {
+        var lines = new List<string>(results.Count);
+        string? stoppedAt = null;
+
+        for (var index = 0; index < results.Count; index++)
+        {
+            var item = results[index];
+            var label = $"{SeasonLabel(item.Request.SeasonNumber)} of {targets[index].SeriesLabel}";
+
+            lines.Add(item.Status switch
+            {
+                SeasonBulkItemStatus.Completed or SeasonBulkItemStatus.Stopped =>
+                    DescribeSeasonResult(label, item.Result!, bulk: true).Message,
+                SeasonBulkItemStatus.Thrown when item.Error is DeletionTargetBusyException =>
+                    $"{label}: another deletion of this series is in progress; nothing was deleted.",
+                SeasonBulkItemStatus.Thrown => $"Unable to delete {label}: {item.Error?.Message}",
+                _ => $"{label}: not attempted.",
+            });
+
+            if (item.Status == SeasonBulkItemStatus.Stopped)
+                stoppedAt = label;
+        }
+
+        var deleted = results.Count(item => item.Result is { Outcome: DeletionAuditOutcome.Deleted, OutcomeRecorded: true });
+        var notAttempted = results.Count(item => item.Status == SeasonBulkItemStatus.NotAttempted);
+
+        var summary = $"Deleted the files of {deleted} of {results.Count} season(s).";
+
+        if (stoppedAt is not null)
+            summary += $" Stopped after {stoppedAt}, whose deletion may need review; " +
+                       $"check Sonarr and /deletions. {notAttempted} season(s) were not attempted.";
+        else if (notAttempted > 0)
+            summary += $" {notAttempted} season(s) were not attempted.";
+
+        var severity = deleted == results.Count
+            ? Severity.Success
+            : stoppedAt is not null
+                ? Severity.Error
+                : Severity.Warning;
+
+        _seasonBulkResults = lines;
+        _seasonBulkSummary = summary;
+        _seasonBulkSeverity = severity;
+        Snackbar.Add(summary, severity);
+    }
+
     private enum PreviewMode
     {
         WholeSeries,
@@ -1051,6 +1318,8 @@
     {
         _running = true;
         _runError = null;
+        _seasonBulkResults = [];
+        _seasonBulkSummary = null;
 
         try
         {
