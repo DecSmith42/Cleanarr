@@ -1,8 +1,9 @@
 @using Cleanarr.Application.Television
 @using Cleanarr.Domain.Television
-@* The Seasons table in a /ranking/tv series' details (design 06 section 10.1). Seasons cannot be deleted; the season
-   preview ranks them on the page, and a season can be protected. Season scores are comparable only with other season
-   scores, never with series scores. *@
+@* The Seasons table in a /ranking/tv series' details (design 06 section 10.1). The season preview ranks seasons on
+   the page; a season can be protected, and its owned files deleted through the page's season delete dialog (section
+   10.2), which the service revalidates. Season scores are comparable only with other season scores, never with series
+   scores. *@
 <MudText Typo="Typo.subtitle2" Class="mt-3">Seasons</MudText>
 @if (!RunRankedSeasons)
 {
@@ -27,7 +28,8 @@ else
         </MudAlert>
     }
     <MudText Typo="Typo.caption" Color="Color.Secondary">
-        Season scores rank seasons only and are not comparable with series scores. Season deletion is not available.
+        Season scores rank seasons only and are not comparable with series scores. Deleting a season removes only the
+        files it owns.
     </MudText>
     <MudSimpleTable Dense="true" Class="tv-season-table" data-testid="tv-season-table">
         <thead>
@@ -91,11 +93,12 @@ else
             {
                 <tr data-testid="tv-season-row-details">
                     <td colspan="@(ShowSeasonRanks ? 9 : 8)">
+                        <div class="d-flex flex-wrap gap-2 mb-1">
                         @if (OnProtect.HasDelegate && season.SeriesTvdbId is > 0)
                         {
                             var isProtected = IsProtected?.Invoke(season) == true;
 
-                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" Class="mb-1"
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary"
                                        StartIcon="@Icons.Material.Filled.Shield"
                                        Disabled="@(Protecting || isProtected)"
                                        OnClick="@(() => OnProtect.InvokeAsync(season))"
@@ -106,6 +109,24 @@ else
                                     : "Protect season")
                             </MudButton>
                         }
+                        @if (OnDelete.HasDelegate && season.StoredFileCount > 0)
+                        {
+                            var retry = OffersRetry?.Invoke(season) == true;
+
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Error"
+                                       StartIcon="@Icons.Material.Filled.DeleteForever"
+                                       Disabled="@Deleting"
+                                       OnClick="@(() => OnDelete.InvokeAsync(season))"
+                                       aria-label="@(retry
+                                                       ? $"Delete the remaining files of {Label(season)}"
+                                                       : $"Delete the files of {Label(season)}")"
+                                       data-testid="delete-ranking-season">
+                                @(retry
+                                    ? "Delete remaining files"
+                                    : "Delete")
+                            </MudButton>
+                        }
+                        </div>
                         <MudText Typo="Typo.body2">
                             @season.StoredFileCount season-owned files covering @OwnedEpisodeCount(season) of
                             @season.Episodes.Count episodes; @season.StoredEpisodeCount have a file, shared files
@@ -185,6 +206,23 @@ else
     /// <summary>Whether a protection is being saved, which disables the button.</summary>
     [Parameter]
     public bool Protecting { get; set; }
+
+    /// <summary>
+    ///     Starts the season delete flow: the preflight, then the dialog. No button is shown without it, or for a
+    ///     season that owned no files in the ranking.
+    /// </summary>
+    [Parameter]
+    public EventCallback<TvSeasonRankingItem> OnDelete { get; set; }
+
+    /// <summary>
+    ///     Whether the season's latest attempt is Incomplete or Pending, so the button reads "Delete remaining files".
+    /// </summary>
+    [Parameter]
+    public Func<TvSeasonRankingItem, bool>? OffersRetry { get; set; }
+
+    /// <summary>Whether a deletion is in progress on the page, which disables the button.</summary>
+    [Parameter]
+    public bool Deleting { get; set; }
 
     private TvFinding? NumberingFinding =>
         Seasons

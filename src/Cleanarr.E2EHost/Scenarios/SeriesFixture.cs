@@ -3,6 +3,7 @@ namespace Cleanarr.E2EHost.Scenarios;
 internal static class SeriesFixture
 {
     public const int BaselineId = 100_001;
+    /// <summary>An ended, unwatched series whose season 2 owns two episode files (S2E1 and S2E2).</summary>
     public const int UnwatchedId = 100_002;
     public const int ContinuingId = 100_003;
     public const int RecentlyAiredId = 100_004;
@@ -84,6 +85,27 @@ internal static class SeriesFixture
                     EpisodeFile(firstFile + 1, id, 3_000_000_000, 1, added),
                     EpisodeFile(firstFile + 2, id, 1_000_000_000, 0, added),
                     EpisodeFile(firstFile + 3, id, 2_500_000_000, 2, added),
+                ];
+            }
+            else if (id == UnwatchedId)
+            {
+                // As below, except that season 2 owns two files, S2E1 and S2E2, of the same total size, so a season
+                // deletion has more than one file step. The series' bytes, scores and ranks are unchanged.
+                episodes[id] =
+                [
+                    Episode(id, 1, 1, firstFile, aired),
+                    Episode(id, 1, 2, firstFile, aired),
+                    Episode(id, 2, 1, firstFile + 1, aired),
+                    Episode(id, 2, 2, firstFile + 3, aired),
+                    Episode(id, 0, 1, firstFile + 2, aired),
+                ];
+
+                files[id] =
+                [
+                    EpisodeFile(firstFile, id, 4_000_000_000, 1, added),
+                    EpisodeFile(firstFile + 1, id, 1_500_000_000, 2, added),
+                    EpisodeFile(firstFile + 3, id, 1_500_000_000, 2, added),
+                    EpisodeFile(firstFile + 2, id, 1_000_000_000, 0, added),
                 ];
             }
             else
