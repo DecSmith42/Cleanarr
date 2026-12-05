@@ -340,6 +340,28 @@ public sealed class RadarrClientTests
         Assert.DoesNotContain("synthetic", exception.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData("text/html")]
+    [InlineData(null)]
+    public async Task GetMediaManagementSettingsAsync_RejectsAnAnswerThatIsNotJson(string? mediaType)
+    {
+        var handler = new SnapshotHttpMessageHandler((_, _) =>
+        {
+            var content = new ByteArrayContent("<html>synthetic sign-in page</html>"u8.ToArray());
+            content.Headers.ContentType = mediaType is null ? null : new(mediaType);
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        });
+
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(() => provider
+            .GetRequiredService<IRadarrClient>()
+            .GetMediaManagementSettingsAsync());
+
+        Assert.DoesNotContain("synthetic", exception.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task GetMediaManagementSettingsAsync_ThrowsForNonSuccessWithoutTheAddressOrKey()
     {

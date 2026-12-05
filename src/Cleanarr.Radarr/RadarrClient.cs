@@ -111,8 +111,9 @@ public sealed class RadarrClient(HttpClient httpClient) : IRadarrClient
         {
             throw new HttpRequestException("The Radarr media-management settings request timed out.");
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or NotSupportedException)
         {
+            // NotSupportedException: the answer is not JSON (no or another content type), such as an HTML page.
             throw new InvalidDataException("Radarr returned an invalid media-management settings response.");
         }
         catch (IOException)
