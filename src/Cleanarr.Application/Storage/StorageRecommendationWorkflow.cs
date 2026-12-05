@@ -1,3 +1,5 @@
+using System.Data.Common;
+
 namespace Cleanarr.Application.Storage;
 
 /// <summary>
@@ -10,6 +12,14 @@ namespace Cleanarr.Application.Storage;
 ///     stale or future-dated, or predates a company or Radarr-tag rule, which snapshots hold no data to re-check.
 ///     Snapshots now covered by an active movie, manual, or person protection rule are left out of selection even
 ///     when the rule was added after the ranking run.
+///     <para>
+///         Movies a deletion attempt may have changed since the snapshots' run started are excluded, never withheld,
+///         in both modes, by the same rule as TV (design 06 D17, <see cref="DeletionChanges.Classify" />): an
+///         unreviewed Pending Movie entry of any age, or one that sent a DELETE and completed (or was reviewed) at or
+///         after the run start, the earliest snapshot <see cref="RankingSnapshot.CalculatedAtUtc" />. Snapshots match
+///         entries by Radarr movie ID. When the audit trail cannot be read the preview is withheld with
+///         <see cref="DeletionHistoryUnavailableReason" />.
+///     </para>
 ///     <para>
 ///         In volume mode (a non-legacy <see cref="StorageLayout" />) the outcome is
 ///         <see cref="StorageMeasurementStatus.PerVolume" />, built by <see cref="MultiVolumeRecommendationPlanner" />
@@ -28,9 +38,14 @@ public sealed class StorageRecommendationWorkflow(
     IClock clock,
     StorageLayout storageLayout,
     IRankingRunStore runStore,
-    IStorageVolumeMeasurementService volumeMeasurements
+    IStorageVolumeMeasurementService volumeMeasurements,
+    IDeletionAuditHistory deletions
 ) : IStorageRecommendationWorkflow
 {
+    /// <summary>Why the movie preview is withheld when the deletion audit trail cannot be read.</summary>
+    public const string DeletionHistoryUnavailableReason =
+        "The deletion audit trail could not be read, so movies changed by deletions cannot be excluded; try again.";
+
     /// <summary>A workflow for the legacy single-path layout, which never reads a run store or measures volumes.</summary>
     public StorageRecommendationWorkflow(
         IStorageMeasurementProvider measurementProvider,
@@ -38,7 +53,8 @@ public sealed class StorageRecommendationWorkflow(
         IScoringPolicyProvider policyProvider,
         IProtectionRuleStore protectionRuleStore,
         IStorageRecommendationSelector selector,
-        IClock clock) : this(measurementProvider,
+        IClock clock,
+        IDeletionAuditHistory deletions) : this(measurementProvider,
         snapshotStore,
         policyProvider,
         protectionRuleStore,
@@ -46,7 +62,8 @@ public sealed class StorageRecommendationWorkflow(
         clock,
         StorageLayout.Empty,
         LegacyOnlyRunStore.Instance,
-        new UnconfiguredStorageVolumeMeasurementService(StorageLayout.Empty)) { }
+        new UnconfiguredStorageVolumeMeasurementService(StorageLayout.Empty),
+        deletions) { }
 
     public Task<StorageRecommendationOutcome> RecommendAsync(CancellationToken cancellationToken = default) =>
         RecommendCoreAsync(snapshotStore.GetLatestAsync, null, cancellationToken);
@@ -156,20 +173,29 @@ public sealed class StorageRecommendationWorkflow(
         if (GetOutdatedRankingReason(snapshots, policy, rules, now) is { } reason)
             return StorageRecommendationOutcome.RankingOutdated(reason);
 
+        // Read last, immediately before selection, so an attempt that completed meanwhile is not missed.
+        if (await ReadChangesAsync(snapshots, cancellationToken)
+                .ConfigureAwait(false) is not { } changed)
+            return StorageRecommendationOutcome.Unavailable(DeletionHistoryUnavailableReason);
+
         var protectionPolicy = ProtectionPolicyFactory.FromRules(rules);
 
         var candidates = snapshots
-            .Where(snapshot => !IsProtectedByCurrentRules(snapshot, protectionPolicy))
+            .Where(snapshot => !IsChanged(snapshot, changed) && !IsProtectedByCurrentRules(snapshot, protectionPolicy))
             .ToList();
+
+        var excluded = Excluded(snapshots, changed);
 
         var recommendations = selector.Select(candidates, measurement.FreeBytes, policy.FreeSpaceBufferBytes, now);
 
         // Automation checks the preview's own measurement against its own (design 08 section 8.2 step 8).
         return StorageRecommendationOutcome.Available(recommendations with
-        {
-            StorageTotalBytes = measurement.TotalBytes,
-            StorageAsOfUtc = measurement.AsOfUtc,
-        });
+            {
+                StorageTotalBytes = measurement.TotalBytes,
+                StorageAsOfUtc = measurement.AsOfUtc,
+            },
+            excluded.Changed,
+            excluded.Pending);
     }
 
     private async Task<StorageRecommendationOutcome> RecommendPerVolumeAsync(
@@ -243,11 +269,19 @@ public sealed class StorageRecommendationWorkflow(
         if (GetOutdatedRankingReason(snapshots, policy, rules, now) is { } reason)
             return StorageRecommendationOutcome.RankingOutdated(reason);
 
+        // Read after measuring, immediately before planning, so an attempt that completed meanwhile is not missed.
+        if (await ReadChangesAsync(snapshots, cancellationToken)
+                .ConfigureAwait(false) is not { } changed)
+            return StorageRecommendationOutcome.Unavailable(DeletionHistoryUnavailableReason);
+
         var protectionPolicy = ProtectionPolicyFactory.FromRules(rules);
 
+        // An excluded movie is in no group and never listed as unallocated.
         var candidates = snapshots
-            .Where(snapshot => !IsProtectedByCurrentRules(snapshot, protectionPolicy))
+            .Where(snapshot => !IsChanged(snapshot, changed) && !IsProtectedByCurrentRules(snapshot, protectionPolicy))
             .ToList();
+
+        var excluded = Excluded(snapshots, changed);
 
         var plan = PlanMovies(storageLayout, set, candidates, allocations, policy, selector, now);
 
@@ -263,10 +297,80 @@ public sealed class StorageRecommendationWorkflow(
                     AsOfUtc = group.AsOfUtc,
                     Set = group.Set,
                     IdenticalFiguresWarning = group.IdenticalFiguresWarning,
+                    ExcludedChangedCount = CountOn(excluded.Changed, group.Members, allocations),
+                    ExcludedPendingCount = CountOn(excluded.Pending, group.Members, allocations),
                 }),
             ],
-            [.. plan.Unallocated.Select(item => new UnallocatedItem(item.Item.Movie.TmdbId, item.Code))]);
+            [.. plan.Unallocated.Select(item => new UnallocatedItem(item.Item.Movie.TmdbId, item.Code))],
+            excluded.Changed,
+            excluded.Pending);
     }
+
+    /// <summary>
+    ///     The changes a deletion attempt may have made since the snapshots' run started (design 06 D17, applied to
+    ///     movies), or null when the audit trail cannot be read, which withholds the preview. The run start is the
+    ///     earliest snapshot calculation time, which precedes the run's Radarr read.
+    /// </summary>
+    private async Task<DeletionChangedTargets?> ReadChangesAsync(
+        IReadOnlyList<RankingSnapshot> snapshots,
+        CancellationToken cancellationToken)
+    {
+        if (snapshots.Count == 0)
+            return DeletionChangedTargets.None;
+
+        try
+        {
+            return await deletions
+                .GetSentSinceAsync(snapshots.Min(snapshot => snapshot.CalculatedAtUtc),
+                    DeletionAttemptResolution.KindsFor(AutomationLibrary.Movies),
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is DbException or InvalidOperationException or TimeoutException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    ///     Whether a deletion attempt names the snapshot's Radarr movie. Audit entries are keyed by Radarr ID, and the only
+    ///     movie delete path takes it from the snapshot, so a snapshot with no Radarr ID has no attempt to match.
+    /// </summary>
+    private static bool IsChanged(RankingSnapshot snapshot, DeletionChangedTargets changed) =>
+        snapshot.Movie.RadarrId is { } radarrId && changed.Contains(radarrId);
+
+    /// <summary>The TMDb IDs of the excluded snapshots, completed and pending apart.</summary>
+    private static (IReadOnlySet<int> Changed, IReadOnlySet<int> Pending) Excluded(
+        IReadOnlyList<RankingSnapshot> snapshots,
+        DeletionChangedTargets changed)
+    {
+        HashSet<int> completed = [];
+        HashSet<int> pending = [];
+
+        foreach (var snapshot in snapshots)
+        {
+            if (snapshot.Movie.RadarrId is not { } radarrId)
+                continue;
+
+            if (changed.Pending.Contains(radarrId))
+                pending.Add(snapshot.Movie.TmdbId);
+            else if (changed.Completed.Contains(radarrId))
+                completed.Add(snapshot.Movie.TmdbId);
+        }
+
+        return (completed, pending);
+    }
+
+    /// <summary>How many of the excluded movies are allocated to one of the group's member volumes.</summary>
+    private static int CountOn(
+        IReadOnlySet<int> excludedTmdbIds,
+        IReadOnlyList<StorageVolumeName> members,
+        IReadOnlyDictionary<int, StorageAllocation> allocations) =>
+        excludedTmdbIds.Count(id => allocations.GetValueOrDefault(id)?.Volume is { } volume && members.Contains(volume));
 
     private static string? GetOutdatedRankingReason(
         IReadOnlyList<RankingSnapshot> snapshots,

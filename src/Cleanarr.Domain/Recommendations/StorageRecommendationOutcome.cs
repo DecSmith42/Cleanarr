@@ -51,6 +51,18 @@ public sealed record VolumeGroupRecommendation
 
     /// <summary>True when another group reports exactly the same free and total bytes.</summary>
     public bool IdenticalFiguresWarning { get; init; }
+
+    /// <summary>
+    ///     How many of <see cref="StorageRecommendationOutcome.ExcludedChangedTmdbIds" /> are allocated to one of the
+    ///     group's member volumes.
+    /// </summary>
+    public int ExcludedChangedCount { get; init; }
+
+    /// <summary>
+    ///     How many of <see cref="StorageRecommendationOutcome.ExcludedPendingTmdbIds" /> are allocated to one of the
+    ///     group's member volumes.
+    /// </summary>
+    public int ExcludedPendingCount { get; init; }
 }
 
 /// <summary>A rankable movie that no volume group counts.</summary>
@@ -93,12 +105,28 @@ public sealed record StorageRecommendationOutcome
     public IReadOnlyList<UnallocatedItem> Unallocated { get; private init; } = [];
 
     /// <summary>
+    ///     The TMDb IDs of ranked movies left out of an <see cref="StorageMeasurementStatus.Available" /> or
+    ///     <see cref="StorageMeasurementStatus.PerVolume" /> outcome because a completed deletion attempt that sent a
+    ///     DELETE (or a reviewed attempt with no recorded outcome) may have changed them since the ranking's run
+    ///     started. Empty for every other status. They are never selected, and never listed as unallocated.
+    /// </summary>
+    public IReadOnlySet<int> ExcludedChangedTmdbIds { get; private init; } = new HashSet<int>();
+
+    /// <summary>
+    ///     The TMDb IDs of ranked movies left out because a deletion attempt on them has no recorded outcome and no
+    ///     review, whatever its age. Disjoint from <see cref="ExcludedChangedTmdbIds" />; empty for every other status.
+    /// </summary>
+    public IReadOnlySet<int> ExcludedPendingTmdbIds { get; private init; } = new HashSet<int>();
+
+    /// <summary>
     ///     Per-volume recommendations. Library-level withholding is never expressed here: it uses
     ///     <see cref="RankingOutdated" /> or <see cref="Unavailable(string)" />, which apply to every group.
     /// </summary>
     public static StorageRecommendationOutcome PerVolume(
         IReadOnlyList<VolumeGroupRecommendation> volumes,
-        IReadOnlyList<UnallocatedItem> unallocated)
+        IReadOnlyList<UnallocatedItem> unallocated,
+        IReadOnlySet<int>? excludedChangedTmdbIds = null,
+        IReadOnlySet<int>? excludedPendingTmdbIds = null)
     {
         ArgumentNullException.ThrowIfNull(volumes);
         ArgumentNullException.ThrowIfNull(unallocated);
@@ -114,6 +142,8 @@ public sealed record StorageRecommendationOutcome
             Recommendations = null,
             Volumes = [.. volumes],
             Unallocated = [.. unallocated],
+            ExcludedChangedTmdbIds = Copy(excludedChangedTmdbIds),
+            ExcludedPendingTmdbIds = Copy(excludedPendingTmdbIds),
         };
     }
 
@@ -127,12 +157,22 @@ public sealed record StorageRecommendationOutcome
                 : throw new ArgumentException("A reason is required to withhold recommendations.", nameof(reason)),
         };
 
-    public static StorageRecommendationOutcome Available(StorageRecommendationSet recommendations) =>
+    public static StorageRecommendationOutcome Available(
+        StorageRecommendationSet recommendations,
+        IReadOnlySet<int>? excludedChangedTmdbIds = null,
+        IReadOnlySet<int>? excludedPendingTmdbIds = null) =>
         new()
         {
             MeasurementStatus = StorageMeasurementStatus.Available,
             Recommendations = recommendations ?? throw new ArgumentNullException(nameof(recommendations)),
+            ExcludedChangedTmdbIds = Copy(excludedChangedTmdbIds),
+            ExcludedPendingTmdbIds = Copy(excludedPendingTmdbIds),
         };
+
+    private static HashSet<int> Copy(IReadOnlySet<int>? ids) =>
+        ids is null
+            ? []
+            : [.. ids];
 
     public static StorageRecommendationOutcome Unavailable() =>
         new()

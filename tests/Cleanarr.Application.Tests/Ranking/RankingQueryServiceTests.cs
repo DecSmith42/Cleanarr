@@ -5,6 +5,7 @@ using Cleanarr.Application.Requests;
 using Cleanarr.Application.Scoring;
 using Cleanarr.Application.Storage;
 using Cleanarr.Application.Tests.Requests;
+using Cleanarr.Application.Tests.Storage;
 using Cleanarr.Domain.Eligibility;
 using Cleanarr.Domain.Protection;
 using Cleanarr.Domain.Ranking;
@@ -135,7 +136,8 @@ public sealed class RankingQueryServiceTests
                 new FakePolicyProvider(),
                 new FakeProtectionRuleStore(),
                 new StorageRecommendationSelector(),
-                new FrozenClock(Now)),
+                new FrozenClock(Now),
+                new FakeDeletionHistory()),
             new FakeScheduler(),
             requests ?? new FakeSeerrRequestHistoryProvider(),
             directory ?? new SeerrRequesterDirectory());
