@@ -862,7 +862,9 @@ When the admin chose "leave unchanged", there is no monitoring step, and the ord
 - Bulk season deletion (PR 6): one attempt per season, each with its own gate check, as for series. The bulk loop
   stops at the **first** attempt whose outcome is `Incomplete`, `Failed` with `DeleteRequestSent`, or `Pending`.
   Sonarr is then in a state the admin should look at before more writes. A `Refused` (including `Busy`) or
-  `IdentityChanged` attempt does not stop the loop.
+  `IdentityChanged` attempt does not stop the loop. As built (PR 6a): an attempt whose outcome could not be recorded
+  also stops it, because its entry stays `Pending`; every thrown attempt (refused, busy, identity changed, audit
+  unavailable, a source failure during revalidation) stopped before its write-ahead, so it does not stop the loop.
 - Accepted residual risk, extending the one in AGENTS.md: if the session ends while a season's steps are running, the
   remaining files of that season are still deleted, because the admin confirmed the whole season while signed in. The
   next season in a bulk action is refused.
@@ -1435,7 +1437,7 @@ listed below, so no open decision is removed; the affected decisions (D4, D7, D9
 | O5 | Should season revalidation re-query Tautulli for plays of that season since the ranking (`get_history` filtered by `grandparent_rating_key`, T2), refusing when Tautulli is unavailable? | Yes, as PR 6c. It is cheap and season-specific. It makes season deletion depend on Tautulli being reachable, which series deletion does not. |
 | O6 | Should numbering agreement be strengthened with episode TVDb GUIDs (T4 to S8), at one metadata call per watched episode, with caching? | Not at first. Add it if diagnostics show many series failing the check, or if anime support is wanted. |
 | O7 | Should seasons get their own TMDb season rating, and their own recency and no-plays settings? | Not at first. Reuse the series values and label them as series-level. |
-| O8 | Should bulk season deletion exist (PR 6a)? | Only if single-row use shows a need. It multiplies multi-step attempts. |
+| O8 | Should bulk season deletion exist (PR 6a)? | Only if single-row use shows a need. It multiplies multi-step attempts. Approved by the owner on 2026-12-05 and built as PR 6a. |
 | O9 | Should the specials veto be removable in settings? | Keep the flag, default on, and add a settings warning when it is turned off. |
 | O10 | Should `daily` series be supported in the first release? | Yes. Their seasons are years in Sonarr, and they are a common reclaim target. Exclude them if the numbering check fails often for them. |
 | O11 | Is the per-file step recheck (policy version, rules saved since revalidation, and the file's series, season and episodes in Sonarr; section 11.3, step 13.1) enough, or should every file DELETE be preceded by a full revalidation (steps 3 to 9)? Is 10 minutes the right `SeasonAttemptMaxDuration`? | The recheck, with a 10-minute cap. It covers what can change a file's eligibility within minutes at two Sonarr reads per file. A full revalidation per file repeats the catalog, TMDb, and any Seerr and list-coverage reads for every file, and could refuse halfway on a transient source failure, leaving a partly deleted season more often. |

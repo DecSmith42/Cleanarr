@@ -304,8 +304,8 @@ through the rank you choose. It keeps every series in Sonarr.
 4. The seasons are then deleted one at a time, in rank order, each exactly like a single-season delete: every season is
    checked again against current data immediately before its files are deleted, and recorded on `/deletions` as a
    **Bulk** attempt. A season that no longer qualifies is refused and the next season goes ahead.
-5. The action stops at the first season whose files were not all deleted, whose deletion failed after a file request was
-   sent, or whose outcome could not be recorded, so you can check Sonarr and `/deletions` before anything else is
+5. The action stops at the first season where only some files were deleted, where the deletion failed after a file
+   request was sent, or whose outcome is unknown or could not be recorded, so you can check Sonarr and `/deletions` before anything else is
    deleted. The remaining seasons are not attempted.
 
 The preview panel then lists each season's result, and the page reloads; series that changed are marked and left out of

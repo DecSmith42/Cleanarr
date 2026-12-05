@@ -219,6 +219,10 @@ public sealed class MultiVolumeScenarioTests(MultiVolumeScenarioFixture fixture)
                             Name = "Delete recommendations",
                         }))
                     .ToHaveCountAsync(0);
+
+                // Design 06 PR 6a: no bulk season delete while the season preview is withheld.
+                await Expect(page.GetByTestId("tv-season-delete-recommendations"))
+                    .ToHaveCountAsync(0);
             });
 
     [Fact]

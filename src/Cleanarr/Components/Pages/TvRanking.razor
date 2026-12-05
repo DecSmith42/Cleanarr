@@ -1281,7 +1281,7 @@
         var summary = $"Deleted the files of {deleted} of {results.Count} season(s).";
 
         if (stoppedAt is not null)
-            summary += $" Stopped after {stoppedAt}, whose files were not all deleted or whose outcome is unknown; " +
+            summary += $" Stopped after {stoppedAt}, whose deletion may need review; " +
                        $"check Sonarr and /deletions. {notAttempted} season(s) were not attempted.";
         else if (notAttempted > 0)
             summary += $" {notAttempted} season(s) were not attempted.";
