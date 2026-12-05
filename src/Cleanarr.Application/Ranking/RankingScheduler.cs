@@ -11,7 +11,7 @@ namespace Cleanarr.Application.Ranking;
 ///     own dependency-injection scope, since the workflow and its stores are scoped. Cancellation stops the
 ///     loop promptly.
 ///     <para>
-///         Automation (design 08, dry-run only) runs inside the same lock: a scheduled cycle ranks movies, then
+///         Automation (design 08) runs inside the same lock: a scheduled cycle ranks movies, then
 ///         runs movie automation, then ranks TV, then runs TV automation, each in its own scope and its own try. A
 ///         library whose ranking threw gets no automation that cycle. A manual ranking never runs automation; a manual
 ///         dry-run waits for the lock like a manual ranking. Before any automation run of this process, the startup

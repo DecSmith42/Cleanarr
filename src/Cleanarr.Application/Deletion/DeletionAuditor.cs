@@ -3,7 +3,8 @@ using System.Text.Json;
 namespace Cleanarr.Application.Deletion;
 
 /// <summary>
-///     Runs one explicitly confirmed deletion attempt so that it leaves exactly one audit entry.
+///     Runs one deletion attempt, explicitly confirmed or automated under a lease, so that it leaves exactly one audit
+///     entry.
 ///     <para>
 ///         A DELETE request is never sent without an audit record. Once revalidation passes, a pending entry is
 ///         saved first; if that write fails the deletion is blocked with
@@ -229,7 +230,7 @@ public sealed class DeletionAuditor
         ArgumentNullException.ThrowIfNull(executeStepAsync);
         ArgumentNullException.ThrowIfNull(postCheckAsync);
 
-        // No automation runner exists, and a season attempt must pass the manual session gate.
+        // Automation is whole-item only (design 08 D20): a season attempt must pass the manual session gate.
         if (audit.Trigger == DeletionTrigger.Automated || audit.AutomationRunId is not null)
             throw new ArgumentException("An automated deletion attempt cannot use the manual deletion path.",
                 nameof(audit));
