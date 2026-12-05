@@ -2,8 +2,8 @@ namespace Cleanarr.Application.Automation;
 
 /// <summary>
 ///     Default <see cref="IAutomationSettingsService" />. It validates D4 (Execute needs the master switch), O3 (and an
-///     acknowledged dry-run with the same limits and target from the last 7 days), D15 (the target is no larger than the
-///     ranking free-space buffer) and D22 (only Off in volume mode), and approves every saved version against the
+///     acknowledged dry-run with the same limits and target from the last 7 days), D15 (the target is no larger than
+///     the ranking free-space buffer) and D22 (only Off in volume mode), and approves every saved version against the
 ///     current ranking policy, which is how an admin re-approves after a scoring change.
 /// </summary>
 internal sealed class AutomationSettingsService(
@@ -18,7 +18,9 @@ internal sealed class AutomationSettingsService(
 {
     private const int HistoryLimit = 50;
 
-    /// <summary>How recent an acknowledged dry-run must be for Execute to be saved with its limits (design 08 O3).</summary>
+    /// <summary>
+    ///     How recent an acknowledged dry-run must be for Execute to be saved with its limits (design 08 O3).
+    /// </summary>
     internal static readonly TimeSpan AcknowledgedDryRunWindow = TimeSpan.FromDays(7);
 
     /// <summary>How many recent dry-runs of a library are searched for an acknowledged one.</summary>
@@ -205,9 +207,9 @@ internal sealed class AutomationSettingsService(
         };
 
     /// <summary>
-    ///     Why Execute cannot be saved with <paramref name="limits" /> and <paramref name="target" />: the master switch
-    ///     first, then the acknowledged dry-run (design 08 O3), which must match the limits a run copies (the item limit,
-    ///     the byte limit and the target).
+    ///     Why Execute cannot be saved with <paramref name="limits" /> and <paramref name="target" />: the master
+    ///     switch first, then the acknowledged dry-run (design 08 O3), which must match the limits a run copies (the
+    ///     item limit, the byte limit and the target).
     /// </summary>
     private string? ExecuteBlockedReason(AutomationRunRecord? acknowledged, AutomationLimits limits, long? target)
     {
@@ -227,9 +229,9 @@ internal sealed class AutomationSettingsService(
 
     /// <summary>
     ///     The latest acknowledged dry-run of the library from the last 7 days that evaluated every planned item (it
-    ///     ended at its projected target, its plan's end or a limit, so nothing was left not attempted) under the current
-    ///     ranking policy, or null. A dry-run under an older ranking policy does not show what the current scoring would
-    ///     delete.
+    ///     ended at its projected target, its plan's end or a limit, so nothing was left not attempted) under the
+    ///     current ranking policy, or null. A dry-run under an older ranking policy does not show what the current
+    ///     scoring would delete.
     /// </summary>
     private async Task<AutomationRunRecord?> GetAcknowledgedDryRunAsync(
         AutomationLibrary library,

@@ -69,9 +69,9 @@ internal sealed class AutomationRunner
     internal Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
 
     /// <summary>
-    ///     Runs automation for <paramref name="library" />. <paramref name="cycleStartUtc" /> is when the scheduler cycle
-    ///     began; a scheduled run needs a clean ranking that started at or after it. <paramref name="hostStopping" />
-    ///     stops the run as <see cref="AutomationStopReason.HostStopping" />.
+    ///     Runs automation for <paramref name="library" />. <paramref name="cycleStartUtc" /> is when the scheduler
+    ///     cycle began; a scheduled run needs a clean ranking that started at or after it. <paramref
+    ///     name="hostStopping" /> stops the run as <see cref="AutomationStopReason.HostStopping" />.
     /// </summary>
     public async Task<AutomationRunOutcome> RunAsync(
         AutomationLibrary library,
@@ -154,7 +154,9 @@ internal sealed class AutomationRunner
         if (mode == AutomationMode.Execute)
         {
             if (!_masterSwitch.AllowExecution)
-                return await SkipAsync(start, AutomationSkipReason.MasterSwitchOff, AutomationText.MasterSwitchOffReason)
+                return await SkipAsync(start,
+                        AutomationSkipReason.MasterSwitchOff,
+                        AutomationText.MasterSwitchOffReason)
                     .ConfigureAwait(false);
 
             // Runs are serialized by the scheduler lock, so a Running row here belongs to no active run.
@@ -694,7 +696,10 @@ internal sealed class AutomationRunner
             {
                 // The settle waits are not cut short by a stop request: they send nothing, and a run must not end
                 // without judging whether its deletion freed space (section 12.2).
-                var (freeAfter, settleStop) = await SettleAsync(context, item.ExpectedBytes, before.FreeBytes, hostStopping)
+                var (freeAfter, settleStop) = await SettleAsync(context,
+                        item.ExpectedBytes,
+                        before.FreeBytes,
+                        hostStopping)
                     .ConfigureAwait(false);
 
                 await RecordAttemptAsync(context, progress, freeAfter)
@@ -712,7 +717,8 @@ internal sealed class AutomationRunner
                 .ConfigureAwait(false);
 
             // The DELETE was sent and failed, timed out or was interrupted: its outcome is unknown, whatever the
-            // exception type, and even if a stop was requested meanwhile. This latches, and the entry blocks the library.
+            // exception type, and even if a stop was requested meanwhile. This latches, and the entry blocks the
+            // library.
             if (result.DeleteRequestSent)
             {
                 LogAttemptError(context, result);
@@ -755,8 +761,8 @@ internal sealed class AutomationRunner
                         .ConfigureAwait(false);
 
                 default:
-                    // A source read failed during revalidation (Radarr or Sonarr unreachable, a client timeout). Nothing
-                    // was sent and the entry is not unresolved, so this does not latch.
+                    // A source read failed during revalidation (Radarr or Sonarr unreachable, a client timeout).
+                    // Nothing was sent and the entry is not unresolved, so this does not latch.
                     LogAttemptError(context, result);
 
                     return AutomationStopReason.RevalidationFailed;
@@ -766,7 +772,9 @@ internal sealed class AutomationRunner
         return null;
     }
 
-    /// <summary>The item outcome for an attempt: on whether its DELETE was sent first, then on its error type.</summary>
+    /// <summary>
+    ///     The item outcome for an attempt: on whether its DELETE was sent first, then on its error type.
+    /// </summary>
     private static AutomationItemOutcome Classify(AutomatedAttemptResult result) =>
         result switch
         {
@@ -838,7 +846,10 @@ internal sealed class AutomationRunner
 
             last = reading.FreeBytes;
 
-            var judged = AutomationStopRules.AfterDeletion(expectedBytes, freeBefore, reading.FreeBytes, context.Target);
+            var judged = AutomationStopRules.AfterDeletion(expectedBytes,
+                freeBefore,
+                reading.FreeBytes,
+                context.Target);
 
             if (judged != AutomationStopReason.SpaceNotReclaimed)
                 return (last, judged);
@@ -848,8 +859,8 @@ internal sealed class AutomationRunner
     }
 
     /// <summary>
-    ///     Why a stop token was cancelled: persisted state first (a pause, a policy save, a new ranking), then the reason
-    ///     given to <see cref="IAutomationRunControl.RequestStop" />, then host shutdown.
+    ///     Why a stop token was cancelled: persisted state first (a pause, a policy save, a new ranking), then the
+    ///     reason given to <see cref="IAutomationRunControl.RequestStop" />, then host shutdown.
     /// </summary>
     private async Task<AutomationStopReason> StopCauseAsync(
         IAutomationLibrarySource source,
@@ -879,8 +890,8 @@ internal sealed class AutomationRunner
     /// <summary>
     ///     The dry-run per-item check (design 08 section 8.2 step 11.1). It checks host shutdown, the kill switch (a
     ///     fresh read), the automation policy version pin, and the ranking policy version and latest completed ranking
-    ///     run pins. It does not check the mode, a master switch or unresolved attempts, none of which blocks a dry-run.
-    ///     A read that fails throws, so the run fails; it never passes.
+    ///     run pins. It does not check the mode, a master switch or unresolved attempts, none of which blocks a
+    ///     dry-run. A read that fails throws, so the run fails; it never passes.
     /// </summary>
     private async Task<AutomationStopReason?> CheckDryRunItemAsync(
         IAutomationLibrarySource source,

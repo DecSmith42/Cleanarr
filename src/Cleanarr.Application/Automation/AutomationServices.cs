@@ -9,7 +9,9 @@ public interface IVolumeModeIndicator
     bool IsVolumeModeConfigured { get; }
 }
 
-/// <summary>Reads volume mode from the registered <see cref="StorageLayout" />: any layout that is not legacy.</summary>
+/// <summary>
+///     Reads volume mode from the registered <see cref="StorageLayout" />: any layout that is not legacy.
+/// </summary>
 public sealed class StorageLayoutVolumeModeIndicator(StorageLayout layout) : IVolumeModeIndicator
 {
     public bool IsVolumeModeConfigured { get; } = !layout.IsLegacy;
@@ -19,15 +21,19 @@ public sealed class StorageLayoutVolumeModeIndicator(StorageLayout layout) : IVo
 public static class AutomationAcknowledgement
 {
     /// <summary>
-    ///     Whether a dry-run evaluated every planned item: it ended at its projected target, its plan's end or a limit, so
-    ///     nothing was left not attempted. Only such a dry-run can be acknowledged for Execute (design 08 O3), and it then
-    ///     counts only while the ranking policy version it ran under is still current.
+    ///     Whether a dry-run evaluated every planned item: it ended at its projected target, its plan's end or a limit,
+    ///     so nothing was left not attempted. Only such a dry-run can be acknowledged for Execute (design 08 O3), and
+    ///     it then counts only while the ranking policy version it ran under is still current.
     /// </summary>
     public static bool EvaluatedItsWholePlan(AutomationRunRecord run)
     {
         ArgumentNullException.ThrowIfNull(run);
 
-        return run is { Mode: AutomationMode.DryRun, Status: AutomationRunStatus.Completed or AutomationRunStatus.Stopped } &&
+        return run is
+               {
+                   Mode: AutomationMode.DryRun,
+                   Status: AutomationRunStatus.Completed or AutomationRunStatus.Stopped,
+               } &&
                run.StopReason is AutomationStopReason.TargetProjected or AutomationStopReason.PlanExhausted
                    or AutomationStopReason.MaxItemsReached or AutomationStopReason.MaxBytesReached;
     }
@@ -67,8 +73,8 @@ public static class AutomationText
 /// <summary>
 ///     The in-process registry of the automation run that is in progress. Runs are serialized by the ranking
 ///     scheduler's lock, so at most one run is registered at a time. Pause and policy saves call
-///     <see cref="RequestStop" />, which cancels the run's stop token at once; the run also rechecks the persisted state
-///     before each item, so a stop is never lost.
+///     <see cref="RequestStop" />, which cancels the run's stop token at once; the run also rechecks the persisted
+///     state before each item, so a stop is never lost.
 /// </summary>
 public interface IAutomationRunControl
 {
@@ -243,9 +249,10 @@ public sealed record AutomationRunOutcome(
 public interface IAutomationScheduler
 {
     /// <summary>
-    ///     Waits for the scheduler's lock, as a manual ranking does, then runs a dry-run of <paramref name="library" />.
-    ///     <paramref name="cancellationToken" /> only bounds the wait: the run itself stops on a pause, a policy save or
-    ///     host shutdown, never because the caller went away.
+    ///     Waits for the scheduler's lock, as a manual ranking does, then runs a dry-run of <paramref name="library"
+    ///     />.
+    ///     <paramref name="cancellationToken" /> only bounds the wait: the run itself stops on a pause, a policy save
+    ///     or host shutdown, never because the caller went away.
     /// </summary>
     Task<AutomationRunOutcome> TriggerAutomationDryRunAsync(
         AutomationLibrary library,
@@ -307,10 +314,10 @@ public interface IAutomationSettingsService
 
     /// <summary>
     ///     Saves a new policy version approved against the current ranking policy, then stops a run of the library
-    ///     that is in progress. Throws <see cref="AutomationSettingsException" /> for any mode but Off in volume mode, for
-    ///     Execute while the master switch is off or with no acknowledged dry-run of the same limits and target from the
-    ///     last 7 days (design 08 O3), for a target above the ranking free-space buffer, and for anything the policy
-    ///     refuses.
+    ///     that is in progress. Throws <see cref="AutomationSettingsException" /> for any mode but Off in volume mode,
+    ///     for Execute while the master switch is off or with no acknowledged dry-run of the same limits and target
+    ///     from the last 7 days (design 08 O3), for a target above the ranking free-space buffer, and for anything the
+    ///     policy refuses.
     /// </summary>
     Task<AutomationPolicySettings> SaveAsync(
         AutomationLibrary library,
@@ -346,7 +353,9 @@ public sealed record AutomationLibraryStatus
     /// <summary>The latest dry-run that was not skipped.</summary>
     public AutomationRunRecord? LastDryRun { get; init; }
 
-    /// <summary>When a scheduled run of the policy's mode may next start, from the cool-down; null when the mode is Off.</summary>
+    /// <summary>
+    ///     When a scheduled run of the policy's mode may next start, from the cool-down; null when the mode is Off.
+    /// </summary>
     public DateTimeOffset? NextEligibleUtc { get; init; }
 
     /// <summary>Unresolved deletion attempts of the library, or null when they could not be read.</summary>
@@ -361,8 +370,8 @@ public sealed record AutomationLibraryStatus
     public IReadOnlyList<string> FirstCandidateRefusalReasons { get; init; } = [];
 
     /// <summary>
-    ///     Unacknowledged execute runs that block execution of the library (design 08 D17): latched, interrupted, failed
-    ///     or left Running. The run in progress is never listed. Null when they could not be read.
+    ///     Unacknowledged execute runs that block execution of the library (design 08 D17): latched, interrupted,
+    ///     failed or left Running. The run in progress is never listed. Null when they could not be read.
     /// </summary>
     public IReadOnlyList<AutomationRunRecord>? LatchedRuns { get; init; }
 }
@@ -395,7 +404,9 @@ public sealed record AutomationNotice
     /// <summary>The library's limits and target, for the Execute notice.</summary>
     public AutomationPolicySettings? Policy { get; init; }
 
-    /// <summary>Whether the pinned master switch allows execution; an Execute policy does nothing while it is off.</summary>
+    /// <summary>
+    ///     Whether the pinned master switch allows execution; an Execute policy does nothing while it is off.
+    /// </summary>
     public bool AllowExecution { get; init; }
 
     /// <summary>The library of the run in progress, of either library, or null.</summary>

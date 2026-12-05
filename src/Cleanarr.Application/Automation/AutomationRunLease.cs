@@ -44,9 +44,9 @@ internal sealed record AutomatedAttemptResult(
     Exception? Error);
 
 /// <summary>
-///     The automated replacement for the session gate (design 08 section 7). Only the automation runner creates one, for
-///     one execute run, pinned to the run's automation policy version, ranking run, ranking policy version and limits.
-///     It is never registered in DI and never implements <see cref="IDeletionSessionGate" />.
+///     The automated replacement for the session gate (design 08 section 7). Only the automation runner creates one,
+///     for one execute run, pinned to the run's automation policy version, ranking run, ranking policy version and
+///     limits. It is never registered in DI and never implements <see cref="IDeletionSessionGate" />.
 ///     <para>
 ///         <see cref="CheckItemAsync" /> runs before revalidation, so a run wastes no source calls;
 ///         <see cref="EnsureActiveAsync" /> runs in the auditor's gate slot, after revalidation and before the pending
@@ -157,8 +157,9 @@ internal sealed class AutomationRunLease
 
     /// <summary>
     ///     The gate slot: the same checks again, because revalidation can take seconds. On a refusal it keeps the typed
-    ///     refusal for <see cref="TakeLastRefusal" /> and throws <see cref="DeletionRefusedException" />, so the auditor
-    ///     records a Refused entry with no DELETE sent. When it passes, the item counts toward the run's limits.
+    ///     refusal for <see cref="TakeLastRefusal" /> and throws <see cref="DeletionRefusedException" />, so the
+    ///     auditor records a Refused entry with no DELETE sent. When it passes, the item counts toward the run's
+    ///     limits.
     /// </summary>
     public async Task EnsureActiveAsync(DeletionAuditContext audit, CancellationToken cancellationToken)
     {
@@ -206,7 +207,9 @@ internal sealed class AutomationRunLease
         throw new DeletionRefusedException([refusal!.Reason]);
     }
 
-    /// <summary>Returns the refusal of the latest gate-slot check and clears it, so it never leaks to the next item.</summary>
+    /// <summary>
+    ///     Returns the refusal of the latest gate-slot check and clears it, so it never leaks to the next item.
+    /// </summary>
     public AutomationLeaseRefusal? TakeLastRefusal()
     {
         lock (_gate)

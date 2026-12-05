@@ -6,7 +6,9 @@ namespace Cleanarr.Application.Automation;
 /// </summary>
 public sealed record AutomationPolicySettings
 {
-    /// <summary>The policy of a library no admin has configured: Off, default limits, no byte cap and no target.</summary>
+    /// <summary>
+    ///     The policy of a library no admin has configured: Off, default limits, no byte cap and no target.
+    /// </summary>
     public static AutomationPolicySettings Default { get; } = new();
 
     /// <summary>Assigned by the store when the version is saved; ignored on save.</summary>
@@ -33,9 +35,9 @@ public sealed record AutomationPolicySettings
     public int ApprovedRankingPolicyVersion { get; init; }
 
     /// <summary>
-    ///     Throws <see cref="ArgumentException" /> when the policy cannot be saved. Whether <see cref="AutomationMode.Execute" />
-    ///     may be chosen at all (the master switch, volume mode, an acknowledged dry-run) is the settings service's check,
-    ///     and the runner and its lease check again at run time.
+    ///     Throws <see cref="ArgumentException" /> when the policy cannot be saved. Whether
+    ///     <see cref="AutomationMode.Execute" /> may be chosen at all (the master switch, volume mode, an acknowledged
+    ///     dry-run) is the settings service's check, and the runner and its lease check again at run time.
     /// </summary>
     public void Validate()
     {
