@@ -89,6 +89,13 @@ sending any request. It runs only in single-path storage mode.
 - Every attempt audited, with the automation policy version recorded alongside the ranking policy version.
 - Idempotent retries that cannot send a duplicate deletion.
 
+### Not yet decided: automation notifications
+
+Notify the admin (by webhook, ntfy or Apprise) when an automation run deletes something, stops or is interrupted,
+when automation is paused or resumed, and when a deletion attempt needs review. A design is under review
+([`docs/design/10-automation-notifications.md`](docs/design/10-automation-notifications.md)); nothing is built until
+the owner accepts it. Today visibility comes from `/automation`, the layout banners, `/deletions`, logs and metrics.
+
 ## Not planned
 
 - **Additional users, roles, or viewer accounts.** Cleanarr has one admin login by design.

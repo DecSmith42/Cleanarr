@@ -13,6 +13,7 @@ design is a proposal for the owner to accept, change or reject; open decisions a
 | 6. Per-season TV cleanup | [06-season-cleanup.md](06-season-cleanup.md) |
 | 7. Multi-volume storage | [07-multi-volume-storage.md](07-multi-volume-storage.md) |
 | 8. Automated cleanup | [08-automated-cleanup.md](08-automated-cleanup.md) |
+| 8, PR 5. Automation notifications (O8) | [10-automation-notifications.md](10-automation-notifications.md) |
 
 ## Existing defects found while designing
 
@@ -71,6 +72,8 @@ Recorded 2026-11-28. These override the matching open decision in each design.
   when that item is built.
 - **Remaining item 1 and 2 decisions** (healthcheck, restart policy, base image pinning, sample location, HSTS, origin
   guard) take the design's recommendation.
+- **08 PR 5 notifications:** design requested (2026-12-05). [Design 10](10-automation-notifications.md) is the
+  proposal, under review; nothing is built until the owner accepts it.
 - **Design docs after shipping:** keep each one, marked shipped, as an architecture record. The PR that ships an item
   updates its design to match the code.
 
@@ -200,3 +203,5 @@ and 06 both follow this.
     runner, scheduler integration, startup sweep, cool-down, kill switch, `/automation` pages, and
     `IVolumeModeIndicator` wired to the registered `StorageLayout`).
 13. 08 PR 4 (execution) last, with X3-X6 in place. The TV reload fix (defect 5) has shipped.
+14. Under review: 08 PR 5, notifications ([design 10](10-automation-notifications.md)). If accepted, 10 PR 1 (clients)
+    can land at any time; 10 PRs 2 and 3 follow 08 PR 4.
