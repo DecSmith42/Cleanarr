@@ -38,7 +38,6 @@ public sealed class AutomationDryRunSafetyTests
     [InlineData(AutomationMode.DryRun, AutomationRunTrigger.ManualDryRun)]
     [InlineData(AutomationMode.DryRun, AutomationRunTrigger.Scheduled)]
     [InlineData(AutomationMode.Execute, AutomationRunTrigger.ManualDryRun)]
-    [InlineData(AutomationMode.Execute, AutomationRunTrigger.Scheduled)]
     public async Task MovieDryRun_PassingRevalidation_SendsNoDeleteAndWritesNoAudit(
         AutomationMode mode,
         AutomationRunTrigger trigger)
@@ -245,19 +244,39 @@ public sealed class AutomationDryRunSafetyTests
     }
 
     /// <summary>
-    ///     No automation type, library source or shared revalidator takes the deletion auditor, a management service,
-    ///     the session gate, the live-attempt set or the target locks, by constructor or by field. The revalidators do
-    ///     hold the Radarr or Sonarr client, which they only read; the DELETE-counting tests above cover that.
+    ///     The runner reaches a delete only through an <see cref="IAutomationExecutor" />, which only an execute run
+    ///     calls. It takes nothing else that deletes, by constructor or by field. The dry-run tests run with executors
+    ///     that throw if called, so a dry-run that reached one would fail.
+    /// </summary>
+    [Fact]
+    public void Runner_ReachesADeleteOnlyThroughItsExecutors()
+    {
+        var parameters = typeof(AutomationRunner)
+            .GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            .SelectMany(constructor => constructor.GetParameters())
+            .Select(parameter => parameter.ParameterType)
+            .ToList();
+
+        Assert.Contains(typeof(IEnumerable<IAutomationExecutor>), parameters);
+        AssertDependsOnNothingThatDeletes(typeof(AutomationRunner));
+    }
+
+    /// <summary>
+    ///     No library source, shared revalidator or UI service takes the deletion auditor, a management service, the
+    ///     session gate, the live-attempt set or the target locks, by constructor or by field. The revalidators do hold
+    ///     the Radarr or Sonarr client, which they only read; the DELETE-counting tests above cover that.
     /// </summary>
     [Theory]
-    [InlineData(typeof(AutomationRunner))]
     [InlineData(typeof(MovieAutomationSource))]
     [InlineData(typeof(TvAutomationSource))]
     [InlineData(typeof(MovieDeletionRevalidator))]
     [InlineData(typeof(SeriesDeletionRevalidator))]
     [InlineData(typeof(AutomationSettingsService))]
     [InlineData(typeof(AutomationQueryService))]
-    public void DryRunTypes_DependOnNothingThatDeletes(Type type)
+    public void DryRunTypes_DependOnNothingThatDeletes(Type type) =>
+        AssertDependsOnNothingThatDeletes(type);
+
+    private static void AssertDependsOnNothingThatDeletes(Type type)
     {
         Type[] forbidden =
         [
@@ -454,10 +473,13 @@ public sealed class AutomationDryRunSafetyTests
                 CreateRevalidator());
 
             return new AutomationRunner([source],
+                    [new ThrowingExecutor(source.Library)],
                     Runs,
                     new MemoryAutomationControlStore(),
                     new AutomationRunControl(),
                     Audits,
+                    new StoreDeletionReviewService(Audits, new LiveDeletionAttempts()),
+                    new FixedMasterSwitch(false),
                     new FixedVolumeModeIndicator(false),
                     new FrozenClock(Now),
                     NullLogger<AutomationRunner>.Instance)
@@ -574,10 +596,13 @@ public sealed class AutomationDryRunSafetyTests
                 revalidator);
 
             return new AutomationRunner([source],
+                    [new ThrowingExecutor(source.Library)],
                     Runs,
                     new MemoryAutomationControlStore(),
                     new AutomationRunControl(),
                     Audits,
+                    new StoreDeletionReviewService(Audits, new LiveDeletionAttempts()),
+                    new FixedMasterSwitch(false),
                     new FixedVolumeModeIndicator(false),
                     new FrozenClock(TvNow),
                     NullLogger<AutomationRunner>.Instance)

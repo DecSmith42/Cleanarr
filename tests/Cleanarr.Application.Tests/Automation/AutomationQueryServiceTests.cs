@@ -206,6 +206,7 @@ public sealed class AutomationQueryServiceTests
             _control,
             _runControl,
             _reviews,
+            new FixedMasterSwitch(false),
             new FixedVolumeModeIndicator(volumeMode),
             NullLogger<AutomationQueryService>.Instance);
 
