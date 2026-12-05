@@ -111,4 +111,40 @@ public sealed class EmptyScenarioTests(EmptyScenarioFixture fixture) : ScenarioT
                         .First)
                     .ToBeVisibleAsync();
             });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task RecycleBin_NotConfiguredInEither_ShowsNoWarning(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var page = session.Page;
+
+                await Expect(page.GetByTestId("ranking-recommendation"))
+                    .ToBeVisibleAsync();
+
+                await Expect(page.GetByTestId("ranking-recycle-bin-warning"))
+                    .ToHaveCountAsync(0);
+
+                await session.GotoAsync(AppRoutes.TvRanking);
+
+                await Expect(page.GetByTestId("tv-preview-toggle"))
+                    .ToBeVisibleAsync();
+
+                await Expect(page.GetByTestId("tv-recycle-bin-warning"))
+                    .ToHaveCountAsync(0);
+
+                await session.GotoAsync(AppRoutes.Storage);
+
+                await Expect(page.GetByTestId("storage-legacy"))
+                    .ToBeVisibleAsync();
+
+                await Expect(page.GetByTestId("storage-recycle-bin-radarr"))
+                    .ToHaveCountAsync(0);
+
+                await Expect(page.GetByTestId("storage-recycle-bin-sonarr"))
+                    .ToHaveCountAsync(0);
+            });
 }

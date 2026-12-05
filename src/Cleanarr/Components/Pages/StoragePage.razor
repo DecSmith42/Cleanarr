@@ -4,6 +4,7 @@
 @using Cleanarr.Application.Storage
 @using Cleanarr.Domain.Storage
 @inject IStorageOverviewService OverviewService
+@inject IRecycleBinStatusService RecycleBinStatus
 @inject ILogger<StoragePage> Logger
 
 @* Read-only: this page never deletes. It shows labels and figures only, never a path. *@
@@ -34,6 +35,8 @@
     {
         <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_error</MudAlert>
     }
+    <RecycleBinNotice Manager="Radarr" State="@_radarrRecycleBin" TestId="storage-recycle-bin-radarr"/>
+    <RecycleBinNotice Manager="Sonarr" State="@_sonarrRecycleBin" TestId="storage-recycle-bin-sonarr"/>
 
     @if (_overview is { IsVolumeMode: false })
     {
@@ -140,6 +143,8 @@
 {
     private readonly CancellationTokenSource _lifetime = new();
     private StorageOverview? _overview;
+    private RecycleBinState? _radarrRecycleBin;
+    private RecycleBinState? _sonarrRecycleBin;
     private bool _loading = true;
     private bool _disposed;
     private int _loadVersion;
@@ -164,6 +169,19 @@
 
         StorageOverview? overview = null;
         string? error = null;
+        RecycleBinState? radarrRecycleBin;
+        RecycleBinState? sonarrRecycleBin;
+
+        try
+        {
+            // Read live on each load. These never throw except on cancellation; a failed read is Unknown.
+            radarrRecycleBin = await RecycleBinStatus.GetRadarrAsync(_lifetime.Token);
+            sonarrRecycleBin = await RecycleBinStatus.GetSonarrAsync(_lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
 
         try
         {
@@ -185,6 +203,8 @@
 
         _overview = overview ?? _overview;
         _error = error;
+        _radarrRecycleBin = radarrRecycleBin;
+        _sonarrRecycleBin = sonarrRecycleBin;
         _loading = false;
     }
 

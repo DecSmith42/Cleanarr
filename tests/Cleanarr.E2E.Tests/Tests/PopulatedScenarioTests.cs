@@ -701,4 +701,62 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                     : throw new InvalidOperationException($"Expected an integer cell value but found '{text}'.")),
         ];
     }
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task RecycleBin_ConfiguredInRadarr_IsWarnedOnTheMovieRankingPage(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var warning = session.Page.GetByTestId("ranking-recycle-bin-warning");
+
+                await Expect(warning)
+                    .ToHaveTextAsync(RecycleBinText.Warning("Radarr", RecycleBinState.Configured)!);
+
+                await Expect(warning)
+                    .ToHaveAttributeAsync("data-state", "configured");
+
+                // The warning sits in the storage recommendation card and changes nothing in it.
+                await Expect(session.Page.GetByTestId("ranking-recommendation").GetByTestId("ranking-recycle-bin-warning"))
+                    .ToHaveCountAsync(1);
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task RecycleBin_ConfiguredInSonarr_IsWarnedOnTheTvRankingPage(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.TvRanking,
+            async session =>
+            {
+                var warning = session.Page.GetByTestId("tv-recycle-bin-warning");
+
+                await Expect(warning)
+                    .ToHaveTextAsync(RecycleBinText.Warning("Sonarr", RecycleBinState.Configured)!);
+
+                await Expect(warning)
+                    .ToHaveAttributeAsync("data-state", "configured");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task RecycleBin_ConfiguredInBoth_IsWarnedOnTheStoragePage(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Storage,
+            async session =>
+            {
+                var page = session.Page;
+
+                await Expect(page.GetByTestId("storage-recycle-bin-radarr"))
+                    .ToHaveTextAsync(RecycleBinText.Warning("Radarr", RecycleBinState.Configured)!);
+
+                await Expect(page.GetByTestId("storage-recycle-bin-sonarr"))
+                    .ToHaveTextAsync(RecycleBinText.Warning("Sonarr", RecycleBinState.Configured)!);
+
+                await Expect(page.GetByTestId("storage-legacy"))
+                    .ToBeVisibleAsync();
+            });
 }

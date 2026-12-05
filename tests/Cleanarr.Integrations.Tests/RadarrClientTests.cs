@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace Cleanarr.Integrations.Tests;
 
 public sealed class RadarrClientTests
@@ -293,6 +295,125 @@ public sealed class RadarrClientTests
 
         Assert.True(Assert.Single(handler.Requests)
             .CancellationToken.IsCancellationRequested);
+    }
+
+    [Theory]
+    [InlineData("""{"autoUnmonitorPreviouslyDownloadedMovies":false,"recycleBin":"","recycleBinCleanupDays":7}""",
+        false)]
+    [InlineData("""{"autoUnmonitorPreviouslyDownloadedMovies":true,"recycleBin":"   "}""", false)]
+    [InlineData("""{"autoUnmonitorPreviouslyDownloadedMovies":false,"recycleBin":null}""", false)]
+    [InlineData("""{"autoUnmonitorPreviouslyDownloadedMovies":true}""", false)]
+    [InlineData("""{"autoUnmonitorPreviouslyDownloadedMovies":false,"recycleBin":"/synthetic/recycle"}""", true)]
+    [InlineData("""{"autoUnmonitorPreviouslyDownloadedMovies":true,"recycleBin":"/synthetic/recycle"}""", true)]
+    public async Task GetMediaManagementSettingsAsync_ReducesTheRecycleBinToAFlag(string json, bool expectedRecycleBin)
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        var settings = await provider
+            .GetRequiredService<IRadarrClient>()
+            .GetMediaManagementSettingsAsync();
+
+        Assert.Equal(new RadarrMediaManagementSettings(expectedRecycleBin), settings);
+        Assert.DoesNotContain("synthetic", settings.ToString(), StringComparison.OrdinalIgnoreCase);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal("https://radarr.example/proxy/radarr/api/v3/config/mediamanagement", request.Uri.AbsoluteUri);
+        Assert.Equal(ApiKey, request.Header("X-Api-Key"));
+    }
+
+    [Theory]
+    [InlineData("""{"recycleBin":""}""")]
+    [InlineData("""{"recycleBin":"/synthetic/recycle"}""")]
+    [InlineData("""{"autoUnmonitorPreviouslyDownloadedMovies":"yes","recycleBin":""}""")]
+    [InlineData("""{"autoUnmonitorPreviouslyDownloadedMovies":false,"recycleBin":5}""")]
+    [InlineData("null")]
+    [InlineData("not json")]
+    public async Task GetMediaManagementSettingsAsync_RejectsIncompleteResponses(string json)
+    {
+        await using var provider = CreateProvider(SnapshotHttpMessageHandler.Returning(json));
+
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(() => provider
+            .GetRequiredService<IRadarrClient>()
+            .GetMediaManagementSettingsAsync());
+
+        Assert.DoesNotContain("synthetic", exception.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task GetMediaManagementSettingsAsync_ThrowsForNonSuccessWithoutTheAddressOrKey()
+    {
+        await using var provider = CreateProvider(SnapshotHttpMessageHandler.Returning(HttpStatusCode.Unauthorized));
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => provider
+            .GetRequiredService<IRadarrClient>()
+            .GetMediaManagementSettingsAsync());
+
+        Assert.Equal(HttpStatusCode.Unauthorized, exception.StatusCode);
+        Assert.DoesNotContain("radarr.example", exception.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(ApiKey, exception.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GetMediaManagementSettingsAsync_HidesTheTransportMessage()
+    {
+        var handler = SnapshotHttpMessageHandler.Throwing(
+            new HttpRequestException("Connection refused (radarr.example:7878/synthetic/recycle)"));
+
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => provider
+            .GetRequiredService<IRadarrClient>()
+            .GetMediaManagementSettingsAsync());
+
+        Assert.Null(exception.StatusCode);
+        Assert.DoesNotContain("radarr.example", exception.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("synthetic", exception.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GetMediaManagementSettingsAsync_PropagatesCancellation()
+    {
+        var handler = SnapshotHttpMessageHandler.WaitingForCancellation();
+        await using var provider = CreateProvider(handler);
+        using var cancellation = new CancellationTokenSource();
+
+        var request = provider
+            .GetRequiredService<IRadarrClient>()
+            .GetMediaManagementSettingsAsync(cancellation.Token);
+
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+    }
+
+    [Fact]
+    public void MediaManagementSettings_HaveNoStringMember()
+    {
+        const BindingFlags all = BindingFlags.Instance |
+                                 BindingFlags.Static |
+                                 BindingFlags.Public |
+                                 BindingFlags.NonPublic |
+                                 BindingFlags.DeclaredOnly;
+
+        var returnType = typeof(IRadarrClient)
+            .GetMethod(nameof(IRadarrClient.GetMediaManagementSettingsAsync))!
+            .ReturnType
+            .GetGenericArguments()
+            .Single();
+
+        Assert.Equal(typeof(RadarrMediaManagementSettings), returnType);
+
+        var memberTypes = returnType
+            .GetFields(all)
+            .Select(static field => field.FieldType)
+            .Concat(returnType
+                .GetProperties(all)
+                .Select(static property => property.PropertyType))
+            .ToArray();
+
+        Assert.NotEmpty(memberTypes);
+        Assert.All(memberTypes, static type => Assert.Equal(typeof(bool), type));
     }
 
     private static ServiceProvider CreateProvider(SnapshotHttpMessageHandler handler) =>

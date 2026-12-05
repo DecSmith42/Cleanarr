@@ -11,6 +11,7 @@
 @inject IDialogService DialogService
 @inject IJSRuntime JavaScript
 @inject ISnackbar Snackbar
+@inject IRecycleBinStatusService RecycleBinStatus
 @inject Cleanarr.Domain.Storage.StorageLayout StorageLayout
 
 <PageTitle>TV ranking</PageTitle>
@@ -137,6 +138,8 @@
             }
         </MudPaper>
 
+        <RecycleBinNotice Manager="Sonarr" State="@_recycleBin" TestId="tv-recycle-bin-warning"/>
+
         <MudToggleGroup T="PreviewMode" @bind-Value="_previewMode" SelectionMode="SelectionMode.SingleSelection"
                         Color="Color.Primary" Outlined="true" Size="Size.Small" Style="max-width: 24rem"
                         data-testid="tv-preview-toggle">
@@ -217,8 +220,9 @@
                 {
                     <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
                         Each volume group has its own preview against the TV free-space buffer. Each is a separate preview,
-                        not additional savings to add to a movie preview on the same volume. A bulk delete affects only
-                        the volume group it belongs to.
+                        not additional savings to add to a movie preview on the same volume; <MudLink Href="/storage"
+                        data-testid="tv-storage-link">/storage</MudLink> shows both previews for each volume. A bulk
+                        delete affects only the volume group it belongs to.
                     </MudText>
 
                     @if (_overview.Recommendations.Volumes.Count == 0)
@@ -703,6 +707,7 @@
 @code
 {
     private readonly CancellationTokenSource _lifetime = new();
+    private RecycleBinState? _recycleBin;
     private readonly HashSet<int> _expanded = [];
     // The whole-series ranks, keyed by Sonarr series ID: the group is null in the single preview, and names the volume
     // group whose preview ranks the series in volume mode.
@@ -749,6 +754,9 @@
         try
         {
             await LoadOverviewAsync();
+
+            // Read live on each refresh. The service never throws except on cancellation; a failed read is Unknown.
+            _recycleBin = await RecycleBinStatus.GetSonarrAsync(_lifetime.Token);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception ex)

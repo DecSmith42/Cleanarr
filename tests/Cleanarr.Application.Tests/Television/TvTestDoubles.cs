@@ -457,9 +457,24 @@ internal sealed class TvSonarrClient : ISonarrClient
         CancellationToken cancellationToken = default) =>
         Task.FromResult(Files);
 
+    /// <summary>The settings a read returns, or null to refuse the read as unused by the test.</summary>
+    public SonarrMediaManagementSettings? MediaManagementSettings { get; set; }
+
+    /// <summary>When set, every media-management settings read throws it.</summary>
+    public Exception? MediaManagementException { get; set; }
+
     public Task<SonarrMediaManagementSettings> GetMediaManagementSettingsAsync(
-        CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException("Media-management settings are not used by this fake yet.");
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (MediaManagementException is { } exception)
+            return Task.FromException<SonarrMediaManagementSettings>(exception);
+
+        return MediaManagementSettings is { } settings
+            ? Task.FromResult(settings)
+            : throw new NotSupportedException("Media-management settings are not used by this test.");
+    }
 
     public Task<IReadOnlyList<SonarrQueueItem>> GetQueueForSeriesAsync(
         int seriesId,

@@ -135,7 +135,11 @@ internal static class ScenarioCatalog
                         TmdbId = 100_001,
                         Lists = [1],
                     },
-                ]),
+                ])
+            {
+                // Radarr has a recycle bin here, so the movie ranking page and /storage warn about it.
+                MediaManagementSettings = new(true),
+            },
             SonarrClient = new FakeSonarrClient(SyntheticServices.HealthySonarrStatus(utcNow)),
             PlexClient = new FakePlexClient(SyntheticServices.HealthyPlexIdentity()),
             TautulliClient =
@@ -266,7 +270,11 @@ internal static class ScenarioCatalog
             // status probe fails independently, matching the "each integration fails independently" rule.
             RadarrClient = new FakeRadarrClient(movies,
                 SyntheticServices.HealthyRadarrStatus(utcNow),
-                new HttpRequestException("Synthetic E2E failure: Radarr status probe unreachable.")),
+                new HttpRequestException("Synthetic E2E failure: Radarr status probe unreachable."))
+            {
+                MediaManagementException =
+                    new HttpRequestException("Synthetic E2E failure: Radarr media-management settings unavailable."),
+            },
             SonarrClient = new FakeSonarrClient(SyntheticServices.HealthySonarrStatus(utcNow),
                 new HttpRequestException("Synthetic E2E failure: Sonarr status probe unreachable.")),
             PlexClient = new FakePlexClient(SyntheticServices.HealthyPlexIdentity(),

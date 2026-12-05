@@ -1,0 +1,27 @@
+@using Cleanarr.Application.Storage
+
+@* One manager's recycle-bin warning (design 07 optional PR 7). Fixed text naming the manager only, never a path.
+   Renders nothing while the state is not loaded or no recycle bin is set. It only informs: nothing selects, deletes or
+   automates differently because of it. *@
+@if (State is { } state && RecycleBinText.Warning(Manager, state) is { } warning)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true"
+              data-testid="@TestId" data-state="@(state == RecycleBinState.Configured ? "configured" : "unknown")">
+        @warning
+    </MudAlert>
+}
+
+@code {
+
+    /// <summary>The manager the setting belongs to: Radarr or Sonarr.</summary>
+    [Parameter, EditorRequired]
+    public string Manager { get; set; } = "";
+
+    /// <summary>The state one read found, or null while it has not been read.</summary>
+    [Parameter]
+    public RecycleBinState? State { get; set; }
+
+    [Parameter, EditorRequired]
+    public string TestId { get; set; } = "";
+
+}
