@@ -70,6 +70,9 @@ Sources were read on 2026-12-05:
 
 ### 2.1 Verified in source
 
+Seerr routes in this section are written as Seerr's own route files declare them, relative to the `/api/v1` base
+(`GET /user` is `GET api/v1/user`). Every other section gives the full relative path the client sends.
+
 | Fact | Source |
 |---|---|
 | `User.plexId` is a nullable integer column with no unique constraint. `userType` is `PLEX=1`, `LOCAL=2`, `JELLYFIN=3`, `EMBY=4`. | `entity/User.ts`, `constants/user.ts` |
@@ -292,7 +295,7 @@ unverifiable cases) has a null summary.
 | Failure | Source | Text (fixed) | Severity |
 |---|---|---|---|
 | Seerr history read fails | `Seerr` (existing) | existing text | `Blocking` while the request rule **or** the requester rule is on; otherwise `Informational` |
-| Seerr user list read fails, including a missing permission | `SeerrUsers` (new) | "Seerr user list unavailable." or "Seerr API key cannot read users' Plex accounts." | `Blocking` (only read while the rule is on) |
+| Seerr user list read fails, including a missing permission | `SeerrUsers` (new) | "Seerr user list unavailable." or "Seerr API key cannot read users' Plex accounts; it needs the Admin or Manage Users permission." | `Blocking` (only read while the rule is on) |
 | Tautulli user list read fails | `TautulliUsers` (new) | "Tautulli user list unavailable." | `Blocking` (only read while the rule is on) |
 
 Each run records each failure at most once. The texts are constants. An exception message is never persisted. The two
