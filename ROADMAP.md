@@ -62,8 +62,8 @@ the storage previews.
 
 ### 6. Per-episode TV cleanup
 
-**Today:** seasons can be ranked, previewed, protected, and deleted one at a time from their rows (see the README).
-Episodes are never candidates, and there is no bulk season deletion.
+**Today:** seasons can be ranked, previewed, protected, and deleted from their rows or through a rank of the season
+preview, one season per attempt (see the README). Episodes are never candidates.
 
 **Not yet decided:** episode-level candidates, only if seasons prove insufficient. The TV run records aggregate season
 diagnostics to decide it. Reconsider if, over at least two monthly reviews, a large share of otherwise eligible TV bytes

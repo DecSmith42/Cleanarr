@@ -396,7 +396,7 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
     [Theory]
     [InlineData(Viewport.Desktop)]
     [InlineData(Viewport.Mobile)]
-    public Task SeasonPreviewToggle_ShowsSeasonRanksAsAnAlternativeWithNoDeleteAction(Viewport viewport) =>
+    public Task SeasonPreviewToggle_ShowsSeasonRanksAsAnAlternativeWithItsOwnBulkDelete(Viewport viewport) =>
         RunAsync(viewport,
             AppRoutes.TvRanking,
             async session =>
@@ -446,6 +446,9 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
 
                 await Expect(Ui.Button(page, "Delete recommendations"))
                     .ToHaveCountAsync(0);
+
+                await Expect(Ui.Button(page, "Delete season recommendations"))
+                    .ToBeVisibleAsync();
 
                 await Expect(Ui
                         .CellsFor(page.GetByTestId("tv-ranking-snapshot-table"), "Recommended")

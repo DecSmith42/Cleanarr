@@ -1,8 +1,8 @@
 # Design: per-season TV cleanup (and when to go per-episode)
 
-Status: shipped through PR 5. PRs 1-5 (section 15) are implemented: read-only season source data, preview-only
+Status: shipped through PR 6a. PRs 1-5 (section 15) are implemented: read-only season source data, preview-only
 season ranking, season protections with the season preview, the audit and Sonarr write foundation, and single-row
-season deletion. The optional PR 6 items are not. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 6,
+season deletion. Of the optional PR 6 items, 6a (bulk season deletion through rank) is implemented; 6b and 6c are not. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 6,
 "Per-season and per-episode TV cleanup". It covers season-level candidates in full. Episode-level candidates are out of
 scope, and [section 14](#14-episode-level-candidates-what-would-trigger-them) says what evidence would justify them.
 
@@ -1368,7 +1368,16 @@ As shipped in PR 5 (where the code differs from the sections above):
 ### PR 6 (optional, each separately reviewable)
 
 - **6a. Bulk season deletion through rank,** in season preview mode, with the stop rule from section 11.8. E2E covers
-  stopping at the first `Incomplete`.
+  stopping at the first `Incomplete`. **Done.** As built: `SeasonBulkDeletion` (Application, static) selects the
+  reloaded season preview's seasons through the chosen rank (refusing in volume mode or when the reloaded preview is
+  withheld) and runs one `ISonarrSeasonManagementService.DeleteSeasonAsync` attempt per season with
+  `DeletionTrigger.Bulk`; the season service and the revalidators are unchanged. The page runs every target's preflight
+  before confirming and refuses if any fails or the Sonarr settings they read differ. `SeasonBulkDeleteDialog` lists the
+  targets and takes one required monitoring choice for all of them, and each request takes its confirmed files and
+  expected settings from its own preflight. `SeasonDeletionResult` has no `DeleteRequestSent`, so the stop rule derives it from
+  the file-step counts (a file step deleted, unknown or failed), which tests pin against the audit entry. An outcome
+  that could not be recorded also stops the loop, because its entry stays `Pending`. Every thrown attempt stopped
+  before its write-ahead, so it does not stop the loop.
 - **6b. `SeasonCandidatesInActiveSeries`** (D14), with `season-latest` and `season-has-unaired`. Domain tests show that
   explicit rules still veto in this mode.
 - **6c. Targeted watch recheck** (O5), if the owner wants it.
