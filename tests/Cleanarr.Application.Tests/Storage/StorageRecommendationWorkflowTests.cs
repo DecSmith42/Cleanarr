@@ -14,7 +14,7 @@ using Cleanarr.Domain.Time;
 
 namespace Cleanarr.Application.Tests.Storage;
 
-public sealed class StorageRecommendationWorkflowTests
+public sealed partial class StorageRecommendationWorkflowTests
 {
     private static readonly DateTimeOffset Now = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
 
@@ -63,7 +63,8 @@ public sealed class StorageRecommendationWorkflowTests
             new FakePolicyProvider(CreatePolicy()),
             new FakeProtectionRuleStore([]),
             new RecordingSelector(),
-            new FrozenClock(Now));
+            new FrozenClock(Now),
+            new FakeDeletionHistory());
 
         var outcome = await workflow.RecommendAsync();
 
@@ -86,7 +87,8 @@ public sealed class StorageRecommendationWorkflowTests
             new FakePolicyProvider(CreatePolicy(freshnessThreshold: TimeSpan.FromHours(1))),
             new FakeProtectionRuleStore([]),
             new RecordingSelector(),
-            new FrozenClock(Now));
+            new FrozenClock(Now),
+            new FakeDeletionHistory());
 
         var outcome = await workflow.RecommendAsync();
 
@@ -108,7 +110,8 @@ public sealed class StorageRecommendationWorkflowTests
             new FakePolicyProvider(CreatePolicy()),
             new FakeProtectionRuleStore([]),
             selector,
-            new FrozenClock(Now));
+            new FrozenClock(Now),
+            new FakeDeletionHistory());
 
         var outcome = await workflow.RecommendAsync();
 
@@ -129,7 +132,8 @@ public sealed class StorageRecommendationWorkflowTests
             new FakePolicyProvider(CreatePolicy()),
             new FakeProtectionRuleStore([]),
             new RecordingSelector(),
-            new FrozenClock(Now));
+            new FrozenClock(Now),
+            new FakeDeletionHistory());
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => workflow.RecommendAsync(cancellation.Token));
     }
@@ -149,7 +153,8 @@ public sealed class StorageRecommendationWorkflowTests
             new FakePolicyProvider(CreatePolicy(freshnessThreshold: TimeSpan.FromHours(1))),
             new FakeProtectionRuleStore([]),
             new RecordingSelector(),
-            new FrozenClock(Now));
+            new FrozenClock(Now),
+            new FakeDeletionHistory());
 
         var outcome = await workflow.RecommendAsync();
 
@@ -175,7 +180,8 @@ public sealed class StorageRecommendationWorkflowTests
             new FakePolicyProvider(CreatePolicy()),
             new FakeProtectionRuleStore([]),
             selector,
-            new FrozenClock(Now));
+            new FrozenClock(Now),
+            new FakeDeletionHistory());
 
         var outcome = await workflow.RecommendAsync();
 
@@ -202,7 +208,8 @@ public sealed class StorageRecommendationWorkflowTests
             new FakePolicyProvider(CreatePolicy()),
             new FakeProtectionRuleStore([]),
             new StorageRecommendationSelector(),
-            new FrozenClock(Now));
+            new FrozenClock(Now),
+            new FakeDeletionHistory());
 
         var outcome = await workflow.RecommendAsync();
 
@@ -246,7 +253,8 @@ public sealed class StorageRecommendationWorkflowTests
             new FakePolicyProvider(CreatePolicy()),
             new FakeProtectionRuleStore([]),
             selector,
-            new FrozenClock(Now));
+            new FrozenClock(Now),
+            new FakeDeletionHistory());
 
         var outcome = await workflow.RecommendAsync(snapshots);
 
@@ -269,7 +277,8 @@ public sealed class StorageRecommendationWorkflowTests
             new FakePolicyProvider(CreatePolicy()),
             new FakeProtectionRuleStore([]),
             new StorageRecommendationSelector(),
-            new FrozenClock(Now));
+            new FrozenClock(Now),
+            new FakeDeletionHistory());
 
         var outcome = await workflow.RecommendAsync();
 
@@ -293,7 +302,8 @@ public sealed class StorageRecommendationWorkflowTests
             new FakePolicyProvider(CreatePolicy()),
             new FakeProtectionRuleStore([Rule(reason, "603")]),
             selector,
-            new FrozenClock(Now));
+            new FrozenClock(Now),
+            new FakeDeletionHistory());
 
         await workflow.RecommendAsync();
 
@@ -312,7 +322,8 @@ public sealed class StorageRecommendationWorkflowTests
             new FakePolicyProvider(CreatePolicy()),
             new FakeProtectionRuleStore([Rule(ProtectionReason.AllowlistedPerson, "31", nameof(CreditRole.Director))]),
             selector,
-            new FrozenClock(Now));
+            new FrozenClock(Now),
+            new FakeDeletionHistory());
 
         await workflow.RecommendAsync();
 
@@ -338,7 +349,8 @@ public sealed class StorageRecommendationWorkflowTests
             new FakePolicyProvider(CreatePolicy()),
             new FakeProtectionRuleStore([Rule(ProtectionReason.AllowlistedPerson, "31", nameof(CreditRole.Cast))]),
             selector,
-            new FrozenClock(Now));
+            new FrozenClock(Now),
+            new FakeDeletionHistory());
 
         await workflow.RecommendAsync();
 
@@ -484,7 +496,8 @@ public sealed class StorageRecommendationWorkflowTests
             new FrozenClock(Now),
             StorageLayout.Empty,
             new ThrowingRunStore(),
-            new ThrowingVolumeMeasurementService());
+            new ThrowingVolumeMeasurementService(),
+            new FakeDeletionHistory());
 
         var outcome = await workflow.RecommendAsync();
 
@@ -517,7 +530,8 @@ public sealed class StorageRecommendationWorkflowTests
             new FrozenClock(Now),
             VolumeModeLayouts.SonarrOnly(),
             runStore,
-            measurements);
+            measurements,
+            new FakeDeletionHistory());
 
         var outcome = await workflow.RecommendAsync();
 
@@ -916,13 +930,15 @@ public sealed class StorageRecommendationWorkflowTests
     private static StorageRecommendationWorkflow CreateWorkflow(
         IReadOnlyList<RankingSnapshot> snapshots,
         RecordingSelector selector,
-        IReadOnlyList<ProtectionRuleDefinition>? rules = null) =>
+        IReadOnlyList<ProtectionRuleDefinition>? rules = null,
+        FakeDeletionHistory? deletions = null) =>
         new(new FakeMeasurementProvider(FreshMeasurement()),
             new FakeSnapshotStore(snapshots),
             new FakePolicyProvider(CreatePolicy()),
             new FakeProtectionRuleStore(rules ?? []),
             selector,
-            new FrozenClock(Now));
+            new FrozenClock(Now),
+            deletions ?? new FakeDeletionHistory());
 
     private static void AssertOutdated(
         StorageRecommendationOutcome outcome,
@@ -1231,6 +1247,8 @@ public sealed class StorageRecommendationWorkflowTests
 
         public List<ProtectionRuleDefinition> Rules { get; } = [];
 
+        public FakeDeletionHistory Deletions { get; } = new();
+
         /// <summary>Stores an allocation row for <paramref name="tmdbId" /> on <see cref="RunA" />.</summary>
         public void Allocate(int tmdbId, StorageAllocation allocation) =>
             SnapshotStore.Allocations[tmdbId] = allocation;
@@ -1244,7 +1262,8 @@ public sealed class StorageRecommendationWorkflowTests
                 new FrozenClock(Now),
                 Layout,
                 RunStore,
-                Measurements);
+                Measurements,
+                Deletions);
     }
 
     /// <summary>A run store that returns a fingerprint per run (null for an unknown run) and records each read.</summary>
