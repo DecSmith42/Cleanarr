@@ -51,7 +51,7 @@ All line references are to `main` at commit `e836c47`. Design 08 PR 4 (automated
 | D11 | B is one versioned policy flag per library, `ClearSeerrRecordAfterDeletion`, off by default. Clearing runs only after a movie or whole-series attempt whose `Deleted` outcome was **written successfully**. It never runs for seasons. | The clear is a write to an external service, so it is opt-in and versioned, like every other setting that changes what a deletion does. A Seerr media record covers the whole series, so clearing it for one season would drop requests for the other seasons. |
 | D12 | The clear is an audited follow-up step owned by `DeletionAuditor`. It is recorded in a new insert-and-transition table, `DeletionAuditFollowUps`, one row per audit entry. A row moves `Planned`, then `Sent`, then a result, and it never changes the audit entry's outcome, `DeleteRequestSent`, the X4 unresolved set, or any automation stop, latch or refusal count. | Every destructive write goes through `DeletionAuditor` (AGENTS.md). Seerr's record is not media, so an unknown clear must never block cleanup. |
 | D13 | The clear sends **at most one** `DELETE api/v1/media/{id}`, with no automatic or manual retry in v1. A row left `Sent` is shown as "unknown", and the admin checks Seerr. | AGENTS.md: retries must not duplicate a destructive request. After a clear, a new request creates a new media record, and a retry that looked the item up again could wipe that fresh request. |
-| D14 | The record is found from a **live, full read of request history** inside the target lock, immediately before the write. Nothing is sent when no request references the item, when more than one media record matches, when the record also holds 4K data, or when a request was made since the deletion's revalidation started. | Only records that hold requests can block a new request (§2.3). The request read reuses the stage 1 client and its completeness checks, and it shows both duplicates and new requests. |
+| D14 | The record is found from a **live, full read of request history** inside the target lock, immediately before the write. Nothing is sent when no request references the item, when more than one media record matches, when the record also holds 4K data, or when a request was made after the ranking the admin acted on (with a clock-skew margin). | Only records that hold requests can block a new request (§2.3). The request read reuses the stage 1 client and its completeness checks, and it shows both duplicates and new requests. |
 | D15 | Automated deletions (design 08) clear on the same terms as manual ones. A clear's result never affects the run. | One deletion path, one rule. Seerr's record is not part of the free-space measurement or any stop rule. |
 
 ## 2. API facts: verified and assumed
@@ -80,7 +80,7 @@ Sources were read on 2026-12-05:
 | Permission bits: `ADMIN=2`, `MANAGE_USERS=8`, `MANAGE_REQUESTS=16`, `REQUEST_VIEW=16384`. | `lib/permissions.ts` |
 | `DELETE /media/{id}` requires `MANAGE_REQUESTS`. It removes the media row, or, if the row is `BLOCKLISTED`, only resets its service data. It answers **204 when the row does not exist**, and 500 on any other error. | `routes/media.ts` |
 | `DELETE /media/{id}/file` also requires `MANAGE_REQUESTS`, and it **deletes the movie or series in Radarr or Sonarr**. Cleanarr must never call it. | `routes/media.ts` |
-| The `/media/{id}` delete loads the row without relations and calls `remove`. Requests, seasons, issues (with their comments) and watchlist entries reference the media with `onDelete: 'CASCADE'`, so the database removes them. No `afterRemove` subscriber runs for those rows, and `MediaSubscriber` has none of its own, so the delete sends nothing to Radarr or Sonarr. | `routes/media.ts`, `entity/MediaRequest.ts`, `entity/Season.ts`, `entity/Issue.ts`, `entity/Watchlist.ts`, `subscriber/*.ts` |
+| The `/media/{id}` delete loads the row and calls `remove`. `Media.seasons` is `eager` with `cascade: true`, so TypeORM loads the season rows and removes them itself, and no subscriber listens to `Season`. Requests are not loaded; they, issues (with their comments) and watchlist entries reference the media with `onDelete: 'CASCADE'`, so the database removes them and no `afterRemove` subscriber runs. `MediaSubscriber` has no remove hook. So the delete sends nothing to Radarr or Sonarr. | `routes/media.ts`, `entity/MediaRequest.ts`, `entity/Season.ts`, `entity/Issue.ts`, `entity/Watchlist.ts`, `subscriber/*.ts` |
 | A new request for media whose status is `UNKNOWN` or `DELETED` sets it to `PENDING`. A movie request is refused while the first existing request for that `(tmdbId, movie)` is neither `DECLINED` nor `COMPLETED`. | `entity/MediaRequest.ts` |
 | The availability sync job marks media whose files are gone as `DELETED`. Its default schedule is daily at 05:00. | `lib/availabilitySync.ts`, `lib/settings/index.ts` |
 | Seerr's own `/media/{id}/watch_data` route reads Tautulli's watch users for a rating key and selects Seerr users `WHERE user.plexId IN (<tautulli user_id values>)`. | `routes/media.ts` |
@@ -299,9 +299,9 @@ Each run records each failure at most once. The texts are constants. An exceptio
 new sources each use one constant for the failure source and, where one exists, the timestamp key (X8). They are
 separate from `Seerr` and `Tautulli` because the existing `FailureAffects` cases in `TvRanking.razor` match on
 `SeerrAsOfUtc` and `WatchAsOfUtc`, which a user-list failure leaves set. PR 2 adds a case for each new source: the
-affected series are those with at least one counted request whose score is `InsufficientData` because of the requester
-rule. `TvRankingItem` gains a `RequesterWatchUnavailable` flag for that, set by the gatherer and persisted as a boolean
-(it names no user).
+affected series are those whose stored insufficient-data reasons name the requester rule's ID. That reason text is the
+aggregator's existing per-rule reason, built from the rule's fixed unavailable message, so nothing new is persisted
+for it (§8).
 
 ### 6.4 Logging and telemetry
 
@@ -322,8 +322,10 @@ The migration `AddRequesterWatchSignal` adds both columns, fills existing rows w
 ### 7.2 Normalisation (X7)
 
 - **Movies.** `ScoringPolicyRepository.ToDefinition` appends, for each known ID in a new
-  `ScoringRuleIds.All` with no stored row, a disabled setting with weight 1. Unknown stored IDs are kept, so
-  `ScoreAggregator` and the settings validation still fail closed on them. Nothing is written back. The default entity
+  `ScoringRuleIds.All` with no stored row, a disabled setting with weight 1. Unknown stored IDs are kept. Today
+  `ScoreAggregator` refuses an unknown ID only among enabled weights, and the movie settings validation does not check
+  IDs, so PR 2 adds a load-time check: a definition with any unknown rule ID, enabled or not, fails, as
+  `SeriesPolicy.Validate` does for TV. Nothing is written back. The default entity
   for a new database includes `requester-unwatched`, disabled.
 - **TV.** `TvPolicyRepository.ToSettings` normalises series rule rows exactly as `SeasonRuleSettings` already
   normalises season rows: stored rows in stored order, unknown IDs kept so that `SeriesPolicy.Validate` fails, then each
@@ -400,8 +402,10 @@ equivalent:
    - Then, in order:
      - no matching request: `Skipped`, `NothingToClear`;
      - matching requests on more than one media ID, or a TV identity conflict: `Skipped`, `Ambiguous`;
-     - any matching request with `createdAt` at or after the attempt's revalidation start: `Skipped`,
-       `RequestedSinceDeletion`;
+     - any matching request with `createdAt` at or after the **cut-off**: `Skipped`, `RequestedSinceRanking`. The
+       cut-off is the earlier of the snapshots' run start (the earliest snapshot `CalculatedAtUtc` or `EvaluatedUtc`,
+       which the management service already holds) and the attempt's `AttemptedUtc`, minus a fixed 10-minute margin
+       for clock skew between Seerr and Cleanarr;
      - any matching request with `is4k`, or the media's `status4k` not `UNKNOWN` or `DELETED`: `Skipped`, `Shared4k`;
      - otherwise the plan is that one media ID.
    - A read failure is `Failed` with its category (§9.4). Nothing is sent.
@@ -414,8 +418,10 @@ Each transition is one conditional `UPDATE ... WHERE State = <expected>`, like t
 row never changes after it reaches a final state. Resolution never reads Radarr or Sonarr and never re-checks the
 deletion: it is already recorded.
 
-`RequestedSinceDeletion` closes a race. A user who requests the item again between the Radarr or Sonarr DELETE and the
-clear keeps that new request.
+`RequestedSinceRanking` keeps any request the admin could not have seen. That covers a user who re-requested the item
+after the ranking the admin acted on, with request protection off, as well as one who requested it between the Radarr
+or Sonarr DELETE and the clear. `createdAt` is Seerr's clock and the cut-off is Cleanarr's, so the margin errs towards
+keeping a request: a request up to 10 minutes older than the cut-off is also kept.
 
 ### 9.3 Data model
 
@@ -426,7 +432,7 @@ clear keeps that new request.
 | `AuditEntryId` | Primary key part 1, foreign key to the audit entry |
 | `Kind` | Primary key part 2. `ClearSeerrMediaRecord` is the only value (stored code 1, never 0) |
 | `State` | `Planned`, `Sent`, `Cleared`, `Skipped`, `Failed`, `Unknown` (stored codes, none 0; an unreadable code reads as `Unknown`) |
-| `Reason` | For `Skipped`: `NothingToClear`, `Ambiguous`, `RequestedSinceDeletion`, `Shared4k`. Otherwise null |
+| `Reason` | For `Skipped`: `NothingToClear`, `Ambiguous`, `RequestedSinceRanking`, `Shared4k`. Otherwise null |
 | `FailureCategory` | For `Failed` and `Unknown`: `SeerrClearFailureCategory` (§9.4). Otherwise null |
 | `SeerrMediaId` | Set at `Sent`. Seerr's internal row ID, which is not user data |
 | `PolicyVersion` | The library policy version that asked for the clear |
@@ -455,8 +461,9 @@ availability sync shows the state. `/deletions` shows `Failed` and `Unknown` ali
 ### 9.5 Idempotency
 
 - One audit entry has at most one follow-up row per kind (primary key), so one attempt sends at most one Seerr DELETE.
-- There is no retry, automatic or manual (D13). A new deletion attempt for the same item cannot happen: after a
-  `Deleted` outcome the item is no longer in Radarr or Sonarr, and revalidation refuses it as identity changed.
+- There is no retry, automatic or manual (D13). Uniqueness is per audit entry, never per item: if an import list adds
+  the item back and it is deleted again, that is a new attempt with its own follow-up row, which looks the record up
+  afresh and applies the same skips.
 - The write is idempotent on Seerr's side too: a repeated DELETE for a gone row returns 204 and changes nothing. That
   is not relied on.
 
@@ -560,7 +567,7 @@ configuration.
   Seerr user ID, Plex account ID or name.
 - The follow-up step in `DeletionAuditor`:
   - each trigger condition of §9.1, including a failed `Deleted` write (no row, no send) and a season attempt (no row);
-  - each skip reason, including `RequestedSinceDeletion` at exactly the revalidation start;
+  - each skip reason, including `RequestedSinceRanking` at exactly the cut-off and inside the margin;
   - write-ahead failure (no send);
   - Planned-to-Sent failure (no send, row `Planned`);
   - result-write failure (row `Sent`);
@@ -637,7 +644,7 @@ and the automated path.
 | Tautulli's library-level `keep_history` is off | Not detectable per user. The existing watch rules have the same gap. README notes it |
 | Plays on another server or before Tautulli was installed | Out of reach, as for every watch rule. The lookback-window check and minimum age limit the effect |
 | Stored contribution reveals one user's watch state | O1, fixed texts, no counts, AGENTS.md statement |
-| A clear deletes a fresh request | `RequestedSinceDeletion` check inside the lock. No retry |
+| A clear deletes a fresh request | `RequestedSinceRanking` check inside the lock. No retry |
 | A clear deletes 4K data the admin keeps elsewhere | `Shared4k` skip |
 | A clear removes issues and watchlist entries | Opt-in, help text, README |
 | Cleanarr calls Seerr's file-deleting route by mistake | Client builds only `api/v1/media/{id}`. Source scan for `/file`. Reachability test |

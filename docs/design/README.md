@@ -66,8 +66,8 @@ Recorded 2026-11-28. These override the matching open decision in each design.
     season (or a whole-series request).
   - The rule may be enabled while Seerr is unconfigured, with a warning; deletions are then refused.
 - **Item 3 stage 2 (2026-12-05):** build both remaining Seerr parts, the requester watch signal and clearing the Seerr
-  media record after a deletion (design 09). Its open decisions take the design's recommendations unless the owner
-  comments otherwise on the design PR.
+  media record after a deletion (design 09). Design 09's open decisions are recorded here once the owner has reviewed
+  it.
 - **Items 5-8:** every remaining open decision takes the design's recommendation, including the proposals agents made
   in design 06 (10-minute season attempt cap, `Pending -> Refused` transition, `ConditionsChanged` and
   `TimeLimitReached` categories) and design 08 (30-second lock wait, 1 GiB measurement agreement). Any can be revisited
