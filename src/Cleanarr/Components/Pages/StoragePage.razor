@@ -169,19 +169,7 @@
 
         StorageOverview? overview = null;
         string? error = null;
-        RecycleBinState? radarrRecycleBin;
-        RecycleBinState? sonarrRecycleBin;
-
-        try
-        {
-            // Read live on each load. These never throw except on cancellation; a failed read is Unknown.
-            radarrRecycleBin = await RecycleBinStatus.GetRadarrAsync(_lifetime.Token);
-            sonarrRecycleBin = await RecycleBinStatus.GetSonarrAsync(_lifetime.Token);
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-            return;
-        }
+        _ = LoadRecycleBinsAsync(version);
 
         try
         {
@@ -203,9 +191,34 @@
 
         _overview = overview ?? _overview;
         _error = error;
-        _radarrRecycleBin = radarrRecycleBin;
-        _sonarrRecycleBin = sonarrRecycleBin;
         _loading = false;
+    }
+
+    /// <summary>
+    ///     Reads both recycle-bin settings live, together and apart from the overview, so a slow or unreachable manager
+    ///     never holds the page in its loading state. The service throws only on cancellation; a failed read is Unknown.
+    /// </summary>
+    private async Task LoadRecycleBinsAsync(int version)
+    {
+        RecycleBinState[] states;
+
+        try
+        {
+            states = await Task.WhenAll(RecycleBinStatus.GetRadarrAsync(_lifetime.Token),
+                RecycleBinStatus.GetSonarrAsync(_lifetime.Token));
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        // A newer load started while this one waited, so its reads are the current ones.
+        if (_disposed || version != _loadVersion)
+            return;
+
+        _radarrRecycleBin = states[0];
+        _sonarrRecycleBin = states[1];
+        await InvokeAsync(StateHasChanged);
     }
 
     internal static string FormatBytes(long? bytes) =>

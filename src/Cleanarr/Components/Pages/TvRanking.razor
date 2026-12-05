@@ -708,6 +708,7 @@
 {
     private readonly CancellationTokenSource _lifetime = new();
     private RecycleBinState? _recycleBin;
+    private int _recycleBinVersion;
     private readonly HashSet<int> _expanded = [];
     // The whole-series ranks, keyed by Sonarr series ID: the group is null in the single preview, and names the volume
     // group whose preview ranks the series in volume mode.
@@ -751,12 +752,11 @@
         _loading = true;
         _error = null;
 
+        _ = RefreshRecycleBinAsync();
+
         try
         {
             await LoadOverviewAsync();
-
-            // Read live on each refresh. The service never throws except on cancellation; a failed read is Unknown.
-            _recycleBin = await RecycleBinStatus.GetSonarrAsync(_lifetime.Token);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception ex)
@@ -767,6 +767,32 @@
         {
             _loading = false;
         }
+    }
+
+    /// <summary>
+    ///     Reads the Sonarr recycle-bin setting live, apart from the overview, so a slow or unreachable Sonarr never
+    ///     holds the page in its loading state. The service throws only on cancellation; a failed read is Unknown. A
+    ///     newer read supersedes an older one that finishes later.
+    /// </summary>
+    private async Task RefreshRecycleBinAsync()
+    {
+        var version = ++_recycleBinVersion;
+        RecycleBinState state;
+
+        try
+        {
+            state = await RecycleBinStatus.GetSonarrAsync(_lifetime.Token);
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or ObjectDisposedException)
+        {
+            return;
+        }
+
+        if (_lifetime.IsCancellationRequested || version != _recycleBinVersion)
+            return;
+
+        _recycleBin = state;
+        await InvokeAsync(StateHasChanged);
     }
 
     /// <summary>
