@@ -463,8 +463,19 @@ internal sealed class TvSonarrClient : ISonarrClient
     /// <summary>When set, every media-management settings read throws it.</summary>
     public Exception? MediaManagementException { get; set; }
 
-    public Task<SonarrMediaManagementSettings> GetMediaManagementSettingsAsync(
+    /// <summary>When true, every media-management settings read waits until it is canceled.</summary>
+    public bool MediaManagementStalls { get; set; }
+
+    public async Task<SonarrMediaManagementSettings> GetMediaManagementSettingsAsync(
         CancellationToken cancellationToken = default)
+    {
+        if (MediaManagementStalls)
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+
+        return await ReadMediaManagementSettingsAsync(cancellationToken);
+    }
+
+    private Task<SonarrMediaManagementSettings> ReadMediaManagementSettingsAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 

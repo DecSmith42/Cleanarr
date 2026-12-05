@@ -68,6 +68,22 @@ public sealed class RecycleBinStatusServiceTests
     }
 
     [Fact]
+    public async Task AStalledRead_IsUnknown_AfterTheReadTimeout()
+    {
+        var harness = new Harness(TimeSpan.FromMilliseconds(100));
+        harness.Radarr.Stalls = true;
+        harness.Sonarr.MediaManagementStalls = true;
+
+        Assert.Equal(RecycleBinState.Unknown,
+            await harness.Service.GetRadarrAsync().WaitAsync(TimeSpan.FromSeconds(30)));
+
+        Assert.Equal(RecycleBinState.Unknown,
+            await harness.Service.GetSonarrAsync().WaitAsync(TimeSpan.FromSeconds(30)));
+
+        Assert.Equal(2, harness.Logger.Entries.Count);
+    }
+
+    [Fact]
     public async Task ACanceledRead_Throws()
     {
         var harness = new Harness();
@@ -112,8 +128,10 @@ public sealed class RecycleBinStatusServiceTests
 
     private sealed class Harness
     {
-        public Harness() =>
-            Service = new RecycleBinStatusService(Radarr, Sonarr, Logger);
+        public Harness(TimeSpan? readTimeout = null) =>
+            Service = readTimeout is { } timeout
+                ? new RecycleBinStatusService(Radarr, Sonarr, Logger) { ReadTimeout = timeout }
+                : new RecycleBinStatusService(Radarr, Sonarr, Logger);
 
         public SettingsRadarrClient Radarr { get; } = new();
 
@@ -130,14 +148,19 @@ public sealed class RecycleBinStatusServiceTests
 
         public Exception? Failure { get; set; }
 
-        public Task<RadarrMediaManagementSettings> GetMediaManagementSettingsAsync(
+        public bool Stalls { get; set; }
+
+        public async Task<RadarrMediaManagementSettings> GetMediaManagementSettingsAsync(
             CancellationToken cancellationToken = default)
         {
+            if (Stalls)
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+
             cancellationToken.ThrowIfCancellationRequested();
 
             return Failure is null
-                ? Task.FromResult(Settings)
-                : Task.FromException<RadarrMediaManagementSettings>(Failure);
+                ? Settings
+                : throw Failure;
         }
 
         public Task<RadarrSystemStatus> GetSystemStatusAsync(CancellationToken cancellationToken = default) =>

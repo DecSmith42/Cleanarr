@@ -38,6 +38,12 @@ public sealed class RecycleBinStatusService(
     ILogger<RecycleBinStatusService> logger
 ) : IRecycleBinStatusService
 {
+    /// <summary>
+    ///     How long one read may take, body included, before it is Unknown. The clients' reads can rely on the caller's
+    ///     token alone once the headers arrive, and a page's token lasts until the page closes.
+    /// </summary>
+    internal TimeSpan ReadTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
     public Task<RecycleBinState> GetRadarrAsync(CancellationToken cancellationToken = default) =>
         ReadAsync("Radarr",
             async token => (await radarrClient
@@ -59,9 +65,12 @@ public sealed class RecycleBinStatusService(
         Func<CancellationToken, Task<bool>> read,
         CancellationToken cancellationToken)
     {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(ReadTimeout);
+
         try
         {
-            return await read(cancellationToken)
+            return await read(timeout.Token)
                 .ConfigureAwait(false)
                 ? RecycleBinState.Configured
                 : RecycleBinState.NotConfigured;

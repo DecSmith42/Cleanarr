@@ -262,7 +262,7 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   `StorageVolumeDisplay`) only, and no delete control.
 - Recycle-bin warning (design 07 optional PR 7): `IRecycleBinStatusService` (`Cleanarr.Application.Storage`, scoped)
   reads Radarr's and Sonarr's media-management settings live on every call and returns `RecycleBinState`
-  (`NotConfigured`, `Configured`, `Unknown`). Any failed read is `Unknown`, never `NotConfigured`; it logs the exception
+  (`NotConfigured`, `Configured`, `Unknown`). Any failed read, or one that takes over 30 seconds (body included), is `Unknown`, never `NotConfigured`; it logs the exception
   type only, throws only on the caller's cancellation, and caches and persists nothing. The shared
   `RecycleBinNotice` shows `RecycleBinText`'s fixed text, naming the manager only, on `/ranking/movies` (Radarr, in the
   storage recommendation card), `/ranking/tv` (Sonarr, above the preview toggle) and `/storage` (both), and nothing
