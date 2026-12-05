@@ -38,7 +38,7 @@ public static class CleanarrAutomationConfiguration
 
         return bool.TryParse(value.Trim(), out var allowed)
             ? allowed
-            : throw new InvalidOperationException($"{AllowExecutionKey} must be true or false.");
+            : throw new InvalidOperationException($"Cleanarr will not start: {AllowExecutionKey} must be true or false.");
     }
 }
 
