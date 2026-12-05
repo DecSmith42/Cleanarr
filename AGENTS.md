@@ -292,8 +292,8 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   `season-watch-stale`, on the races in design 06 section 11.9 (`season-already-clean`, `season-files-changed`,
   `season-episodes-changed`, `season-download-queued`, `season-queue-unavailable`; a current owned set that is a
   subset of the ranked set is allowed), and on Sonarr settings that differ from what the dialog showed
-  (`sonarr-settings-changed`) or cannot be read (`sonarr-settings-unavailable`). Every reason after the series checks
-  is reported together. The plan is one unmonitor step covering every current episode of the season when chosen, then
+  (`sonarr-settings-changed`) or cannot be read (`sonarr-settings-unavailable`). The identity checks, the policy switch
+  and a missing season row refuse one at a time; the season findings, races, queue and settings are reported together. The plan is one unmonitor step covering every current episode of the season when chosen, then
   one file step per current owned file in ascending ID order. The step recheck reads the current TV policy version, the
   active TV rules (any with `UpdatedUtc` at or after the revalidation start counts as a change), the series' episode
   files and its unfiltered episodes, and stops with `ConditionsChanged` unless the file is still filed under the series

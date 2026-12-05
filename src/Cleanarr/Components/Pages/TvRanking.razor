@@ -998,6 +998,13 @@
                 : $" {count} new files arrived in the season during the attempt and were not touched."
             : string.Empty;
 
+        // A Refused attempt stopped before its first file DELETE, so only the record of that is missing.
+        if (!result.OutcomeRecorded && result.Outcome == DeletionAuditOutcome.Refused)
+            return ($"{label}: no files were deleted, because {DescribeSeasonStop(result.FailureCategory)} before the " +
+                    "first file, but the outcome could not be recorded; /deletions shows the attempt as pending. " +
+                    $"Confirm again to retry.{newFiles}",
+                Severity.Warning);
+
         if (!result.OutcomeRecorded || result.Outcome == DeletionAuditOutcome.Pending)
             return ($"The outcome of deleting {label} could not be recorded, so some files may have been deleted. " +
                     $"Check /deletions, which shows the requests that were sent.{newFiles}",
