@@ -166,6 +166,7 @@ public sealed class TvSchedulerTests
             },
             NullLogger<RankingScheduler>.Instance,
             movieProgress ?? new RankingProgressTracker(),
+            new Automation.FixedMasterSwitch(false),
             tvProgress ?? new TvRankingProgressTracker());
 
     private sealed class TvWorkflow(Func<CancellationToken, Task> handler) : ITvRankingWorkflow

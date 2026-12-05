@@ -11,7 +11,7 @@ namespace Cleanarr.Application.Ranking;
 ///     own dependency-injection scope, since the workflow and its stores are scoped. Cancellation stops the
 ///     loop promptly.
 ///     <para>
-///         Automation (design 08, dry-run only) runs inside the same lock: a scheduled cycle ranks movies, then
+///         Automation (design 08) runs inside the same lock: a scheduled cycle ranks movies, then
 ///         runs movie automation, then ranks TV, then runs TV automation, each in its own scope and its own try. A
 ///         library whose ranking threw gets no automation that cycle. A manual ranking never runs automation; a manual
 ///         dry-run waits for the lock like a manual ranking. Before any automation run of this process, the startup
@@ -23,11 +23,18 @@ public sealed class RankingScheduler(
     RankingSchedulerOptions options,
     ILogger<RankingScheduler> logger,
     IRankingProgressReporter progress,
+    IAutomationMasterSwitch masterSwitch,
     ITvRankingProgressReporter? tvProgress = null,
     IClock? clock = null
 ) : BackgroundService, IRankingScheduler, IAutomationScheduler
 {
     private readonly IClock _clock = clock ?? new SystemClock();
+
+    /// <summary>
+    ///     The host's pinned master switch. Taken here, by a singleton resolved at host start, so a host that registers
+    ///     none fails at startup rather than at its first automation run (design 08 section 7.2).
+    /// </summary>
+    internal bool AllowExecution { get; } = (masterSwitch ?? throw new ArgumentNullException(nameof(masterSwitch))).AllowExecution;
     private readonly SemaphoreSlim _runLock = new(1, 1);
     private readonly Lock _sweepGate = new();
     private readonly CancellationTokenSource _shutdown = new();
@@ -180,6 +187,11 @@ public sealed class RankingScheduler(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        logger.LogInformation("Automated cleanup execution is {State} by Automation:AllowExecution.",
+            AllowExecution
+                ? "allowed"
+                : "disabled");
+
         await EnsureInterruptedSweepAsync()
             .ConfigureAwait(false);
 
@@ -218,6 +230,27 @@ public sealed class RankingScheduler(
             return;
         }
 
+        await RunCycleLockedAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    ///     Runs one scheduled cycle now, waiting for the lock rather than skipping. Only tests call it: the browser tests'
+    ///     host has no scheduled ticks, and an execute run starts only from a scheduled cycle. No page can reach it.
+    /// </summary>
+    internal async Task RunScheduledCycleForTestsAsync(CancellationToken cancellationToken)
+    {
+        await _runLock
+            .WaitAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        await RunCycleLockedAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>One scheduled cycle, entered holding the lock, which it releases.</summary>
+    private async Task RunCycleLockedAsync(CancellationToken cancellationToken)
+    {
         try
         {
             await EnsureInterruptedSweepAsync()

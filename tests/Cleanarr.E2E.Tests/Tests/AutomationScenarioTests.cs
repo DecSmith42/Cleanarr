@@ -69,7 +69,7 @@ public sealed class AutomationScenarioTests(AutomationScenarioFixture fixture)
             });
 
     [Fact]
-    public Task MovieSettings_OfferOnlyOffAndDryRun() =>
+    public Task MovieSettings_OfferExecuteDisabledByTheMasterSwitch() =>
         RunAsync(Viewport.Desktop,
             AppRoutes.AutomationMovieSettings,
             async session =>
@@ -95,13 +95,22 @@ public sealed class AutomationScenarioTests(AutomationScenarioFixture fixture)
                 var options = page.GetByRole(AriaRole.Option);
 
                 await Expect(options)
-                    .ToHaveTextAsync(["Off", "Dry run"]);
+                    .ToHaveTextAsync(["Off", "Dry run", "Execute"]);
 
-                // Execution is not part of this version, so no control or text offers it.
-                await Expect(page.GetByText("Execute"))
-                    .ToHaveCountAsync(0);
+                // The scenario's host has the master switch off, so Execute is offered disabled, with the reason.
+                await Expect(options.Filter(new()
+                    {
+                        HasText = "Execute",
+                    }))
+                    .ToHaveClassAsync(new Regex("(^| )mud-list-item-disabled( |$)"));
 
                 await page.Keyboard.PressAsync("Escape");
+
+                await Expect(page.GetByTestId("automation-execute-blocked"))
+                    .ToHaveTextAsync("Execute is unavailable: Execution is disabled by Automation:AllowExecution.");
+
+                await Expect(page.GetByTestId("automation-acknowledged-dry-run"))
+                    .ToHaveCountAsync(0);
 
                 await Expect(page.GetByTestId("automation-policy-history"))
                     .ToContainTextAsync("Dry run");
@@ -121,8 +130,8 @@ public sealed class AutomationScenarioTests(AutomationScenarioFixture fixture)
                 await Expect(page.GetByTestId("automation-policy-version"))
                     .ToContainTextAsync("Current version: v");
 
-                await Expect(page.GetByText("Execute"))
-                    .ToHaveCountAsync(0);
+                await Expect(page.GetByTestId("automation-execute-blocked"))
+                    .ToHaveTextAsync("Execute is unavailable: Execution is disabled by Automation:AllowExecution.");
             });
 
     [Fact]
@@ -218,6 +227,10 @@ public sealed class AutomationScenarioTests(AutomationScenarioFixture fixture)
                     .ToHaveCountAsync(0);
 
                 await Expect(page.GetByTestId("automation-running-notice"))
+                    .ToHaveCountAsync(0);
+
+                // The movie policy is a dry run, so there is no Execute notice.
+                await Expect(page.GetByTestId("automation-execute-notice"))
                     .ToHaveCountAsync(0);
             });
 }
