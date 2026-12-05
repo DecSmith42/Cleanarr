@@ -180,8 +180,8 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   (after measuring in volume mode): it reads `GetSentSinceAsync` with `KindsFor(Movies)` since the earliest snapshot
   `CalculatedAtUtc` (the run start, before the Radarr read) and excludes, never withholds, each snapshot whose Radarr
   movie ID the rule names; a snapshot with no Radarr ID cannot match, because the only movie delete path takes the ID
-  from the snapshot. An excluded movie is in no group and never listed as unallocated. The outcome reports them by TMDb
-  ID (`ExcludedChangedTmdbIds`, `ExcludedPendingTmdbIds`; per group as counts in volume mode), and the page says how
+  from the snapshot. An excluded movie is in no group and never listed as unallocated. The outcome reports the excluded rankable movies
+  by TMDb ID (`ExcludedChangedTmdbIds`, `ExcludedPendingTmdbIds`; per group as counts in volume mode), and the page says how
   many were excluded and marks their rows. A failed read withholds the preview as `Unavailable` with
   `DeletionHistoryUnavailableReason`. `/storage`, the ranking query and automation inherit it through the workflow;
   the movie ranking run selects directly, so the totals it stores on the run do not apply it.

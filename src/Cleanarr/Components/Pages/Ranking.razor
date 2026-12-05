@@ -271,6 +271,13 @@
                         </MudExpansionPanels>
                     }
 
+                    @* Excluded movies that no group counts, such as unallocated ones, so every exclusion is in a notice. *@
+                    <div class="mt-3">
+                        <MovieChangedNotice
+                            Changed="@(_overview.Recommendations.ExcludedChangedTmdbIds.Count - _overview.Recommendations.Volumes.Sum(group => group.ExcludedChangedCount))"
+                            Pending="@(_overview.Recommendations.ExcludedPendingTmdbIds.Count - _overview.Recommendations.Volumes.Sum(group => group.ExcludedPendingCount))"/>
+                    </div>
+
                     break;
                 case StorageMeasurementStatus.Available:
                     var set = _overview.Recommendations.Recommendations!;

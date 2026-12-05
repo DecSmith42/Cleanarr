@@ -343,7 +343,10 @@ public sealed class StorageRecommendationWorkflow(
     private static bool IsChanged(RankingSnapshot snapshot, DeletionChangedTargets changed) =>
         snapshot.Movie.RadarrId is { } radarrId && changed.Contains(radarrId);
 
-    /// <summary>The TMDb IDs of the excluded snapshots, completed and pending apart.</summary>
+    /// <summary>
+    ///     The TMDb IDs of the excluded rankable snapshots, completed and pending apart. A snapshot that was never a
+    ///     candidate is not reported, because excluding it changes nothing.
+    /// </summary>
     private static (IReadOnlySet<int> Changed, IReadOnlySet<int> Pending) Excluded(
         IReadOnlyList<RankingSnapshot> snapshots,
         DeletionChangedTargets changed)
@@ -353,7 +356,7 @@ public sealed class StorageRecommendationWorkflow(
 
         foreach (var snapshot in snapshots)
         {
-            if (snapshot.Movie.RadarrId is not { } radarrId)
+            if (!snapshot.IsRankable || snapshot.Movie.RadarrId is not { } radarrId)
                 continue;
 
             if (changed.Pending.Contains(radarrId))

@@ -105,7 +105,7 @@ public sealed record StorageRecommendationOutcome
     public IReadOnlyList<UnallocatedItem> Unallocated { get; private init; } = [];
 
     /// <summary>
-    ///     The TMDb IDs of ranked movies left out of an <see cref="StorageMeasurementStatus.Available" /> or
+    ///     The TMDb IDs of rankable movies left out of an <see cref="StorageMeasurementStatus.Available" /> or
     ///     <see cref="StorageMeasurementStatus.PerVolume" /> outcome because a completed deletion attempt that sent a
     ///     DELETE (or a reviewed attempt with no recorded outcome) may have changed them since the ranking's run
     ///     started. Empty for every other status. They are never selected, and never listed as unallocated.
@@ -113,7 +113,7 @@ public sealed record StorageRecommendationOutcome
     public IReadOnlySet<int> ExcludedChangedTmdbIds { get; private init; } = new HashSet<int>();
 
     /// <summary>
-    ///     The TMDb IDs of ranked movies left out because a deletion attempt on them has no recorded outcome and no
+    ///     The TMDb IDs of rankable movies left out because a deletion attempt on them has no recorded outcome and no
     ///     review, whatever its age. Disjoint from <see cref="ExcludedChangedTmdbIds" />; empty for every other status.
     /// </summary>
     public IReadOnlySet<int> ExcludedPendingTmdbIds { get; private init; } = new HashSet<int>();

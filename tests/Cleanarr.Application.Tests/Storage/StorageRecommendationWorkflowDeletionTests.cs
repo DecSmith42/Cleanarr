@@ -133,6 +133,23 @@ public sealed partial class StorageRecommendationWorkflowTests
     }
 
     [Fact]
+    public async Task RecommendAsync_DoesNotReportAnExcludedSnapshotThatWasNeverACandidate()
+    {
+        var ineligible = WithRadarr(CreateSnapshot(603), 41) with
+        {
+            Score = null,
+        };
+
+        var deletions = new FakeDeletionHistory().AddMovie(41, DeletionAuditOutcome.Pending, true, null);
+
+        var result = await CreateWorkflow([ineligible], new(), deletions: deletions)
+            .RecommendAsync();
+
+        Assert.Empty(result.ExcludedPendingTmdbIds);
+        Assert.Empty(result.ExcludedChangedTmdbIds);
+    }
+
+    [Fact]
     public async Task RecommendAsync_WithNoSnapshots_DoesNotReadTheAuditTrail()
     {
         var deletions = new FakeDeletionHistory
