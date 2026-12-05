@@ -296,18 +296,18 @@ public sealed class SonarrSeasonManagementService(
 
         reasons.AddRange(SeasonRaces(season, series.Input, ranked, request.ConfirmedFileIds));
 
+        // Design 06 O5: plays of the season since the ranking, read live, before the Sonarr reads that should stay
+        // closest to the first send. Without ranked season watch data, season-watch-stale has already refused.
+        if (season.Watch is { } rankedWatch)
+            reasons.AddRange(await _watchRecheck
+                .CheckAsync(series.Input, request.SeasonNumber, rankedWatch.AsOfUtc, now, cancellationToken)
+                .ConfigureAwait(false));
+
         reasons.AddRange(await QueueVetoesAsync(season, cancellationToken)
             .ConfigureAwait(false));
 
         reasons.AddRange(await SettingsVetoesAsync(request, audit, cancellationToken)
             .ConfigureAwait(false));
-
-        // Design 06 O5: plays of the season since the ranking, read live. Without ranked season watch data,
-        // season-watch-stale has already refused.
-        if (season.Watch is { } rankedWatch)
-            reasons.AddRange(await _watchRecheck
-                .CheckAsync(series.Input, request.SeasonNumber, rankedWatch.AsOfUtc, now, cancellationToken)
-                .ConfigureAwait(false));
 
         if (reasons.Count > 0)
             throw new DeletionRefusedException(reasons);

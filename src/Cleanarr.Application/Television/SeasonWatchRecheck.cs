@@ -102,7 +102,7 @@ internal sealed class SeasonWatchRecheck(ITautulliClient client)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            switch (await ClassifyShowAsync(series, group.Key, group, cancellationToken)
+            switch (await ClassifyShowAsync(series, group.Key, group.ToArray(), cancellationToken)
                         .ConfigureAwait(false))
             {
                 case ShowMatch.ThisSeries:
@@ -148,13 +148,15 @@ internal sealed class SeasonWatchRecheck(ITautulliClient client)
 
     /// <summary>
     ///     Resolves one Plex show key against the series alone, by its show metadata and then, only when that names no
-    ///     stable identifier or cannot be read, by the rows' own GUIDs, as watch aggregation does. A show is another
-    ///     show only when its identifiers prove it; titles never decide.
+    ///     stable identifier or cannot be read, by the rows' own GUIDs, as watch aggregation does. Only identifiers
+    ///     resolve a show to the series. When neither names one, the rows' title bounds it as in watch aggregation: one
+    ///     shared title that differs from the series' title is another show; no title, several titles, or the series'
+    ///     own title stays unresolved.
     /// </summary>
     private async Task<ShowMatch> ClassifyShowAsync(
         SeriesScoringInput series,
         int showKey,
-        IEnumerable<TautulliEpisodeHistoryRecord> rows,
+        IReadOnlyCollection<TautulliEpisodeHistoryRecord> rows,
         CancellationToken cancellationToken)
     {
         IReadOnlyList<SeriesScoringInput> candidates = [series];
@@ -190,7 +192,19 @@ internal sealed class SeasonWatchRecheck(ITautulliClient client)
         if (resolved == series.Identity.SonarrId)
             return ShowMatch.ThisSeries;
 
-        return outside
+        if (outside)
+            return ShowMatch.AnotherShow;
+
+        if (bounded.Count > 0)
+            return ShowMatch.Unresolved;
+
+        var titles = rows
+            .Select(row => TvShowAncestry.NormalizeTitle(row.GrandparentTitle))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        return titles is [{ Length: > 0 } title] &&
+               !string.Equals(title, TvShowAncestry.NormalizeTitle(series.Title), StringComparison.Ordinal)
             ? ShowMatch.AnotherShow
             : ShowMatch.Unresolved;
     }

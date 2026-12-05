@@ -757,6 +757,71 @@ public sealed class SonarrSeasonManagementServiceTests
     }
 
     [Fact]
+    public async Task DeleteSeasonAsync_WhenAnUnidentifiableShowHasAnotherTitle_TreatsItAsAnotherShowAndDeletes()
+    {
+        var harness = new Harness();
+
+        // No metadata (the show left Plex) and a plex:// GUID with no stable ID, as the ranking bounds it by title.
+        harness.Tautulli.Rows =
+        [
+            NewRow(1, season: 1, episode: 1, key: 70) with
+            {
+                Guid = "plex://episode/5d9c0000000000000000aaaa",
+                GrandparentTitle = "Another Show",
+            },
+        ];
+
+        var result = await harness
+            .CreateService()
+            .DeleteSeasonAsync(Request());
+
+        Assert.Equal(DeletionAuditOutcome.Deleted, result.Outcome);
+        Assert.Equal(0, harness.Tautulli.ChildrenCalls);
+    }
+
+    [Theory]
+    [InlineData("SYNTHETIC!")]
+    [InlineData(null)]
+    public async Task DeleteSeasonAsync_WhenAnUnidentifiableShowHasTheSeriesTitleOrNone_RefusesAsUnresolved(string? title)
+    {
+        var harness = new Harness();
+
+        harness.Tautulli.Rows =
+        [
+            NewRow(1, season: 2, episode: 1, key: 70) with
+            {
+                GrandparentTitle = title,
+            },
+        ];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.UnresolvedReason, exception.Reasons);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenAnUnidentifiableShowHasSeveralTitles_RefusesAsUnresolved()
+    {
+        var harness = new Harness();
+
+        harness.Tautulli.Rows =
+        [
+            NewRow(1, season: 2, episode: 1, key: 70) with
+            {
+                GrandparentTitle = "Another Show",
+            },
+            NewRow(2, season: 2, episode: 1, key: 70) with
+            {
+                GrandparentTitle = "Synthetic",
+            },
+        ];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.UnresolvedReason, exception.Reasons);
+    }
+
+    [Fact]
     public async Task DeleteSeasonAsync_WhenANewRowsShowNamesThisSeriesInconsistently_RefusesAsUnresolved()
     {
         var harness = new Harness();

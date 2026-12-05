@@ -90,6 +90,17 @@ internal static class TvShowAncestry
         return null;
     }
 
+    /// <summary>
+    ///     A title reduced to lower-case ASCII letters and digits. Titles only bound which series unresolved history
+    ///     could belong to; they never resolve a show.
+    /// </summary>
+    public static string NormalizeTitle(string? title) =>
+        string.IsNullOrWhiteSpace(title)
+            ? string.Empty
+            : Regex
+                .Replace(title, @"[^a-zA-Z0-9]", string.Empty, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))
+                .ToLowerInvariant();
+
     private static bool MatchesStable(SeriesIdentity identity, StableIds ids) =>
         (ids.Tvdb.Count == 1 && identity.TvdbId is { } tvdb && ids.Tvdb.Contains(tvdb)) ||
         (ids.Tmdb.Count == 1 && identity.TmdbId is { } tmdb && ids.Tmdb.Contains(tmdb)) ||

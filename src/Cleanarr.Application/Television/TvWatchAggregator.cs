@@ -149,14 +149,14 @@ public sealed class TvWatchAggregator(
                 if (resolved is null && !safelyOutsideLibrary && bounded.Count == 0)
                 {
                     var titles = group
-                        .Select(r => NormalizeTitle(r.GrandparentTitle))
+                        .Select(r => TvShowAncestry.NormalizeTitle(r.GrandparentTitle))
                         .Where(t => t.Length > 0)
                         .Distinct(StringComparer.Ordinal)
                         .ToArray();
 
                     if (titles.Length == 1)
                         bounded.AddRange(series
-                            .Where(s => NormalizeTitle(s.Title) == titles[0])
+                            .Where(s => TvShowAncestry.NormalizeTitle(s.Title) == titles[0])
                             .Select(s => s.Identity.SonarrId));
                 }
 
@@ -252,11 +252,4 @@ public sealed class TvWatchAggregator(
             ErrorMessage = message,
             OccurredUtc = now,
         };
-
-    private static string NormalizeTitle(string? title) =>
-        string.IsNullOrWhiteSpace(title)
-            ? string.Empty
-            : Regex
-                .Replace(title, @"[^a-zA-Z0-9]", string.Empty, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))
-                .ToLowerInvariant();
 }

@@ -318,12 +318,12 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   counted; `season-files-changed-since-confirmation`), on the races in design 06 section 11.9 (`season-already-clean`, `season-files-changed`,
   `season-episodes-changed`, `season-download-queued`, `season-queue-unavailable`; a current owned set that is a
   subset of the ranked set is allowed), and on Sonarr settings that differ from what the dialog showed
-  (`sonarr-settings-changed`) or cannot be read (`sonarr-settings-unavailable`). Then, only when the ranked season
-  watch is available, `SeasonWatchRecheck` (design 06 PR 6c, O5) reads Tautulli episode history live from one day
+  (`sonarr-settings-changed`) or cannot be read (`sonarr-settings-unavailable`). After the races and before
+  the queue and settings reads, only when the ranked season watch is available, `SeasonWatchRecheck` (design 06 PR 6c, O5) reads Tautulli episode history live from one day
   before the ranked watch as-of time, never filtered by show key: a row is new when it started at or after that time,
   stopped at or after five minutes before it, or has no stop time. Each show key in the new rows is resolved against
   the series alone with the ranking's rules (`TvShowAncestry`, show metadata then the rows' GUIDs, no identity
-  cache), and the series' rows are attributed through `TvSeasonWatchAttribution` against the revalidated episodes. A
+  cache; with no stable identifier, one shared title other than the series' own makes it another show), and the series' rows are attributed through `TvSeasonWatchAttribution` against the revalidated episodes. A
   play of the season by any user refuses (`season-watched-since-ranking`); history that cannot be read completely
   (`season-watch-recheck-unavailable`) or a show key, row or numbering that cannot be proven
   (`season-watch-recheck-unresolved`) refuses too, never read as no plays; other seasons and other shows do not. Its
