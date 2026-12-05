@@ -188,19 +188,29 @@ Build three channels in v1: the **generic webhook**, **ntfy**, and **Apprise API
   `AuditUnavailable`, `DeleteFailed` and `SpaceNotReclaimed`.
 - `IAutomationRunStore` (`AutomationStores.cs`) completes a run once, from `Running` to a final status, with
   `CompleteRunAsync`. `MarkInterruptedAsync` sets every `Running` row to `Interrupted` and sets `CompletedUtc` to the
-  sweep time (`AutomationRunRepository.cs:177-210`). `GetRecentAsync` and `GetAsync` read runs and their items.
+  sweep time (`AutomationRunRepository.cs:177-210`). `GetRecentAsync` reads run records, and `GetAsync` one run with
+  its items. There is no query by `CompletedUtc`.
+- Latching is already modelled: `AutomationStopRules.LatchingReasons` lists the three latching stop reasons, and
+  `GetUnacknowledgedBlockingRunsAsync` also treats an execute run that is `Interrupted`, `Failed` or left `Running` as
+  blocking (08 D17). `AcknowledgeAsync` and `AutomationRunRecord.AcknowledgedUtc` exist, as does
+  `AutomationSkipReason.LatchedStop`.
 - Each run item stores a `Title` (`AutomationRunItemRecord`). That is the only title the notification payload could
   ever take.
 - The kill switch is the append-only `AutomationControlEvents` table, with a `Sequence`, `Paused` and `ChangedUtc`
   (`src/Cleanarr.Persistence/Entities/AutomationEntities.cs:33`).
-  `AutomationSettingsService.SetPausedAsync` writes the event and then stops any run (`AutomationUiServices.cs:112-120`).
+  `AutomationSettingsService.SetPausedAsync` writes the event and then stops any run (`AutomationUiServices.cs:112-124`).
+  It appends a row on every call, even when the state does not change. `IAutomationControlStore` exposes only
+  `GetCurrentAsync`, with no sequence and no event list.
 - `IAutomationRunControl` exposes `ActiveLibrary` and `ActiveRunId` (`AutomationServices.cs:52-64`).
 - Every reader of the unresolved set goes through `IDeletionReviewService.GetUnresolvedAsync`, which drops Pending
-  entries held by a live attempt (`DeletionReviewService.cs:30`). The SQL form counts Pending, `Incomplete`, and Failed
-  with the DELETE sent (`DeletionAuditRepository.cs:645-651`). (The interface's doc comment does not mention
-  `Incomplete`; the implementation includes it.) `GetHintsAsync`, which reads Radarr and Sonarr, is not used here.
-- Integration clients set `AllowAutoRedirect = false` on `UseSocketsHttpHandler`, remove HTTP client loggers with
-  `RemoveAllLoggers`, and validate options on start, for example `SeerrServiceCollectionExtensions.AddSeerrClient`.
+  entries held by a live attempt (interface at `DeletionReviewService.cs:30`, the filter in its `GetUnresolvedAsync`).
+  The SQL form counts Pending, `Incomplete`, and Failed with the DELETE sent (`DeletionAuditRepository.cs:645-658`).
+  (The interface's doc comment does not mention `Incomplete`; the implementation includes it.) `GetHintsAsync`, which
+  reads Radarr and Sonarr, is not used here.
+- Integration clients set `AllowAutoRedirect = false` on `UseSocketsHttpHandler`. The Seerr, Tautulli and TMDb clients
+  also remove HTTP client loggers with `RemoveAllLoggers`. Seerr validates its options with `ValidateOnStart`
+  (`SeerrServiceCollectionExtensions.AddSeerrClient`), which runs when the host starts, after `Build()`, while
+  `CleanarrAuthConfiguration.Validate` and the storage configuration throw before `Build()` and name the key.
   `RedirectTests` (`tests/Cleanarr.Integrations.Tests`) runs every client through its registration against a
   redirecting server.
 - Telemetry: `PrivacyActivityProcessor` clears URL path, query and template tags and anything named like
@@ -220,8 +230,9 @@ Build three channels in v1: the **generic webhook**, **ntfy**, and **Apprise API
 
 ### 4.2 Arrives with 08 PR 4
 
-- Execute runs, whose items record `Deleted`, `Refused`, `Failed` and `Busy` with audit links.
-- Latching stops (08 D17) and their acknowledgement on `/automation`.
+- Execute runs, whose items record `Deleted`, `Refused`, `Failed` and `Busy` with audit links, so latching stops can
+  actually happen.
+- The **Acknowledge** action on `/automation` (the store side is already on `main`, section 4.1).
 - The `Automation:AllowExecution` master switch, added to the Compose template and `ComposeSampleTests`.
 
 Notifications PR 2 (section 14) lands after 08 PR 4. If the owner wants notifications for dry runs only before then,
@@ -233,15 +244,26 @@ PR 2 can land first and the execute events simply never occur until PR 4 does.
 
 | Kind | Source | When | Default |
 |---|---|---|---|
-| `RunDeleted` | `AutomationRuns`, final status | An execute run ended (any final status) with at least one `Deleted` item | On |
+| `RunDeleted` | `AutomationRuns`, final status | An execute run ended `Completed`, `Stopped` or `Failed` with at least one `Deleted` item | On |
 | `RunNeedsAttention` | `AutomationRuns`, final status | A run ended `Failed`, or `Stopped` with an attention stop reason (section 5.2) | On for execute, off for dry runs |
 | `RunInterrupted` | `AutomationRuns`, status `Interrupted` | The startup sweep marked the run interrupted | On for execute, off for dry runs |
-| `AutomationPaused` / `AutomationResumed` | `AutomationControlEvents` | A new event row | On |
+| `AutomationPaused` / `AutomationResumed` | `AutomationControlEvents` | An event row whose `Paused` differs from the row before it | On |
 | `AttemptsNeedReview` | `IDeletionReviewService.GetUnresolvedAsync` | Attempts newly in the unresolved set, from any trigger | On |
-| `DryRunResults` | `AutomationRuns`, final status | A **scheduled** dry run ended with at least one `WouldDelete` item | Off |
+| `DryRunResults` | `AutomationRuns`, final status | A **scheduled** dry run ended `Completed` or `Stopped` with at least one `WouldDelete` item | Off |
+| `Test` | The settings tab | The admin pressed **Send test** | Not a setting |
 
-One run produces at most one message. When an execute run both deleted items and stopped on an attention reason, the
-message is `RunDeleted` with the attention flag and its stop reason, sent if either kind is enabled.
+**One run produces at most one message**, under the key `run:{runId}`. When a run matches more than one kind, the
+first match in this order names the message, and the others' facts ride in it: `RunInterrupted`, then
+`RunNeedsAttention`, then `RunDeleted`, then `DryRunResults`. So an interrupted execute run that had deleted items is
+one `RunInterrupted` message with its deleted count. The message is sent if any matching kind is enabled.
+
+An execute run is **latched** (08 D17) when it stopped on a latching reason (section 5.2) or ended `Failed` or
+`Interrupted`. Its message says "latched: acknowledge on `/automation`" and uses the higher priority (section 9). The
+latched variants of `RunNeedsAttention` and `RunInterrupted` cannot be turned off while their channel is enabled
+(O1): a latch blocks automation until the admin acts.
+
+An admin's own pause adds no extra run message: a run stopped by `KillSwitch`, `PolicyChanged`, `RankingChanged` or
+`HostStopping` still produces `RunDeleted` or `DryRunResults` if it qualifies, and the pause is its own event.
 
 Manual dry runs never notify: the admin started them from the page and is looking at the result. Skipped runs never
 notify (N2). A run still `Running` produces nothing until it is completed or swept.
@@ -250,10 +272,10 @@ notify (N2). A run still `Running` produces nothing until it is completed or swe
 
 | Class | Stop reasons | Notifies |
 |---|---|---|
-| Latching | `SpaceNotReclaimed`, `DeleteFailed`, `AuditUnavailable` | Always, as `RunNeedsAttention`, marked "latched: acknowledge on `/automation`" |
+| Latching | `SpaceNotReclaimed`, `DeleteFailed`, `AuditUnavailable` (`AutomationStopRules.LatchingReasons`) | `RunNeedsAttention`, latched, cannot be turned off |
 | Attention | `ConsecutiveRefusals`, `RevalidationFailed`, `MeasurementUnavailable`, `UnresolvedAttempt`, `MasterSwitchOff`, `PlanIncomplete` | `RunNeedsAttention` |
 | Normal | `TargetReached`, `TargetProjected`, `MaxItemsReached`, `MaxBytesReached`, `PlanExhausted` | Only through `RunDeleted` or `DryRunResults` |
-| Admin action | `KillSwitch`, `PolicyChanged`, `RankingChanged`, `HostStopping` | Only through `RunDeleted`. The pause itself is its own event |
+| Admin action | `KillSwitch`, `PolicyChanged`, `RankingChanged`, `HostStopping` | Only through `RunDeleted` or `DryRunResults`. The pause itself is its own event |
 
 The class of each stop reason is a single table in code (`NotificationStopReasonClasses`), and a test enumerates every
 `AutomationStopReason` value so a new reason cannot be left unclassified. An unclassified value counts as Attention.
@@ -269,6 +291,8 @@ The class of each stop reason is a single table in code (`NotificationStopReason
   Failed after sending), the age of the oldest, and a link to `/deletions`. The event key is per audit ID (section 6.2),
   so each attempt is announced once.
 - A reviewed attempt leaves the set. Nothing is sent when it does.
+- Attempts already unresolved when a channel is first enabled are announced once, in one message, at the first tick
+  after the second sighting. This is deliberate: after an upgrade the admin should know they are there.
 
 ### 5.4 Per-event settings, rate limiting and deduplication
 
@@ -277,13 +301,15 @@ The class of each stop reason is a single table in code (`NotificationStopReason
 - **Deduplication:** every event has a stable key (section 6.2), and `NotificationDeliveries` has a unique index on
   (channel, event key). A second insert for the same pair fails and nothing is sent. Restarts, overlapping ticks and
   re-reads cannot send an event twice.
-- **Backlog limit:** an event is eligible only if it happened after the channel was first enabled and within
-  `MaxEventAge` (24 hours) of the tick. Older run and kill-switch events are recorded as `Expired`, with no send, so the
-  history shows them. Unresolved attempts have no age limit: an attempt still unresolved is still worth one message.
-- **Rate limit:** at most 12 messages per channel per rolling hour, test sends included. Further events in that hour
-  are held, and the next allowed send carries them as one digest ("4 more automation events since 14:00 UTC", with
-  counts by kind and a link to `/automation`). Their delivery rows record `Digested`, with the ID of the delivery that
-  carried them.
+- **Backlog limit:** run and kill-switch events are considered only if they happened at or after the channel's
+  `FirstEnabledUtc` (section 10), so enabling a channel never replays history. Of those, an event older than
+  `MaxEventAge` (24 hours) when the dispatcher first sees it, for example after the process was down for a day, is
+  recorded as `Expired` with no send, so the history shows it. Unresolved attempts have no age limit (section 5.3).
+- **Rate limit:** at most 12 messages per channel per rolling hour, test sends included. A further event in that hour
+  is recorded `Held`, and the next allowed send carries every held event as one digest ("4 more automation events
+  since 14:00 UTC", with counts by kind and a link to `/automation`). Their rows then become `Digested`, with the ID of
+  the delivery that carried them. A held latched event jumps the queue: it is the next message sent, with the digest
+  attached.
 - **Aggregation:** one tick sends at most one message per channel per event kind. Two runs completing in one tick
   (movies and TV in the same cycle) become one `RunDeleted` message with a line per run.
 
@@ -300,26 +326,31 @@ one channel is configured. Each tick, every 60 seconds:
    ends anyway.
 2. Read the current `NotificationSettings`. If no channel is enabled, stop here.
 3. Detect events in a fresh DI scope, with short reads and no transaction:
-   - runs with a final status whose `CompletedUtc` is within `MaxEventAge`, excluding those already in
-     `NotificationDeliveries` for every enabled channel;
-   - `AutomationControlEvents` rows with `ChangedUtc` within `MaxEventAge` and no delivery;
+   - runs with a final status (not `Skipped`) whose `CompletedUtc` is at or after the earliest enabled channel's
+     `FirstEnabledUtc`, and that have no delivery row yet for some enabled channel. This needs a new run-store read,
+     `GetFinishedSinceAsync(since)`, returning run records with their item outcome counts;
+   - `AutomationControlEvents` rows at or after that time with no delivery row, compared with the row before each.
+     This needs a new control-store read, `GetEventsSinceAsync(since)`, returning `Sequence`, `Paused` and
+     `ChangedUtc`;
    - the unresolved set (section 5.3).
-4. Classify each event (sections 5.1 and 5.2), drop the disabled ones, and build each payload from the allowlist
-   (section 7).
-5. For each enabled channel and each message: insert the delivery row as `Pending` (one single-row insert, which fails
-   on the unique key if it already exists), send, then update the row to its result (one single-row update). No
+4. Classify each event (sections 5.1 and 5.2), drop the disabled ones, mark the ones older than `MaxEventAge`
+   `Expired`, and build each payload from the allowlist (section 7).
+5. Retries first: `Failed` rows with a retryable category, fewer than 3 attempts and a due time, oldest first (section
+   6.4). Then new events: for each enabled channel and each message, insert the delivery rows as `Pending` (single-row
+   inserts, each failing on the unique key if it already exists), send, then update the rows to their result. No
    transaction spans the send.
 
-The dispatcher never takes the scheduler lock, `DeletionTargetLocks`, or any automation or deletion service. It reads
-the run store, the control store and the review service, and writes only its own two tables.
+The dispatcher never takes the scheduler lock, `DeletionTargetLocks`, or any automation service, and calls nothing in
+the deletion path. It reads the run store, the control store and `IDeletionReviewService.GetUnresolvedAsync` (whose
+implementation also holds Radarr and Sonarr clients for `GetHintsAsync`, which the dispatcher never calls), and writes
+only its own three tables (section 10).
 
 ### 6.2 Event keys
 
 | Event | Key |
 |---|---|
-| Run events (`RunDeleted`, `RunNeedsAttention`, `DryRunResults`) | `run:{runId}` |
-| `RunInterrupted` | `interrupted:{runId}` |
-| `AutomationPaused`, `AutomationResumed` | `control:{sequence}` |
+| Run events (`RunInterrupted`, `RunNeedsAttention`, `RunDeleted`, `DryRunResults`) | `run:{runId}` |
+| `AutomationPaused`, `AutomationResumed` | `control:{sequence}`; a row that repeats the previous state gets no delivery row |
 | `AttemptsNeedReview` | `unresolved:{auditId}`, one delivery row per attempt; the message is the row whose send carried it |
 | Test send | `test:{guid}` |
 
@@ -350,14 +381,15 @@ The cost is up to 60 seconds of latency, which is fine for a once-a-day run.
 | 3xx | `Failed` with `Redirected` | No |
 | Timeout after the request was sent | `Failed` with `Unknown` | No: the receiver may have it |
 | Configuration refused at send time | `Failed` with `InvalidConfiguration` | No |
-| Host stopping during the send | Stays `Pending`, then `Unknown` at the next start | No |
+| Process ends during the send (crash, or a shutdown that outlasts the host's timeout) | Stays `Pending`; `Failed` with `Unknown` at the next start | No |
 
 - A retry is a new attempt on the same row, at most 3 attempts in all, at least 1 minute apart and never past
-  `MaxEventAge`. The row records the attempt count.
+  `MaxEventAge`. The row records the attempt count and the next due time.
 - A `Pending` row found at startup was in flight when the process stopped. It becomes `Failed` with `Unknown` and is
   not retried.
 - Every write after the send uses `CancellationToken.None`, as `DeletionAuditor` does, so a result is recorded during
-  shutdown.
+  an orderly shutdown. `Notifications:Timeout` is capped at 20 seconds, below the host's default 30-second shutdown
+  timeout, so a send started before shutdown normally finishes and is recorded.
 - A failure is logged at Warning with the channel kind, event kind, category and status code only.
 - A write to `NotificationDeliveries` that fails (for example a busy database past the 30-second command timeout) is
   logged and abandons the tick. The next tick tries again; the unique key keeps it from sending twice.
@@ -378,7 +410,7 @@ retry window. Long reads (the delivery history page) use `AsNoTracking` and a ro
 | Field | Type | Notes |
 |---|---|---|
 | `EventId` | GUID | Fixed per (channel, event key); sent so a receiver can drop duplicates |
-| `Kind` | enum | Section 5.1 |
+| `Kind` | enum | Section 5.1, including `Test` |
 | `OccurredUtc` | `DateTimeOffset` | |
 | `Library` | enum, optional | `Movies` or `Television` |
 | `Mode` | enum, optional | `DryRun` or `Execute` |
@@ -386,7 +418,7 @@ retry window. Long reads (the delivery history page) use `AsNoTracking` and a ro
 | `Status` | enum, optional | `AutomationRunStatus` |
 | `StopReason` | enum, optional | With fixed text from `NotificationText` |
 | `Latched` | bool | |
-| `Counts` | record of ints | Planned, deleted, would delete, refused, would refuse, failed, busy, not attempted, unresolved by outcome |
+| `Counts` | record of ints | One count per `AutomationItemOutcome` (deleted, would delete, refused, would refuse, identity changed, would be identity changed, failed, busy, excluded by anti-churn, not attempted), items planned, and unresolved attempts by outcome |
 | `ExpectedBytes`, `StartFreeBytes`, `EndFreeBytes`, `TargetFreeBytes` | long, optional | `EndFreeBytes` is labeled projected for a dry run |
 | `OldestUnresolvedAge` | `TimeSpan`, optional | |
 | `Link` | absolute URI, optional | Built from `Notifications:LinkBaseUrl` and a fixed route (section 7.3) |
@@ -420,7 +452,8 @@ IDs are excluded because each one identifies a title as surely as the title does
 
 - `Notifications:LinkBaseUrl` (optional) is the address the admin types to reach Cleanarr, for example
   `https://cleanarr.home.example/`. It must be an absolute HTTP or HTTPS URL with no query, fragment or user info, and
-  its host must be one of the validated `AllowedHosts`, so a link can never point anywhere Cleanarr would not answer.
+  its host must match the validated `AllowedHosts`, using the host filter's own matching (which accepts subdomain
+  wildcards such as `*.home.example`), so a link can never point anywhere Cleanarr would not answer.
 - Links are that base plus a fixed relative route: `automation/runs/{id}`, `automation` or `deletions`. They are never
   derived from a request's `Host` header (the dispatcher has no request) or from `X-Forwarded-*`.
 - With no base set, messages carry no link, and the text names the page ("Open Automation in Cleanarr").
@@ -439,7 +472,7 @@ IDs are excluded because each one identifies a title as surely as the title does
 | `Notifications:Ntfy:AccessToken` | No | Yes | Sent as `Authorization: Bearer` |
 | `Notifications:Apprise:BaseUrl` | Yes | No | The Apprise API root |
 | `Notifications:Apprise:Key` | Yes | Yes | The saved-configuration key; it is in the URL path |
-| `Notifications:Timeout` | No | No | Default 10 seconds, 1 second to 1 minute |
+| `Notifications:Timeout` | No | No | Default 10 seconds, 1 to 20 seconds (section 6.4) |
 | `Notifications:LinkBaseUrl` | No | No | Section 7.3 |
 | `Notifications:AllowTitles` | No | No | `true` or `false`; anything else stops startup |
 
@@ -449,11 +482,18 @@ secrets for `src/Cleanarr` during development, and in the Compose sample `cleana
 
 ### 8.2 Startup validation
 
-`NotificationRegistration.AddCleanarrNotifications(configuration)` in `src/Cleanarr/Services` runs before `Build()`,
-like `AddCleanarrSeerr`:
+`CleanarrNotificationConfiguration.Validate(configuration)` in `src/Cleanarr/Services` throws before `Build()`, like
+`CleanarrAuthConfiguration.Validate` and the storage configuration, so the message can name the configuration key
+(`Notifications:Ntfy:BaseUrl`). `AddCleanarrNotifications` then registers the validated, pinned options, the way
+`AddCleanarrSeerr` registers only when Seerr is configured. (Seerr's own checks are `ValidateOnStart`, which runs after
+`Build()` and names the option, not the key; this design does not copy that.)
 
-- A channel is configured when any of its keys is set. Then every required key of that channel must be set and valid,
-  or startup fails. No channel set registers no dispatcher and no client.
+- A channel is configured when any of its keys is set to a non-blank value, as `AddCleanarrSeerr` decides for Seerr. An
+  empty `Notifications__Ntfy__Topic=` line in `cleanarr.env` therefore configures nothing. Once a channel is configured,
+  every required key of that channel must be non-blank and valid, or startup fails. No channel configured registers no
+  dispatcher and no client.
+- `Notifications:Timeout`, `Notifications:LinkBaseUrl` and `Notifications:AllowTitles` are validated whenever they are
+  set, with or without a channel, so a mistake is caught before a channel is added.
 - Each failure message names the key and the rule ("`Notifications:Ntfy:BaseUrl` must be an absolute HTTP or HTTPS URL
   without a query or fragment"), never the value. A test sets distinctive values and asserts none appears in the
   exception.
@@ -465,7 +505,7 @@ like `AddCleanarrSeerr`:
 - Plain `http` is allowed, because a LAN ntfy or Apprise often has no TLS. When a channel with a token uses `http`,
   startup logs a warning naming the key, and the settings tab shows it. The README says that tokens over plain HTTP are
   readable on the network.
-- The values are bound to options with `ValidateOnStart` and pinned: a configuration reload cannot change where
+- The validated values are pinned into a singleton at startup: a configuration reload cannot change where
   notifications go. A change needs a restart.
 
 ### 8.3 Secrets are never logged, persisted, shown or put in exception text
@@ -491,8 +531,9 @@ The template gets a commented "Notifications (optional)" block with every key in
 through `cleanarr.env` and the `environment:` block, nothing is baked into the image, and the template has no real
 values. `ComposeSampleTests` changes:
 
-- `CleanarrEnvTemplate_ListsOnlyKeysTheApplicationReads` learns the notification keys, from the options classes or
-  `DirectlyReadKeys`.
+- `CleanarrEnvTemplate_ListsOnlyKeysTheApplicationReads` learns the notification keys. Its `OptionKeys<T>(section)`
+  helper reads only top-level properties, so each channel's options class is added with its own section
+  (`Notifications:Ntfy` and so on), and the top-level keys come from the shared options class or `DirectlyReadKeys`.
 - `CleanarrEnvTemplate_HasNoValuesForSecrets` adds `Notifications:Webhook:Url`, `Notifications:Webhook:AuthorizationHeader`,
   `Notifications:Ntfy:Topic`, `Notifications:Ntfy:AccessToken` and `Notifications:Apprise:Key`.
 - `atom TestDockerImage` must pass. The image needs no new network access: a notification is an ordinary outbound
@@ -507,6 +548,9 @@ other integration, like the existing clients. Each is a typed `HttpClient` regis
   A followed redirect would send the token header to the address it names, and `SocketsHttpHandler` only clears
   `Authorization` on a redirect ([AllowAutoRedirect](https://learn.microsoft.com/dotnet/api/system.net.http.socketshttphandler.allowautoredirect)).
   `RedirectTests` adds all three.
+- A final-request check, as AGENTS.md requires of every write: if the response's request has another method or
+  address than the one sent (a handler that follows redirects was wired in), the send is `Redirected`. No message or
+  log names the address or the `Location` header.
 - `RemoveAllLoggers()`.
 - `HttpClient.Timeout` from `Notifications:Timeout`, plus a bounded read of at most 4 KiB of the response body, which is
   discarded. The body is never parsed beyond what a channel needs to classify (none of the three needs it).
@@ -514,18 +558,19 @@ other integration, like the existing clients. Each is a typed `HttpClient` regis
 - Exactly one request per send. No Polly or standard resilience handler: retries are the dispatcher's, under section
   6.4's rules.
 - The send uses the dispatcher's stopping token until the request is written, then `CancellationToken.None` with the
-  client timeout, so a shutdown cannot leave the outcome of a sent request unrecorded.
+  client timeout, which is shorter than the host's shutdown timeout (section 6.4). Only a process that ends without an
+  orderly shutdown leaves a row `Pending`.
 
 Formats:
 
 - **Webhook:** `POST` with `Content-Type: application/json` and the serialized `NotificationMessage` under a
   versioned schema name, `"schema": "cleanarr.notification.v1"`, plus `eventType` (the kind) to match the Radarr
   convention.
-- **ntfy:** JSON publish to the server root with `topic`, `title`, `message`, `priority` (4 for latching and
-  `RunInterrupted`, 3 otherwise), `tags`, and `click` set to the link when there is one. The message is cut to fit
+- **ntfy:** JSON publish to the server root with `topic`, `title`, `message`, `priority` (4 for a latched run, 3
+  otherwise), `tags`, and `click` set to the link when there is one. The message is cut to fit
   4,096 bytes.
-- **Apprise:** `POST notify/{key}` with JSON `title`, `body`, `type` (`failure` for latching, `warning` for other
-  attention events, `success` for `RunDeleted`, `info` otherwise) and `format: "text"`.
+- **Apprise:** `POST notify/{key}` with JSON `title`, `body`, `type` (`failure` for a latched run, `warning` for other
+  attention events and interrupted dry runs, `success` for `RunDeleted`, `info` otherwise) and `format: "text"`.
 
 ## 10. Data model
 
@@ -537,9 +582,10 @@ One migration, `AddNotifications`:
 - **`NotificationChannels`**: `Channel` (enum, key) and `FirstEnabledUtc`, written once, the first time the dispatcher
   sees that channel configured and enabled. It is the start of the backlog limit (section 5.4).
 - **`NotificationDeliveries`**: `Id`, `Channel` (enum), `EventKey` (string, unique with `Channel`), `EventKind`,
-  `RunId` (nullable), `CreatedUtc`, `LastAttemptUtc`, `Attempts`, `Status` (`Pending`, `Sent`, `Failed`, `Expired`,
-  `Digested`), `FailureCategory` (enum, nullable), `HttpStatus` (int, nullable), `DigestDeliveryId`
-  (nullable), `SettingsVersion`. No message text, address, title or response is stored.
+  `RunId` (nullable), `CreatedUtc`, `LastAttemptUtc`, `NextAttemptUtc` (nullable), `Attempts`, `Status` (`Pending`,
+  `Sent`, `Failed`, `Held`, `Expired`, `Digested`), `FailureCategory` (enum, nullable: `Unreachable`, `Tls`,
+  `RateLimited`, `Rejected`, `ServerError`, `Redirected`, `Unknown`, `InvalidConfiguration`), `HttpStatus` (int,
+  nullable), `DigestDeliveryId` (nullable), `SettingsVersion`. No message text, address, title or response is stored.
 - Retention: rows older than 90 days are deleted at the start of a tick, at most 500 at a time (O7).
 
 ## 11. UI
@@ -556,7 +602,8 @@ The tab shows:
 - **Channels:** each of the three, "Configured" or "Not configured", the scheme and host for ntfy and Apprise, a plain
   HTTP warning where it applies, an enable switch, and a **Send test** button. Unconfigured channels list the keys to set
   and link to the README.
-- **Events:** a switch per event kind (section 5.1), with the dry-run variants indented.
+- **Events:** a switch per event kind (section 5.1), with the dry-run variants indented. The latched variants are
+  shown on and fixed, with the reason.
 - **Titles:** the switch and the risk text (section 7.2), disabled unless `Notifications:AllowTitles` is true.
 - **Delivery history:** the latest 50 deliveries: time, channel, event kind, status, category, HTTP status and
   attempts, with a link to the run where there is one. The history refreshes when the tab is opened and after a test
@@ -568,7 +615,9 @@ Saving creates a new `NotificationSettings` version. With no channel configured,
 
 - Sends a fixed message ("Cleanarr test notification") with no run data, through one channel, as event key
   `test:{guid}`, and shows the result category in a snackbar.
-- At most one test per channel every 30 seconds; the button is disabled meanwhile. Tests count toward the hourly limit.
+- At most one test per channel every 30 seconds; the button is disabled meanwhile. Tests count toward the hourly limit,
+  through the same delivery-row count the dispatcher uses. Like the dispatcher (N9), the button refuses while an
+  automation run is active, with "Try again when the automation run has finished."
 - It runs in the Blazor event handler under the admin session, never sends anything from the settings form, and goes
   through the same client and delivery row as a real event.
 
@@ -614,13 +663,17 @@ All tests use simulated HTTP or E2E host fakes, never a live ntfy, Apprise or we
 - Deduplication: a second tick, a restart and two overlapping detections send each (channel, key) once.
 - Backlog, digest and rate limits; `Expired` and `Digested` rows.
 - Retry rules: only the retryable categories retry, at most 3 attempts; `Unknown` never retries; a `Pending` row at
-  startup becomes `Unknown`.
+  startup becomes `Failed` with `Unknown`.
+- Kill switch: a row that repeats the previous state sends nothing; a pause and then a resume send two messages.
+- One message per run: an interrupted execute run with deleted items sends one `RunInterrupted` message; latched
+  variants are sent with their toggle off.
 - No tick work while `ActiveRunId` is set.
 - Payload allowlist: a reflection test that `NotificationMessage` has exactly the fields in section 7.1; for every event
   kind, the composed text of each channel contains no configured title unless both opt-ins are on, and never a path,
   refusal reason, skip detail, finding code, external ID or exception text taken from seeded data with distinctive
   values.
-- Independence: `AutomationRunner`, `DeletionAuditor`, both management services and both revalidators have no
+- Independence: `AutomationRunner`, `DeletionAuditor`, the three management services (`RadarrMovieManagementService`,
+  `SonarrSeriesManagementService`, `SonarrSeasonManagementService`) and both revalidators have no
   dependency on any type in `Cleanarr.Application.Notifications` or `Cleanarr.Notifications` (a reflection test over
   constructor parameters and fields), and a notification client that throws on every send changes no run, item, audit
   row or stop reason in the existing runner tests.
@@ -628,7 +681,7 @@ All tests use simulated HTTP or E2E host fakes, never a live ntfy, Apprise or we
 ### 13.3 `Cleanarr.Persistence.Tests`
 
 - The migration, the unique index on (channel, event key), insert-only settings, retention deletes.
-- `EntitySafetyTests` includes both entities.
+- `EntitySafetyTests` includes the three entities.
 
 ### 13.4 `Cleanarr.E2EHost.Tests`
 
@@ -656,7 +709,8 @@ All tests use simulated HTTP or E2E host fakes, never a live ntfy, Apprise or we
 
 ### PR 2: Events, dispatcher and persistence
 
-- `NotificationSettings`, `NotificationDeliveries` and the migration; event detection, classification, payload
+- `NotificationSettings`, `NotificationChannels`, `NotificationDeliveries` and the migration; the new store reads
+  `GetFinishedSinceAsync` and `GetEventsSinceAsync` (section 6.1); event detection, classification, payload
   building, the dispatcher, deduplication, backlog, digest, retries, retention, metrics.
 - Application, persistence and independence tests.
 - After 08 PR 4, so the execute events are tested against real execute runs. Done when every section 13.2 test passes
@@ -702,7 +756,7 @@ All tests use simulated HTTP or E2E host fakes, never a live ntfy, Apprise or we
 
 | # | Question | Recommendation |
 |---|---|---|
-| O1 | Event set and defaults (section 5.1)? | As stated: deleted, attention, interrupted, kill switch and review on; dry-run results and dry-run attention off; skips never. |
+| O1 | Event set and defaults (section 5.1)? | As stated: deleted, attention, interrupted, kill switch and review on; dry-run results, dry-run attention and dry-run interrupted off; skips never; latched runs cannot be turned off. |
 | O2 | Channels in v1? | Generic webhook, ntfy, Apprise API with a saved key. Discord, Telegram, Gotify and email through Apprise; build one directly only if Apprise proves a burden. |
 | O3 | Titles opt-in: UI only, configuration only, or both? | Both (N5). A hijacked admin session cannot start sending titles off the host. |
 | O4 | Remind about attempts that stay unresolved? | No in v1. The layout banner already shows them on every page; one message per attempt. Revisit with a daily digest if needed. |
