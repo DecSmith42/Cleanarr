@@ -1,3 +1,4 @@
+using System.Globalization;
 using Cleanarr.Application.Storage;
 using Cleanarr.E2E.Tests.Infrastructure;
 using Cleanarr.E2EHost.Scenarios;
@@ -291,6 +292,15 @@ public sealed class MultiVolumeScenarioTests(MultiVolumeScenarioFixture fixture)
 
                 await Expect(Row(table, MultiVolumeScenario.DiskCAndDGroup).GetByTestId("storage-free"))
                     .ToHaveTextAsync("50.0 GB / 4,000.0 GB");
+
+                // The combined figure adds both reclaims to the group's own free space, so it is above that free space.
+                var combinedText = await Row(table, MultiVolumeScenario.DiskCAndDGroup)
+                    .GetByTestId("storage-combined")
+                    .InnerTextAsync();
+
+                Assert.True(double.Parse(combinedText.Trim().Split(' ')[0], NumberStyles.Number, CultureInfo.InvariantCulture) >
+                            50.0,
+                    $"The combined figure {combinedText} is not above the group's free space.");
 
                 // disk_b failed to measure, and Sonarr maps nothing to it: no combined figure.
                 var diskB = Row(table, MultiVolumeScenario.DiskB);

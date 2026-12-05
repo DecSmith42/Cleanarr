@@ -7,6 +7,7 @@ using Cleanarr.Sonarr;
 using Cleanarr.Storage;
 using Cleanarr.Tautulli;
 using Cleanarr.Tmdb;
+using Microsoft.Extensions.Configuration;
 
 namespace Cleanarr.E2EHost.Tests;
 
