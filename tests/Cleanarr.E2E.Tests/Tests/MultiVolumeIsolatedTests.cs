@@ -76,6 +76,85 @@ public sealed class MultiVolumeIsolatedTests(IsolatedHostFixture fixture) : E2ET
                     .ToHaveTextAsync("disk_a #1");
             });
 
+    /// <summary>
+    ///     After a fresh page load, which has no page-session exclusion, the deleted movies keep their snapshots until the
+    ///     next run but their group leaves them out (design 06 D17 applied to movies), and the next bulk delete names only
+    ///     the movies that are left.
+    /// </summary>
+    [Fact]
+    public Task MovieBulkDelete_AfterAReload_DoesNotSelectTheDeletedMoviesAgain() =>
+        RunMultiVolumeAsync(AppRoutes.Ranking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                var first = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var second = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                page.Dialog += async (_, dialog) =>
+                {
+                    // Accept the first bulk delete only; the second is read and dismissed.
+                    if (first.TrySetResult(dialog.Message))
+                    {
+                        await dialog.AcceptAsync();
+
+                        return;
+                    }
+
+                    second.TrySetResult(dialog.Message);
+                    await dialog.DismissAsync();
+                };
+
+                var diskA = page.GetByTestId($"ranking-volume-{MultiVolumeScenario.DiskA}");
+                await Ui.FillFieldAsync(diskA.GetByLabel("Delete through rank"), "2");
+
+                await DeleteButton(diskA)
+                    .ClickAsync();
+
+                await first.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+                var table = page.GetByTestId("ranking-snapshot-table");
+
+                await Expect(table)
+                    .Not
+                    .ToContainTextAsync("Sample Film A2");
+
+                await session.GotoAsync(AppRoutes.Ranking);
+
+                await Expect(diskA.GetByTestId("movie-preview-excluded-changed"))
+                    .ToContainTextAsync("2 movies changed by deletions since this ranking are excluded");
+
+                await Expect(diskA)
+                    .ToContainTextAsync("1 selected candidate(s) on this volume group.");
+
+                var a1 = table
+                    .Locator("tbody tr")
+                    .Filter(new()
+                    {
+                        HasText = "Sample Film A1",
+                    });
+
+                await Expect(a1.GetByTestId("ranking-row-changed"))
+                    .ToHaveTextAsync("Changed by a deletion since this ranking; not recommended again.");
+
+                await Expect(a1.GetByTestId("ranking-row-rank"))
+                    .ToHaveCountAsync(0);
+
+                await Ui.FillFieldAsync(diskA.GetByLabel("Delete through rank"), "1");
+
+                await DeleteButton(diskA)
+                    .ClickAsync();
+
+                var message = await second.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.Contains("ranks 1 through 1 (Sample Film A3", message);
+                Assert.DoesNotContain("Sample Film A1", message);
+                Assert.DoesNotContain("Sample Film A2", message);
+
+                var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
+
+                Assert.Equal([MultiVolumeScenario.MovieA1TmdbId, MultiVolumeScenario.MovieA2TmdbId],
+                    radarr.DeletedMovieIds.Order());
+            });
+
     [Fact]
     public Task MovieBulkDelete_RefusesWithNoRequestWhenTheLayoutChangedAfterTheRanking() =>
         RunMultiVolumeAsync(AppRoutes.Ranking,

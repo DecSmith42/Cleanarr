@@ -175,6 +175,8 @@
                                         One filesystem: @string.Join(", ", group.Members.Select(member => member.Value))
                                     </MudText>
                                 }
+                                <MovieChangedNotice Changed="@group.ExcludedChangedCount"
+                                                    Pending="@group.ExcludedPendingCount"/>
 
                                 @if (group.Set is not { } groupSet)
                                 {
@@ -270,6 +272,13 @@
                         </MudExpansionPanels>
                     }
 
+                    @* Excluded movies that no group counts, such as unallocated ones, so every exclusion is in a notice. *@
+                    <div class="mt-3">
+                        <MovieChangedNotice
+                            Changed="@(_overview.Recommendations.ExcludedChangedTmdbIds.Count - _overview.Recommendations.Volumes.Sum(group => group.ExcludedChangedCount))"
+                            Pending="@(_overview.Recommendations.ExcludedPendingTmdbIds.Count - _overview.Recommendations.Volumes.Sum(group => group.ExcludedPendingCount))"/>
+                    </div>
+
                     break;
                 case StorageMeasurementStatus.Available:
                     var set = _overview.Recommendations.Recommendations!;
@@ -298,6 +307,9 @@
                             </MudChip>
                         </MudItem>
                     </MudGrid>
+
+                    <MovieChangedNotice Changed="@_overview.Recommendations.ExcludedChangedTmdbIds.Count"
+                                        Pending="@_overview.Recommendations.ExcludedPendingTmdbIds.Count"/>
 
                     <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
                         @set.Items.Count selected candidate(s) as of @set.GeneratedAtUtc.ToLocalTime().ToString("g").
@@ -415,6 +427,12 @@
                         {
                             <MudText Typo="Typo.caption"
                                      Color="Color.Secondary">@context.Snapshot.Movie.ImdbId</MudText>
+                        }
+                        @if (ChangedNote(context.Snapshot.Movie.TmdbId) is { } changedNote)
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Warning" Class="d-block" data-testid="ranking-row-changed">
+                                @changedNote
+                            </MudText>
                         }
                     </MudTd>
                     <MudTd DataLabel="Status">
@@ -787,6 +805,23 @@
             allocation = StorageAllocation.NotAllocated(outcomeCode);
 
         return StorageVolumeDisplay.NotCountedMessage(allocation);
+    }
+
+    /// <summary>
+    ///     Why a movie is left out of the preview (design 06 D17): a deletion attempt changed it since the ranking, or one
+    ///     has no recorded outcome.
+    /// </summary>
+    private string? ChangedNote(int tmdbId)
+    {
+        if (_overview is null)
+            return null;
+
+        if (_overview.Recommendations.ExcludedPendingTmdbIds.Contains(tmdbId))
+            return "A deletion attempt has no recorded outcome; check /deletions.";
+
+        return _overview.Recommendations.ExcludedChangedTmdbIds.Contains(tmdbId)
+            ? "Changed by a deletion since this ranking; not recommended again."
+            : null;
     }
 
     // Indexed once per load, so listing many uncounted movies stays linear.

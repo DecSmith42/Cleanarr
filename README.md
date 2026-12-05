@@ -149,6 +149,12 @@ more conservative stable-ID correlation described above.
   Movie recommendations are withheld until ranking runs again when the scoring policy changed, the ranking is older
   than the data-freshness threshold or future-dated, or a company or Radarr-tag rule was added or updated after the
   run. Deactivating a rule takes effect in recommendations after the next run.
+- The movie preview, on `/ranking/movies`, on `/storage` and in automation dry runs, leaves out any movie that a
+  deletion attempt may have changed since the ranking ran, so a deleted movie is never recommended or counted again
+  before the next movie run: one whose deletion was sent and finished after the ranking started, until the next movie
+  run, and one with an attempt that has no recorded outcome, until you review it on `/deletions` and movie ranking runs
+  again. `/ranking/movies` says how many it left out, and their rows say why. Attempts that were refused or sent nothing are not
+  counted. If the deletion audit trail cannot be read, the movie preview is withheld.
 
 ### Automated cleanup
 

@@ -1,8 +1,8 @@
 namespace Cleanarr.Application.Deletion;
 
 /// <summary>
-///     The manager IDs (Sonarr series IDs for TV) whose ranked data a deletion attempt may have made out of date
-///     (design 06 D17 and section 9). The two sets are disjoint: an ID with a pending attempt is only in
+///     The manager IDs (Sonarr series IDs for TV, Radarr movie IDs for movies) whose ranked data a deletion attempt may
+///     have made out of date (design 06 D17 and section 9). The two sets are disjoint: an ID with a pending attempt is only in
 ///     <see cref="Pending" />.
 /// </summary>
 /// <param name="Completed">
@@ -37,7 +37,7 @@ public static class DeletionChanges
     /// <summary>
     ///     Classifies audit entries against <paramref name="since" />, the start of the ranking run whose snapshots are
     ///     being previewed. The key is never <c>AttemptedUtc</c>: an attempt that started before the run can still delete
-    ///     during or after the run's Sonarr read. A completed attempt counts only when it sent a DELETE and completed at
+    ///     during or after the run's Sonarr or Radarr read. A completed attempt counts only when it sent a DELETE and completed at
     ///     or after <paramref name="since" />, so a refusal written straight as final (a busy lock included) never
     ///     counts. A reviewed Pending attempt counts as completed when it was reviewed.
     /// </summary>

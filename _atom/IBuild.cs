@@ -269,11 +269,8 @@ internal interface IBuild : IWorkflowBuildDefinition,
         {
             Triggers =
             [
+                // No push trigger: the owner runs builds of main by hand.
                 WorkflowTriggers.Manual,
-                new GitPushTrigger
-                {
-                    IncludedBranches = ["main"],
-                },
                 new GitHubTrigger(new On.Release([On.Release.ReleaseType.released])),
             ],
             Targets =

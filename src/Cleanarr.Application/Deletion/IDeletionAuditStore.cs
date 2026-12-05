@@ -16,7 +16,7 @@ public interface IDeletionAuditHistory
     ///     Returns the manager IDs of entries of <paramref name="kinds" /> that may have changed their media since
     ///     <paramref name="since" />, by the rule in <see cref="DeletionChanges.Classify" />: an unreviewed Pending entry
     ///     of any age, or an entry that sent a DELETE and completed (or a Pending entry reviewed) at or after
-    ///     <paramref name="since" />. Previews exclude these (design 06 D17).
+    ///     <paramref name="since" />. The TV and movie previews exclude these (design 06 D17).
     /// </summary>
     Task<DeletionChangedTargets> GetSentSinceAsync(
         DateTimeOffset since,
