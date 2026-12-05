@@ -22,6 +22,9 @@ and the `/deletions` display of season attempts. Per-season/per-episode deletion
 import-list protection, the Seerr requester watch signal, clearing Seerr records after a deletion, and automated cleanup
 execution are not implemented. Automated cleanup is dry-run only (design 08 PR 3): each library's versioned automation
 policy is Off or DryRun, and a dry-run records what automation would delete within its limits and sends nothing.
+Storage can be measured on one path per library or, in volume mode (design 07), on several configured volumes, with
+items allocated to volumes at ranking time, per-volume-group previews on the ranking pages, and the read-only
+`/storage` overview.
 `deploy/compose/` is a supported sample Compose deployment for a LAN host. Keep user-facing claims and tests explicit about that boundary.
 
 ## Repository layout
@@ -73,6 +76,7 @@ deletion are not implemented.
 | `/ranking/movies` | Movie ranking, credits/protection actions, preview recommendations, and confirmed Radarr deletion |
 | `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations with a Whole series / Seasons toggle (the season preview has no delete action), confirmed Sonarr deletion, and season tables with a Protect season action in the details |
 | `/deletions` | Deletion audit trail (most recent attempts first), with a Needs review section and review dialog; season attempts show their target season, a step summary, the post-check and an expandable step list |
+| `/storage` | Read-only per-volume storage overview and same-volume movie plus TV projection; in legacy mode, each library's single preview side by side |
 | `/automation` | Automation overview: per-library status and blockers, Pause all / Resume, Run dry-run now, run history |
 | `/automation/runs/{id}` | One automation run: pinned versions, limits, start measurement, stop reason, and its items |
 | `/settings`, `/settings/movies` | Settings page, one tab per route; both open the movie tab: versioned movie scoring policy and protection-rule editing |
@@ -240,6 +244,15 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   read withholds the preview with `DeletionHistoryUnavailableReason`. The previews report the excluded series as
   `ExcludedChangedSonarrIds` and `ExcludedPendingSonarrIds` (per group as counts in volume mode), and the page
   says how many were excluded and marks their rows.
+- `IStorageOverviewService` (`Cleanarr.Application.Storage`, scoped) serves `/storage` and has no destructive member.
+  In volume mode it takes one measurement set and passes that one instance to the movie and TV workflows'
+  measurement-set overloads, sequentially because they share the scope's database context, with the latest movie
+  snapshots and the latest completed TV run (its own fingerprint and allocations, as the TV query reads them). Rows come
+  from the set (each group, and each volume that formed no group), never from either outcome, and each library's entry is
+  joined by group name. Whether a library maps a row is read from the layout, so a mapped row with no entry is withheld,
+  not shown as unmapped. Legacy mode never measures volumes, calls the legacy overloads and never combines. The page
+  (`Components/Pages/StoragePage.razor`) shows labels, figures and fixed texts (`StorageOverviewText`,
+  `StorageVolumeDisplay`) only, and no delete control.
 - Recommendations remain preview-only. The Radarr and Sonarr management services revalidate stable identities and then,
   immediately before each explicitly confirmed deletion request, re-run the ranking eligibility and protection evaluators
   against current manager data, current rules and policy, and TMDb metadata. Watch activity is not re-aggregated: the
@@ -710,7 +723,10 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   top-billed people displayed in the UI. TV critic scoring and automatic import-list protection are not implemented.
 - TV and movie storage previews are independent alternatives, not additive savings. In volume mode each item is
   allocated to a volume at ranking time and each library previews per volume group; movie and TV selections never
-  mix. TV deletion is whole-series only, through
+  mix. The only combined figure is `/storage`'s projection (design 07 section 11): the group's free bytes from the one
+  measurement set, counted once, plus the movie reclaim plus the TV reclaim, shown only when both previews are
+  available for that same group in that set. There is never one across groups, in legacy mode, or with either preview
+  withheld, and it is a projection, not a selection or a recommendation. TV deletion is whole-series only, through
   `SonarrSeriesManagementService`.
 - The season preview (`RecommendSeasonsAsync`, design 06 section 9) is an alternative to the whole-series preview,
   never added to it, and preview only: the page shows one at a time and offers no season delete. It runs the same

@@ -49,6 +49,8 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 - Optionally protect movies and whole series requested in Seerr within a configurable window, and see the latest
   request date, requester and request count in the ranking details.
 - Preview TV storage recommendations against a separately configured storage volume.
+- Optionally spread the libraries over several storage volumes: each movie and series is assigned to a volume at
+  ranking time, each volume gets its own preview, and the storage page shows every volume with both libraries' previews.
 - Automated cleanup dry-run: on a schedule, records what would be deleted within configured limits; nothing is
   deleted. Each library has its own versioned automation policy, Off by default.
 
@@ -61,6 +63,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 | `/radarr` | Radarr movie inventory joined with Tautulli watch counts and last-watched dates |
 | `/ranking/movies` | Movie ranking, credits, protection actions, preview recommendations, and confirmed Radarr deletion |
 | `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, whole-series or season preview recommendations, confirmed Sonarr deletion, and season rows with a Protect season action |
+| `/storage` | Read-only storage overview: each library's free space and preview, or, with several volumes, every volume with its movie and TV previews and their combined projection on the same volume |
 | `/deletions` | Audit trail of the most recent movie, series and season deletion attempts, and a Needs review section for attempts whose outcome is unknown |
 | `/automation` | Automation status per library, Pause all automation / Resume, Run dry-run now, and run history |
 | `/automation/runs/{id}` | One automation run: what it was pinned to, why it stopped, and what each item would have done |
@@ -424,7 +427,9 @@ The application reads these configuration sections:
 | `Ranking:TvDebugItemLimit` | Independent Development-only limit on the first Sonarr series ranked; unset by default |
 | `Storage:Path` | Existing movie media directory; free space is measured on the volume that holds it |
 | `Storage:TvPath` | Separate TV media directory; unset by default, withholding TV storage previews until configured |
-| `Storage:Volumes`, `Storage:PathMappings`, `Storage:MeasurementTimeout` | Several storage volumes: validated at startup, measured on every ranking run, and previewed per volume on the ranking pages (see below) |
+| `Storage:Volumes:<name>:Path` | Several storage volumes, instead of `Storage:Path` and `Storage:TvPath`: one directory on each free-space pool (see [Several volumes](#several-volumes)) |
+| `Storage:PathMappings:<n>` | `Source` (`Radarr` or `Sonarr`), `RemotePath` (a folder prefix as that application reports it), and `Volume` (a configured volume name) |
+| `Storage:MeasurementTimeout` | How long one volume measurement may take before that volume is withheld; defaults to 10 seconds, at most 5 minutes |
 | `Auth`, `AllowedHosts` | Admin login and allowed host names; see [First run](#first-run-set-up-the-admin-login) |
 | `ConnectionStrings:Cleanarr` | SQLite connection string; defaults to `Data Source=cleanarr.db` |
 | `Telemetry:Enabled` | Optional OpenTelemetry export switch; export is also enabled when an OTLP endpoint is configured |
@@ -472,13 +477,65 @@ When a library's storage path is blank, missing, unmounted, or cannot be measure
 recommendations are withheld. A movie ranking run records the failed measurement as a `Storage` source failure, with
 fixed text such as "The configured storage volume could not be measured." rather than the system's error message.
 Set `Storage:TvPath` explicitly; it does not fall back to the movie path. The two paths may point to the same volume, but
-their previews must not be added together. The `Storage:Volumes` and `Storage:PathMappings` settings for several volumes
-are accepted and checked at startup, and cannot be combined with `Storage:Path` or `Storage:TvPath`. While they are
-set, Cleanarr assigns each movie and series to a volume at ranking time and measures each volume on every ranking run.
-The ranking pages then show one storage preview per volume (volumes on one filesystem form one group), each with its
-own bulk delete that affects only that volume group, and list the items that are not counted on any volume. EF Core
-migrations are applied
-automatically at startup.
+their previews must not be added together. A library spread over several volumes uses the settings in
+[Several volumes](#several-volumes) instead. EF Core migrations are applied automatically at startup.
+
+#### Several volumes
+
+Single paths remain the simple option: use `Storage:Path` and `Storage:TvPath` when each library sits on one volume.
+When a library is spread over several disks or shares, configure volumes and path mappings instead. They cannot be
+combined with `Storage:Path` or `Storage:TvPath`.
+
+```json
+{
+  "Storage": {
+    "Volumes": {
+      "disk_a": { "Path": "/media/disk_a" },
+      "disk_b": { "Path": "/media/disk_b" }
+    },
+    "PathMappings": [
+      { "Source": "Radarr", "RemotePath": "/movies", "Volume": "disk_a" },
+      { "Source": "Radarr", "RemotePath": "/movies-uhd", "Volume": "disk_b" },
+      { "Source": "Sonarr", "RemotePath": "/tv", "Volume": "disk_b" }
+    ]
+  }
+}
+```
+
+- **One volume per free-space pool.** A volume's `Path` is any directory on that pool that Cleanarr can read; only its
+  free space is measured. Datasets of one ZFS pool, btrfs subvolumes and a mergerfs pool share their free space, so
+  configure each pool as one volume and map every prefix on it to that volume. LVM thin volumes are separate
+  filesystems, each with its own free space: configure each as its own volume. Cleanarr measures filesystem free space
+  only, never a thin pool's remaining capacity. Several shares of one
+  server filesystem are one volume too: map every share's prefixes to a single volume. (A Windows host tells network
+  shares apart by their volume serial number, which Samba sets per share with `volume serial number`.)
+  A mergerfs pool reports the whole pool's free space, but a deletion frees space on one disk only. Label volumes after
+  the disk, never after what is on it.
+- **Mappings use Radarr's and Sonarr's own paths**: each movie or series folder as that application reports it, not
+  Cleanarr's path. The longest whole-folder prefix wins, and nothing is mapped implicitly, even when the paths are the
+  same. Names are lower case letters, digits and `_`, starting with a letter, at most 32 characters; there can be at
+  most 16 volumes and 64 mappings.
+- **Unassigned items are listed and never counted.** An item under no prefix, with no folder, or with a file outside
+  its folder's volume, shows its reason on the ranking page and is never recommended.
+- **Volumes on one filesystem form one group**, with one preview. More than one volume needs Windows or Linux, where
+  Cleanarr can tell filesystems apart; elsewhere every volume is withheld. Two groups that report exactly the same free
+  and total space get a warning, never a merge.
+- **A change needs a restart and a new ranking run.** The configuration is checked at startup, and an invalid one stops
+  startup with an error naming the setting. Until the next ranking run, recommendations are withheld because the
+  latest ranking used another configuration. A missing or unmounted volume does not stop startup; it is withheld.
+- **Each volume group has its own preview** on each ranking page, against that library's buffer, with a bulk delete
+  that affects only that group. A volume that cannot be measured, or whose measurement is stale, withholds only its own
+  preview. The season preview is withheld in this mode.
+- **The storage page shows the combined figure as a projection.** `/storage` lists every volume with its movie and TV
+  previews. Only when both previews are available for the same group does it show free space plus both reclaims. Each
+  preview on its own aims to restore its own library's buffer; the combined figure is not a recommendation, and there
+  is no combined figure across groups or with single paths.
+- **Space a deletion may not free**, in either mode: a file still hardlinked elsewhere on the same filesystem (for
+  example by a seeding download client), Radarr's or Sonarr's recycle bin on the same volume, and filesystem snapshots
+  keep the space until they are removed. Subtitles and metadata files are not counted. Compare a preview with `df -h`
+  for the same volume after the first ranking run.
+
+In the Compose sample, `compose.yaml` and `cleanarr.env.example` carry a commented example of this setup.
 
 In the Development environment, set `Ranking:DebugItemLimit` to a positive integer to rank only that many movies while
 testing. The limit is applied before TMDb enrichment and is ignored in other environments.
@@ -618,6 +675,8 @@ Storage paths:
 - After the first movie ranking, compare the storage preview with `df -h` for the same host directory. A mismatch
   means the path is not on the intended volume.
 - Docker Desktop is not supported for storage previews, because its figures come from the virtual machine's share.
+- These path rules are for single paths. For a library spread over several volumes, see
+  [Several volumes](#several-volumes) and the commented example in `compose.yaml` and `cleanarr.env.example`.
 
 Operations and limitations:
 

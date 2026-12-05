@@ -1,0 +1,41 @@
+@using Cleanarr.Application.Storage
+@using Cleanarr.Components.Pages
+@* One library's preview for one volume group on /storage: the reclaim and whether it meets the library's buffer, the
+   withheld reason, or a dash when the library maps nothing to the group. Fixed texts and figures only, never a path. *@
+@switch (Preview.State)
+{
+    case StorageOverviewPreviewState.Available:
+        <MudText Typo="Typo.body2" data-testid="storage-preview-reclaim">
+            Reclaims @StoragePage.FormatBytes(Preview.ReclaimBytes) from @Preview.ItemCount item(s)
+        </MudText>
+        <MudChip T="string" Size="Size.Small"
+                 Color="@(Preview.MeetsBuffer ? Color.Success : Color.Warning)"
+                 data-testid="storage-preview-buffer">
+            @(Preview.MeetsBuffer
+                ? $"Meets {Library} buffer"
+                : $"Short of {Library} buffer")
+        </MudChip>
+        break;
+    case StorageOverviewPreviewState.Withheld:
+        <MudText Typo="Typo.body2" Color="Color.Warning" data-testid="storage-preview-withheld">
+            @Preview.WithheldReason
+        </MudText>
+        break;
+    default:
+        <MudText Typo="Typo.body2" Color="Color.Secondary" aria-label="@($"No {Library} mapping")"
+                 data-testid="storage-preview-unmapped">
+            &mdash;
+        </MudText>
+        break;
+}
+
+@code {
+
+    [Parameter][EditorRequired]
+    public required StorageOverviewPreview Preview { get; set; }
+
+    /// <summary>The library's lower-case display name, such as "movie" or "TV".</summary>
+    [Parameter][EditorRequired]
+    public required string Library { get; set; }
+
+}

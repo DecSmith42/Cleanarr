@@ -53,6 +53,11 @@ unresolved list must never be treated as having no members.
 **Planned:** a configurable TV critic-rating rule from TMDb or another stable source, in the independent TV policy. It
 must not reuse the movie rule's settings. A missing rating is an explicit finding, not a neutral or favorable score.
 
+### Not yet decided: deletions that may free no space
+
+Detect hardlinked or recycle-bin deletions that may free no space. Today the README documents both as limitations of
+the storage previews.
+
 ## Longer term: wider cleanup scope
 
 ### 6. Per-season and per-episode TV cleanup
@@ -68,15 +73,6 @@ must not reuse the movie rule's settings. A missing rating is an explicit findin
   monitoring in Sonarr.
 
 This is the largest and riskiest TV change. It depends on the TV scoring work above being stable.
-
-### 7. Free-space planning across several volumes
-
-**Today:** each library measures one configured volume. Movie and TV previews are independent alternatives and are
-never added together.
-
-**Planned:** let a library span several volumes, measure each one, and allocate recommendations to the volume that holds
-each item's files. A preview that could combine movie and TV savings must only count both when they free space on the
-same volume.
 
 ## Last: automated cleanup
 
