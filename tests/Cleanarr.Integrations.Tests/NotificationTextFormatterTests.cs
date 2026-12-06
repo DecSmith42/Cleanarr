@@ -189,3 +189,39 @@ public sealed class NotificationTimeoutTests
         Assert.Equal(TimeSpan.FromMilliseconds(expectedMilliseconds),
             NotificationHttp.Remaining(TimeSpan.FromSeconds(timeoutSeconds), TimeSpan.FromSeconds(elapsedSeconds)));
 }
+
+/// <summary>Review fixes: the link is never cut, and the webhook body carries only bounded titles.</summary>
+public sealed class NotificationBoundsTests
+{
+    [Fact]
+    public void ALinkTooLongToFitIsReplacedByThePageNameNotCut()
+    {
+        var link = new Uri("https://cleanarr.home.example/" + new string('p', 3600) + "/automation/runs/1");
+        var text = NotificationTextFormatter.Format(NotificationTestValues.Message() with { Link = link });
+
+        Assert.True(text.Length <= NotificationTextFormatter.MaximumLength);
+        Assert.DoesNotContain("https://", text, StringComparison.Ordinal);
+        Assert.EndsWith("\nOpen Automation in Cleanarr", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheWebhookBodyCarriesAtMostTenTitlesEachCutToOneHundredUnits()
+    {
+        var titles = Enumerable.Range(0, 12).Select(index => $"{index}-" + new string('t', 150)).ToList();
+        titles[0] = new string('a', 99) + "\U0001F3AC";
+
+        var message = NotificationTestValues.Message() with
+        {
+            Runs = [NotificationTestValues.Message().Runs![0] with { Titles = titles }],
+        };
+
+        var body = System.Text.Json.Nodes.JsonNode.Parse(WebhookNotificationClient.CreateBody(message))!;
+        var sent = body["runs"]![0]!["titles"]!.AsArray().Select(node => node!.GetValue<string>()).ToList();
+
+        Assert.Equal(10, sent.Count);
+        Assert.All(sent, title => Assert.True(title.Length <= NotificationTextFormatter.MaximumTitleLength));
+        Assert.Equal(new string('a', 99), sent[0]);
+        Assert.DoesNotContain(sent, title => title.StartsWith("10-", StringComparison.Ordinal));
+        Assert.Contains("and 2 more", body["text"]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+}

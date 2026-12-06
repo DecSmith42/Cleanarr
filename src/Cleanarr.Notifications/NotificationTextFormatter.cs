@@ -80,7 +80,7 @@ public static class NotificationTextFormatter
             ? null
             : message.Link?.AbsoluteUri ?? NotificationText.PageName(message.Kind);
 
-        return Fit(first, body, last);
+        return Fit(first, body, last, NotificationText.PageName(message.Kind));
     }
 
     private static void AddRun(List<string> body, RunSummary run)
@@ -104,8 +104,8 @@ public static class NotificationTextFormatter
 
         if (run.Titles is { Count: > 0 } titles)
         {
-            foreach (var title in titles.Take(MaximumTitles))
-                body.Add("- " + CleanTitle(title));
+            foreach (var title in BoundTitles(titles))
+                body.Add("- " + title);
 
             if (titles.Count > MaximumTitles)
                 body.Add(string.Create(CultureInfo.InvariantCulture, $"and {titles.Count - MaximumTitles} more"));
@@ -179,7 +179,7 @@ public static class NotificationTextFormatter
     ///     Joins the lines under the cap. When they do not fit, whole body lines go from the end and "and N more lines"
     ///     takes their place, keeping the first line and the last (the link or page name).
     /// </summary>
-    private static string Fit(string first, List<string> body, string? last)
+    private static string Fit(string first, List<string> body, string? last, string pageName)
     {
         var whole = Join(first, body, null, last);
 
@@ -195,7 +195,11 @@ public static class NotificationTextFormatter
                 return text;
         }
 
-        // Only reachable when the first and last lines alone exceed the cap.
+        // Only reachable when the first and last lines alone exceed the cap, which only a very long link base can do.
+        // A cut link would point somewhere else, so the page name takes its place.
+        if (last is not null && last != pageName)
+            return Fit(first, body, pageName, pageName);
+
         return Cut(Join(first, [], null, last), MaximumLength);
     }
 
@@ -211,6 +215,21 @@ public static class NotificationTextFormatter
             lines.Add(last);
 
         return string.Join('\n', lines);
+    }
+
+    /// <summary>
+    ///     The titles a channel may carry (section 7.2): at most <see cref="MaximumTitles" />, each on one line and cut
+    ///     to <see cref="MaximumTitleLength" /> UTF-16 code units without splitting a surrogate pair. Both the text and
+    ///     the webhook's structured body use this, so neither carries more.
+    /// </summary>
+    public static IReadOnlyList<string> BoundTitles(IReadOnlyList<string> titles)
+    {
+        ArgumentNullException.ThrowIfNull(titles);
+
+        return titles
+            .Take(MaximumTitles)
+            .Select(CleanTitle)
+            .ToList();
     }
 
     /// <summary>Keeps a title on one line and cuts it to <see cref="MaximumTitleLength" />.</summary>

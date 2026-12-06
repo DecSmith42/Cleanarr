@@ -43,7 +43,17 @@ internal sealed class WebhookNotificationClient(HttpClient httpClient, WebhookNo
             ["text"] = NotificationTextFormatter.Format(message),
         };
 
-        var fields = JsonSerializer.SerializeToNode(message, NotificationHttp.JsonOptions)!.AsObject();
+        // The structured fields carry the same bounded titles as the text, never the caller's full list.
+        var bounded = message with
+        {
+            Runs = message.Runs?
+                .Select(static run => run.Titles is null
+                    ? run
+                    : run with { Titles = NotificationTextFormatter.BoundTitles(run.Titles) })
+                .ToList(),
+        };
+
+        var fields = JsonSerializer.SerializeToNode(bounded, NotificationHttp.JsonOptions)!.AsObject();
 
         foreach (var (name, value) in fields.ToList())
         {

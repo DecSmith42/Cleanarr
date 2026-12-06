@@ -908,6 +908,9 @@ distinctive values that cannot appear by chance, for example a token `987654321:
   `Unreachable`, `SecureConnectionError` or an inner `AuthenticationException` is `Tls`; everything else, a timeout
   included, is `Unknown`. Tests on real loopback sockets confirm that a closed port is `ConnectionError` and that a
   connection closed after the request was read is not.
+- **Bounds:** the webhook's structured `runs[].titles` carry the same bounded titles as the text (at most 10, each
+  cut to 100 UTF-16 code units). A link that cannot fit under the 3,500 cap with the first line is never cut, which
+  would point it somewhere else; the page name replaces it.
 - **Telemetry:** the HTTP client trace filter excludes the Tautulli host, the fixed `api.telegram.org` and the
   configured webhook host; a test through the real OpenTelemetry pipeline confirms no span is recorded for either
   notification host while an ordinary request still is.
