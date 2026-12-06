@@ -642,8 +642,9 @@ not only the obvious ones.
 
 ### 8.4 The Compose sample
 
-The template gets a commented "Notifications (optional)" block with every key in section 8.1 and empty or placeholder
-values only (an empty token and chat ID, `https://receiver.home.example/hook` for the webhook). The Compose invariants
+The template gets a commented "Notifications (optional)" block with every key in section 8.1. Every secret key (the
+token, the chat ID, the webhook URL and header) is left empty, and an example such as
+`https://receiver.home.example/hook` appears only in a comment beside the webhook URL. The Compose invariants
 hold: configuration enters only through `cleanarr.env` and the `environment:` block, nothing is baked into the image,
 and the template has no real values. `ComposeSampleTests` changes:
 
@@ -652,8 +653,7 @@ and the template has no real values. `ComposeSampleTests` changes:
   (`Notifications:Telegram`, `Notifications:Webhook`), and the top-level keys come from the shared options class or
   `DirectlyReadKeys`.
 - `CleanarrEnvTemplate_HasNoValuesForSecrets` adds `Notifications:Telegram:BotToken`, `Notifications:Telegram:ChatId`,
-  `Notifications:Webhook:Url` and `Notifications:Webhook:AuthorizationHeader`, so the webhook placeholder is a comment,
-  not a value.
+  `Notifications:Webhook:Url` and `Notifications:Webhook:AuthorizationHeader`.
 - `atom TestDockerImage` must pass. The image needs no new network access: a notification is an ordinary outbound
   request from the container.
 
@@ -676,8 +676,8 @@ other integration, like the existing clients. Each is a typed `HttpClient` regis
   Cleanarr reads neither. That a Telegram failure always comes with a non-2xx status matching its `error_code` is
   **assumed** (section 3.1); PR 1 confirms it against recorded answers, and if it does not hold, the client reads the
   `ok` field only, from a body capped at 64 KiB.
-- Relative request paths with no leading slash, so a reverse-proxy prefix in the webhook URL's base is kept. The
-  Telegram base is fixed and has no prefix.
+- The Telegram request path is relative to the fixed base, with no leading slash. The webhook posts to its configured
+  URL exactly as given, path and query included, with nothing appended, so a reverse-proxy prefix in it is kept.
 - Exactly one request per send. No Polly or standard resilience handler: retries are the dispatcher's, under section
   6.4's rules.
 - `HttpClient.SendAsync` takes one token for the whole operation and has no point after the request is written at
@@ -692,7 +692,8 @@ Formats:
 - **Telegram:** `POST bot{token}/sendMessage` to `https://api.telegram.org/` with `Content-Type: application/json` and
   the body `chat_id` (a JSON number), `text` (section 7.4), `link_preview_options: {"is_disabled": true}` and
   `disable_notification`. Messages are silent (`disable_notification: true`) for `DryRunResults`, `Test`, and a digest
-  that carries no latched event; every other message, and every latched one, notifies. No `parse_mode`, `entities`,
+  whose every event is `DryRunResults`; every other message notifies, and so does any message that carries a latched
+  run. No `parse_mode`, `entities`,
   `reply_markup`, `protect_content` or `message_thread_id` is sent. The token is in the path only, never in the body or
   a query string.
 - **Webhook:** `POST` with `Content-Type: application/json` and the serialized `NotificationMessage` under a
@@ -793,8 +794,8 @@ distinctive values that cannot appear by chance, for example a token `987654321:
 
 ### 13.1 `Cleanarr.Integrations.Tests`
 
-- Each client: request method, path, headers and JSON body against a recorded shape; for the webhook, a reverse-proxy
-  prefix kept; a 2xx, 4xx, 5xx (503 as `ServerError`), 429, timeout, DNS, connection and TLS failure each mapped to its
+- Each client: request method, path, headers and JSON body against a recorded shape; the webhook URL used exactly
+  as configured, path and query included; a 2xx, 4xx, 5xx (503 as `ServerError`), 429, timeout, DNS, connection and TLS failure each mapped to its
   category, with only the failures before the request was written marked retryable; one request per send, never a
   retry inside the client.
 - Telegram: the request goes to `https://api.telegram.org/bot{token}/sendMessage` with the token in the path only (not
