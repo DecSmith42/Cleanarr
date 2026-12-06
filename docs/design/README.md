@@ -1,10 +1,10 @@
 # Roadmap designs
 
-Detailed implementation designs for the items in [`ROADMAP.md`](../../ROADMAP.md). Each design started as a proposal
-for the owner to accept, change or reject, with open decisions listed at the end of the file. Shipped designs are kept,
-marked shipped, as architecture records, and closed designs are kept as the record of what was considered. Item 5 is
-closed: references to it in other designs (its rule, migration, status card and merge order) are historical and
-describe nothing that will land.
+Detailed implementation designs for the items in [`ROADMAP.md`](../../ROADMAP.md). Each design started as a proposal for
+the owner to accept, change or reject, with open decisions listed at the end of the file. Shipped designs are kept,
+marked shipped, as architecture records that list where the code differs from them, and closed designs are kept as the
+record of what was considered. Item 5 is closed: references to it in other designs (its rule, migration, status card and
+merge order) are historical and describe nothing that will land.
 
 | Item | Design |
 |---|---|
@@ -205,4 +205,5 @@ and 06 both follow this.
 12. Done: 08 PR 2 (persistence, domain models, and the deletion review flow). Done: 08 PR 3 (dry run: the dry-run
     runner, scheduler integration, startup sweep, cool-down, kill switch, `/automation` pages, and
     `IVolumeModeIndicator` wired to the registered `StorageLayout`).
-13. 08 PR 4 (execution) last, with X3-X6 in place. The TV reload fix (defect 5) has shipped.
+13. Done: 08 PR 4 (execution behind the per-library Execute policy and the `Automation:AllowExecution` master switch,
+    with X3-X6 in place; ships item 8). Differences from the design are listed under PR 4 in design 08.

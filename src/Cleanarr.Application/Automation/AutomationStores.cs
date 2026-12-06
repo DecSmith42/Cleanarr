@@ -57,6 +57,12 @@ public interface IAutomationControlStore
 /// </summary>
 public sealed record AutomationRunStart
 {
+    /// <summary>
+    ///     The run's ID when the caller chooses it, so the run can be registered as in progress before its Running row
+    ///     is saved; null lets the store assign one.
+    /// </summary>
+    public Guid? Id { get; init; }
+
     public required AutomationLibrary Library { get; init; }
 
     /// <summary>The effective mode: a manual dry-run is DryRun whatever the policy says.</summary>
