@@ -12,20 +12,28 @@ public interface ISonarrSeriesManagementService
     ///     the DELETE. Nothing is deleted in any of those cases. Every attempt is recorded through
     ///     <see cref="DeletionAuditor" />. <see cref="DeletionTrigger.Automated" /> throws
     ///     <see cref="ArgumentException" /> before any source call or audit entry.
+    ///     <para>
+    ///         Pass <c>seerrClearConfirmed</c> only when the confirmation the admin accepted said the item's Seerr record
+    ///         will also be cleared (design 09 section 10). Only then may the attempt clear it, and only while the
+    ///         policy revalidation loads still asks for it; a policy turned on after the confirmation opened clears
+    ///         nothing.
+    ///     </para>
     /// </summary>
     Task DeleteSeriesAsync(
         int sonarrId,
         int? tvdbId,
         int? tmdbId,
         DeletionTrigger trigger,
+        bool seerrClearConfirmed = false,
         CancellationToken cancellationToken = default);
 }
 
 /// <summary>
 ///     Default <see cref="ISonarrSeriesManagementService" />. Execution-time revalidation is delegated to
 ///     <see cref="SeriesDeletionRevalidator" />; only the write-ahead audit entry is saved between its last Sonarr
-///     read and the DELETE. Every whole-series attempt carries the Seerr clear (design 09 section 9); the auditor runs it
-///     only after a recorded deletion, when the policy revalidation loaded asks for it and Seerr is configured.
+///     read and the DELETE. An automated attempt, and a manual one whose confirmation said so, carries the Seerr clear
+///     (design 09 section 9); the auditor runs it only after a recorded deletion, when the policy revalidation loaded
+///     asks for it and Seerr is configured.
 /// </summary>
 public sealed class SonarrSeriesManagementService(
     ISonarrClient client,
@@ -48,6 +56,7 @@ public sealed class SonarrSeriesManagementService(
         int? tvdbId,
         int? tmdbId,
         DeletionTrigger trigger,
+        bool seerrClearConfirmed = false,
         CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sonarrId);
@@ -61,7 +70,9 @@ public sealed class SonarrSeriesManagementService(
         return auditor.ExecuteAsync(audit,
             () => _revalidator.RevalidateAsync(sonarrId, tvdbId, tmdbId, audit, cancellationToken),
             () => client.DeleteSeriesAsync(sonarrId, cancellationToken),
-            SeerrClearFollowUp.For(seerr),
+            seerrClearConfirmed
+                ? SeerrClearFollowUp.For(seerr)
+                : null,
             cancellationToken);
     }
 

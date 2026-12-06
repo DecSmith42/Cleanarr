@@ -1056,17 +1056,16 @@
         RunExclusiveDeleteAsync(() => DeleteThroughRankAsync(group.GroupName, group.Members));
 
     /// <summary>
-    ///     The confirmation's extra sentence while the library's clear flag is on and Seerr is configured (design 09
-    ///     section 10), with a leading space, or empty. A policy that cannot be read adds the sentence, so a
-    ///     confirmation never leaves out something the deletion may do.
+    ///     Whether the confirmation about to open says the Seerr record will also be cleared: the library's clear flag
+    ///     is on and Seerr is configured (design 09 section 10). A policy that cannot be read counts as on, so a
+    ///     confirmation never leaves out something the deletion may do. The answer is passed with every deletion the
+    ///     confirmation covers, and only those may clear; the revalidated policy must still ask for it too.
     /// </summary>
-    private async Task<string> SeerrClearSentenceAsync(bool plural)
+    private async Task<bool> SeerrClearShownAsync()
     {
-        bool clears;
-
         try
         {
-            clears = await SettingsService.GetScoringPolicyAsync(_lifetime.Token) is
+            return await SettingsService.GetScoringPolicyAsync(_lifetime.Token) is
             {
                 SeerrConfigured: true,
                 Policy.ClearSeerrRecordAfterDeletion: true,
@@ -1075,15 +1074,17 @@
         catch (Exception)
         {
             // Any failed read, a cancelled one included, shows the sentence rather than leaving it out.
-            clears = true;
+            return true;
         }
+    }
 
-        return clears
+    /// <summary>The confirmation's extra sentence for <see cref="SeerrClearShownAsync" />, with a leading space, or empty.</summary>
+    private static string SeerrClearSentence(bool clears, bool plural) =>
+        clears
             ? plural
                 ? " Each movie's Seerr record will also be cleared."
                 : " The movie's Seerr record will also be cleared."
             : string.Empty;
-    }
 
     // A confirmation that cannot be shown or answered (JS error, disconnected circuit) is not a confirmation.
     private async Task<bool> ConfirmInBrowserAsync(string message)
@@ -1106,14 +1107,15 @@
             return;
 
         var movieLabel = GetMovieLabel(row.Snapshot);
-        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {movieLabel}? This removes the Radarr record and all media files. " + "The movie will not be added to Radarr's import exclusion list." + await SeerrClearSentenceAsync(false));
+        var clears = await SeerrClearShownAsync();
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {movieLabel}? This removes the Radarr record and all media files. " + "The movie will not be added to Radarr's import exclusion list." + SeerrClearSentence(clears, false));
 
         if (!confirmed)
             return;
 
         try
         {
-            await RadarrMovieManagement.DeleteMovieAsync(radarrId.Value, row.Snapshot.Movie.TmdbId, DeletionTrigger.SingleRow);
+            await RadarrMovieManagement.DeleteMovieAsync(radarrId.Value, row.Snapshot.Movie.TmdbId, DeletionTrigger.SingleRow, seerrClearConfirmed: clears);
 
             _deletedTmdbIds.Add(row.Snapshot.Movie.TmdbId);
 
@@ -1172,16 +1174,17 @@
 
         var highestRank = targets[^1].RecommendationRank;
         var reclaimedBytes = targets[^1].CumulativeReclaimedBytes ?? 0;
-        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended movie(s), ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to " + $"{FormatBytes(reclaimedBytes)}? This removes every selected Radarr record and all media files. " + "The movies will not be added to Radarr's import exclusion list." + await SeerrClearSentenceAsync(true));
+        var clears = await SeerrClearShownAsync();
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended movie(s), ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to " + $"{FormatBytes(reclaimedBytes)}? This removes every selected Radarr record and all media files. " + "The movies will not be added to Radarr's import exclusion list." + SeerrClearSentence(clears, true));
 
         if (!confirmed)
             return;
 
-        await DeleteTargetsAsync(targets);
+        await DeleteTargetsAsync(targets, clears);
     }
 
     /// <summary>Deletes the confirmed bulk targets one at a time, in rank order, and reports the outcome.</summary>
-    private async Task DeleteTargetsAsync(IReadOnlyList<SnapshotRow> targets)
+    private async Task DeleteTargetsAsync(IReadOnlyList<SnapshotRow> targets, bool seerrClearConfirmed)
     {
         var deletedTmdbIds = new HashSet<int>();
         var failures = new List<string>();
@@ -1192,7 +1195,7 @@
 
             try
             {
-                await RadarrMovieManagement.DeleteMovieAsync(snapshot.Movie.RadarrId!.Value, snapshot.Movie.TmdbId, DeletionTrigger.Bulk);
+                await RadarrMovieManagement.DeleteMovieAsync(snapshot.Movie.RadarrId!.Value, snapshot.Movie.TmdbId, DeletionTrigger.Bulk, seerrClearConfirmed);
                 deletedTmdbIds.Add(snapshot.Movie.TmdbId);
                 _deletedTmdbIds.Add(snapshot.Movie.TmdbId);
                 _expandedTmdbIds.Remove(snapshot.Movie.TmdbId);
@@ -1293,12 +1296,13 @@
 
         var highestRank = targets[^1].RecommendationRank;
         var reclaimedBytes = targets[^1].CumulativeReclaimedBytes ?? 0;
-        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended movie(s) on volume {groupName}, ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to " + $"{FormatBytes(reclaimedBytes)} on that volume? This removes every selected Radarr record and all media files. " + "The movies will not be added to Radarr's import exclusion list." + await SeerrClearSentenceAsync(true));
+        var clears = await SeerrClearShownAsync();
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended movie(s) on volume {groupName}, ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to " + $"{FormatBytes(reclaimedBytes)} on that volume? This removes every selected Radarr record and all media files. " + "The movies will not be added to Radarr's import exclusion list." + SeerrClearSentence(clears, true));
 
         if (!confirmed)
             return;
 
-        await DeleteTargetsAsync(targets);
+        await DeleteTargetsAsync(targets, clears);
     }
 
     private int GetDeleteThroughRank(string groupName) =>

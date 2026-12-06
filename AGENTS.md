@@ -433,10 +433,13 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   "Seerr record" line comes from `SeerrClearDisplay` (a row left Planned reads "Not sent", one left Sent "Unknown:
   check Seerr"). `SeerrClearFollowUp.For(ISeerrClient)` is the production step, and the only application code that
   calls `DeleteMediaRecordAsync`: `RadarrMovieManagementService` and `SonarrSeriesManagementService` pass it to
-  `ExecuteAsync` and `ExecuteAutomatedAsync` for every attempt, built per attempt because it reads
-  `ISeerrClient.IsConfigured` when built; the auditor's conditions decide whether it runs. Never hand it to a season
+  `ExecuteAutomatedAsync` for every automated attempt, and to `ExecuteAsync` only when the caller passes
+  `seerrClearConfirmed` (the confirmation the admin accepted said the record will be cleared), built per attempt
+  because it reads `ISeerrClient.IsConfigured` when built; the auditor's conditions decide whether it runs. Never hand it to a season
   attempt or write a second send delegate. The movie and TV delete confirmations add one sentence while the library's
-  flag is on and Seerr is configured (or the policy cannot be read); `SeasonDeleteDialog` is unchanged.
+  flag is on and Seerr is configured (or the policy cannot be read), and pass that same answer as
+  `seerrClearConfirmed` to every deletion the confirmation covers, so a flag turned on while a confirmation is open
+  never clears unannounced; `SeasonDeleteDialog` is unchanged.
 - While a library's request rule is on, its revalidator reads Seerr request history live for the request window
   (`since = now - window`), never carried forward from the snapshot, and before the final Radarr or Sonarr read, so a
   request made after the ranking refuses the deletion. Any Seerr failure, including an unconfigured Seerr, refuses it.

@@ -665,8 +665,13 @@ PRs 1-2 (A) and 3-4 (B) can be reviewed apart. PR 3 builds on design 08 PR 4 (no
 
 **As shipped in PR 4.** Where the code differs from, or settles, the sections above:
 
-- Both management services build `SeerrClearFollowUp.For(ISeerrClient)` per attempt and pass it on the manual and
-  automated paths. They do not check the flag or Seerr themselves; the auditor's §9.1 conditions decide.
+- Both management services build `SeerrClearFollowUp.For(ISeerrClient)` per attempt and pass it on the automated
+  path, and on the manual path only when the caller passes `seerrClearConfirmed`. They do not check the flag or Seerr
+  themselves; the auditor's §9.1 conditions decide.
+- A manual deletion clears only if its confirmation said so. The pages work out once whether the confirmation shows
+  the sentence and pass that answer with every deletion it covers, single or bulk; the revalidated policy must also
+  ask for the clear. A flag turned on in another tab while a confirmation without the sentence is open clears
+  nothing, which settles the race between §10's confirmation and §9.1's execution-time policy read.
 - The delete confirmations add their sentence while the flag is on **and Seerr is configured**, because with Seerr
   unconfigured nothing is cleared (§9.1 condition 3). A policy that cannot be read when the dialog opens adds the
   sentence rather than leaving it out. The settings switch warns when Seerr is not configured, as §10 says.

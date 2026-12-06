@@ -193,7 +193,9 @@ a phone a **Settings section** select replaces the tab bar.
   on. `/deletions` shows a "Seerr record" line for each attempt that had a clear: "Cleared", "Nothing to clear",
   "Skipped: <reason>", "Not sent", "Failed: check Seerr (<reason>)" or "Unknown: check Seerr". The clear never changes
   the deletion's outcome, never appears under Needs review, and never stops or counts against an automation run; check
-  Seerr yourself after a failed or unknown clear. The delete confirmations say when the record will also be cleared.
+  Seerr yourself after a failed or unknown clear. The delete confirmations say when the record will also be cleared,
+  and a single or bulk deletion clears only if its confirmation said so: turning the switch on while a confirmation is
+  open does not make that deletion clear.
 - Protecting a movie, or a person in a role, removes affected movies from the current recommendations immediately.
   Movie recommendations are withheld until ranking runs again when the scoring policy changed, the ranking is older
   than the data-freshness threshold or future-dated, or a company or Radarr-tag rule was added or updated after the
