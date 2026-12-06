@@ -24,7 +24,8 @@ public interface ISonarrSeriesManagementService
 /// <summary>
 ///     Default <see cref="ISonarrSeriesManagementService" />. Execution-time revalidation is delegated to
 ///     <see cref="SeriesDeletionRevalidator" />; only the write-ahead audit entry is saved between its last Sonarr
-///     read and the DELETE.
+///     read and the DELETE. Every whole-series attempt carries the Seerr clear (design 09 section 9); the auditor runs it
+///     only after a recorded deletion, when the policy revalidation loaded asks for it and Seerr is configured.
 /// </summary>
 public sealed class SonarrSeriesManagementService(
     ISonarrClient client,
@@ -35,8 +36,9 @@ public sealed class SonarrSeriesManagementService(
     ITvRankingStore rankings,
     ISeerrRequestHistoryProvider requests,
     IClock clock,
-    DeletionAuditor auditor
-) : ISonarrSeriesManagementService
+    DeletionAuditor auditor,
+    ISeerrClient seerr
+): ISonarrSeriesManagementService
 {
     private readonly ISeriesDeletionRevalidator _revalidator =
         new SeriesDeletionRevalidator(inventory, metadata, policies, protections, rankings, requests, clock);
@@ -59,6 +61,7 @@ public sealed class SonarrSeriesManagementService(
         return auditor.ExecuteAsync(audit,
             () => _revalidator.RevalidateAsync(sonarrId, tvdbId, tmdbId, audit, cancellationToken),
             () => client.DeleteSeriesAsync(sonarrId, cancellationToken),
+            SeerrClearFollowUp.For(seerr),
             cancellationToken);
     }
 
@@ -85,6 +88,7 @@ public sealed class SonarrSeriesManagementService(
         return auditor.ExecuteAutomatedAsync(audit,
             lease,
             token => _revalidator.RevalidateAsync(sonarrId, tvdbId, tmdbId, audit, token),
-            () => client.DeleteSeriesAsync(sonarrId, CancellationToken.None));
+            () => client.DeleteSeriesAsync(sonarrId, CancellationToken.None),
+            SeerrClearFollowUp.For(seerr));
     }
 }

@@ -770,16 +770,39 @@ public sealed class RadarrMovieManagementServiceTests
         Assert.Null(audit.SeriesCatalog);
     }
 
+    // Design 09 PR 4: the movie delete path carries the Seerr clear.
+
     [Fact]
-    public async Task DeleteMovieAsync_WithTheClearFlagOn_StillClearsNothing_UntilTheClearIsWired()
+    public async Task DeleteMovieAsync_WithTheClearFlagOn_ClearsTheMoviesSeerrRecordOnce_AfterTheDeletion()
     {
-        // Design 09 PR 3: no management service passes the clear step yet.
-        var harness = new Harness
+        var harness = ClearHarness();
+
+        await harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
+
+        var entry = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.Deleted, entry.Outcome);
+        Assert.True(entry.DeleteRequestSent);
+        Assert.Equal([42], harness.Client.DeletedMovieIds);
+
+        Assert.Equal(["status", "history", "delete"], harness.SeerrClient.Calls);
+        Assert.Equal([9_001], harness.SeerrClient.Deleted);
+        Assert.False(harness.SeerrClient.DeleteTokens.Single().CanBeCanceled);
+
+        var row = harness.Audit.FollowUps[entry.Id];
+        Assert.Equal(SeerrClearState.Cleared, row.State);
+        Assert.Equal(9_001, row.SeerrMediaId);
+        Assert.Equal(1, row.PolicyVersion);
+    }
+
+    [Fact]
+    public async Task DeleteMovieAsync_WithTheClearFlagOff_NeverCallsSeerrForTheClear()
+    {
+        var harness = ClearHarness();
+        harness.Policy = harness.Policy with
         {
-            Policy = Policy() with
-            {
-                ClearSeerrRecordAfterDeletion = true,
-            },
+            ClearSeerrRecordAfterDeletion = false,
         };
 
         await harness
@@ -788,7 +811,122 @@ public sealed class RadarrMovieManagementServiceTests
 
         Assert.Equal(DeletionAuditOutcome.Deleted, harness.Audit.Single().Outcome);
         Assert.Empty(harness.Audit.FollowUps);
-        Assert.Empty(harness.Seerr.Calls);
+        Assert.Empty(harness.SeerrClient.Calls);
+    }
+
+    [Fact]
+    public async Task DeleteMovieAsync_WithSeerrUnconfigured_WritesNoClearRow()
+    {
+        var harness = ClearHarness();
+        harness.SeerrClient.IsConfigured = false;
+
+        await harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
+
+        Assert.Equal(DeletionAuditOutcome.Deleted, harness.Audit.Single().Outcome);
+        Assert.Empty(harness.Audit.FollowUps);
+        Assert.Empty(harness.SeerrClient.Calls);
+    }
+
+    public static TheoryData<string, SeerrClearState, SeerrClearFailureCategory> FailedClears =>
+        new()
+        {
+            { "forbidden", SeerrClearState.Failed, SeerrClearFailureCategory.PermissionDenied },
+            { "timeout", SeerrClearState.Unknown, SeerrClearFailureCategory.Timeout },
+        };
+
+    [Theory]
+    [MemberData(nameof(FailedClears))]
+    public async Task DeleteMovieAsync_AFailedOrUnknownClear_LeavesTheDeletionRecordedAsDeleted(
+        string failure,
+        SeerrClearState state,
+        SeerrClearFailureCategory category)
+    {
+        var harness = ClearHarness();
+        harness.SeerrClient.DeleteFailure = failure == "forbidden"
+            ? FakeSeerrClearClient.Forbidden()
+            : FakeSeerrClearClient.TimedOut();
+
+        await harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
+
+        var entry = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.Deleted, entry.Outcome);
+        Assert.True(entry.DeleteRequestSent);
+        Assert.Null(entry.FailureCategory);
+
+        var row = harness.Audit.FollowUps[entry.Id];
+        Assert.Equal(state, row.State);
+        Assert.Equal(category, row.FailureCategory);
+        Assert.Equal([9_001], harness.SeerrClient.Deleted);
+    }
+
+    [Fact]
+    public async Task DeleteMovieAsync_ARefusedDeletion_NeverCallsSeerrForTheClear()
+    {
+        var harness = ClearHarness();
+        harness.Client.Movies = [Movie(hasFile: false)];
+
+        await Assert.ThrowsAsync<DeletionRefusedException>(() => harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow));
+
+        Assert.Equal(DeletionAuditOutcome.Refused, harness.Audit.Single().Outcome);
+        Assert.Empty(harness.Audit.FollowUps);
+        Assert.Empty(harness.SeerrClient.Calls);
+    }
+
+    [Fact]
+    public async Task DeleteMovieAsync_AFailedRadarrDelete_NeverCallsSeerrForTheClear()
+    {
+        var harness = ClearHarness();
+        harness.Client.DeleteFailure = new HttpRequestException("Radarr returned HTTP status 500.",
+            null,
+            HttpStatusCode.InternalServerError);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow));
+
+        Assert.Equal(DeletionAuditOutcome.Failed, harness.Audit.Single().Outcome);
+        Assert.Empty(harness.Audit.FollowUps);
+        Assert.Empty(harness.SeerrClient.Calls);
+    }
+
+    [Fact]
+    public async Task DeleteMovieAsync_ARequestMadeSinceTheRanking_IsKept()
+    {
+        var harness = ClearHarness();
+        harness.SeerrClient.Requests.Add(FakeSeerrClearClient.Movie(2, 603, Now.AddMinutes(-30), 9_001));
+
+        await harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
+
+        var entry = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.Deleted, entry.Outcome);
+
+        var row = harness.Audit.FollowUps[entry.Id];
+        Assert.Equal(SeerrClearState.Skipped, row.State);
+        Assert.Equal(SeerrClearSkipReason.RequestedSinceRanking, row.Reason);
+        Assert.Empty(harness.SeerrClient.Deleted);
+    }
+
+    /// <summary>The clear flag on, and one old request for the movie on Seerr media record 9001.</summary>
+    private static Harness ClearHarness()
+    {
+        var harness = new Harness();
+
+        harness.Policy = harness.Policy with
+        {
+            ClearSeerrRecordAfterDeletion = true,
+        };
+
+        harness.SeerrClient.Requests.Add(FakeSeerrClearClient.Movie(1, 603, Now.AddDays(-200), 9_001));
+
+        return harness;
     }
 
     private static Harness SeerrHarness()
@@ -964,6 +1102,9 @@ public sealed class RadarrMovieManagementServiceTests
 
         public FakeSeerrRequestHistoryProvider Seerr { get; } = new();
 
+        /// <summary>The client the Seerr clear reads and writes through; request protection reads <see cref="Seerr" />.</summary>
+        public FakeSeerrClearClient SeerrClient { get; } = new();
+
         public RadarrMovieManagementService CreateService() =>
             new(Client,
                 new FakeSnapshotStore(Snapshots),
@@ -980,7 +1121,8 @@ public sealed class RadarrMovieManagementServiceTests
                     Locks,
                     new LiveDeletionAttempts(),
                     new FrozenClock(Now),
-                    NullLogger<DeletionAuditor>.Instance));
+                    NullLogger<DeletionAuditor>.Instance),
+                SeerrClient);
     }
 
     /// <summary>Answers every request with a redirect to a login page, as a handler that does not follow it reports.</summary>

@@ -24,7 +24,6 @@ public sealed class TvRankingSettingsService(
 
         RecentlyRequestedWindowLimits.Validate(policy.RecentlyRequestedGracePeriod, nameof(policy));
         RequesterWatchAgeLimits.Validate(policy.RequesterWatchMinimumRequestAge, nameof(policy));
-        SeerrClearSetting.Validate(policy.ClearSeerrRecordAfterDeletion, nameof(policy));
 
         return await policies
             .SaveNewVersionAsync(policy, cancellationToken)

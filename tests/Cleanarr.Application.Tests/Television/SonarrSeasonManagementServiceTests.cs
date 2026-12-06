@@ -1,3 +1,4 @@
+using Cleanarr.Seerr;
 using System.Net;
 using Cleanarr.Application.Deletion;
 using Cleanarr.Application.Protection;
@@ -2448,6 +2449,7 @@ public sealed partial class SonarrSeasonManagementServiceTests
                 Stores,
                 Seerr,
                 Clock,
-                CreateAuditor());
+                CreateAuditor(),
+                new UnconfiguredSeerrClient());
     }
 }

@@ -22,7 +22,8 @@ public interface IRadarrMovieManagementService
 /// <summary>
 ///     Default <see cref="IRadarrMovieManagementService" />. Execution-time revalidation is delegated to
 ///     <see cref="MovieDeletionRevalidator" />; only the write-ahead audit entry is saved between its last Radarr read
-///     and the DELETE.
+///     and the DELETE. Every attempt carries the Seerr clear (design 09 section 9); the auditor runs it only after a
+///     recorded deletion, when the policy revalidation loaded asks for it and Seerr is configured.
 /// </summary>
 public sealed class RadarrMovieManagementService(
     IRadarrClient client,
@@ -35,8 +36,9 @@ public sealed class RadarrMovieManagementService(
     IMovieProtectionEvaluator protectionEvaluator,
     ISeerrRequestHistoryProvider requests,
     IClock clock,
-    DeletionAuditor auditor
-) : IRadarrMovieManagementService
+    DeletionAuditor auditor,
+    ISeerrClient seerr
+): IRadarrMovieManagementService
 {
     private readonly IMovieDeletionRevalidator _revalidator = new MovieDeletionRevalidator(client,
         snapshotStore,
@@ -69,6 +71,7 @@ public sealed class RadarrMovieManagementService(
         return auditor.ExecuteAsync(audit,
             () => _revalidator.RevalidateAsync(radarrId, tmdbId, audit, cancellationToken),
             () => client.DeleteMovieAsync(radarrId, cancellationToken),
+            SeerrClearFollowUp.For(seerr),
             cancellationToken);
     }
 
@@ -95,6 +98,7 @@ public sealed class RadarrMovieManagementService(
         return auditor.ExecuteAutomatedAsync(audit,
             lease,
             token => _revalidator.RevalidateAsync(radarrId, tmdbId, audit, token),
-            () => client.DeleteMovieAsync(radarrId, CancellationToken.None));
+            () => client.DeleteMovieAsync(radarrId, CancellationToken.None),
+            SeerrClearFollowUp.For(seerr));
     }
 }
