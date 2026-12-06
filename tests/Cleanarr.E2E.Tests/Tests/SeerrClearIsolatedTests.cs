@@ -16,8 +16,9 @@ namespace Cleanarr.E2E.Tests.Tests;
 
 /// <summary>
 ///     Design 09 section 12.5: clearing a deleted movie's or whole series' Seerr record. The settings switches and their
-///     warnings, the extra confirmation sentence, the "Seerr record" line on <c>/deletions</c>, the <c>/status</c>
-///     permission line, and that a season deletion never clears. Each test starts its own freshly seeded host.
+///     warnings, the extra sentence on the single and bulk confirmations, the "Seerr record" line on <c>/deletions</c>,
+///     the <c>/status</c> permission line, and that a season deletion never clears. Each test starts its own freshly
+///     seeded host.
 /// </summary>
 [Collection(Collections.Isolated)]
 public sealed class SeerrClearIsolatedTests(IsolatedHostFixture fixture) : E2ETestBase
@@ -371,6 +372,155 @@ public sealed class SeerrClearIsolatedTests(IsolatedHostFixture fixture) : E2ETe
                 Assert.Equal([mediaId], seerr.MediaDeletes);
             });
 
+    /// <summary>
+    ///     The bulk movie confirmation: with the movie flag off it says nothing about Seerr, and dismissing it sends
+    ///     nothing. Once the flag is on it ends with the plural sentence, and the confirmed bulk deletion clears Silent
+    ///     Foundry's Seerr record with exactly one DELETE, shown as Cleared on its Bulk audit row.
+    /// </summary>
+    [Fact]
+    public Task MovieBulkDeletion_ConfirmationAnnouncesTheClearOnlyWhenClearingIsOn() =>
+        RunIsolatedWithHostAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.Ranking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
+                var seerr = Seerr(host);
+                var mediaId = MediaIdOf(seerr, SeerrMediaKind.Movie, SilentFoundryTmdbId);
+                var dialogs = new ConfirmDialogs(page);
+
+                var withoutClear = await dialogs.NextAsync(accept: false, () => DeleteMovieRecommendationsAsync(page));
+
+                Assert.Equal(DialogType.Confirm, withoutClear.Type);
+                Assert.Contains("ranks 1 through 1 (Silent Foundry (2020))", withoutClear.Message);
+                Assert.EndsWith("The movies will not be added to Radarr's import exclusion list.", withoutClear.Message);
+                Assert.DoesNotContain("Seerr", withoutClear.Message);
+                Assert.Empty(radarr.DeletedMovieIds);
+                Assert.Empty(seerr.MediaDeletes);
+
+                await session.GotoAsync(AppRoutes.RankingSettings);
+                var policyVersion = await EnableMovieClearAsync(page);
+
+                // A new policy version withholds recommendations, and so the bulk delete, until the next run.
+                await session.GotoAsync(AppRoutes.Ranking);
+                await RunRankingFromThePageAsync(page, host, "ranking-latest-run", policyVersion);
+
+                var withClear = await dialogs.NextAsync(accept: true, () => DeleteMovieRecommendationsAsync(page));
+
+                Assert.Contains("ranks 1 through 1 (Silent Foundry (2020))", withClear.Message);
+                Assert.EndsWith(
+                    "The movies will not be added to Radarr's import exclusion list. " +
+                    "Each movie's Seerr record will also be cleared.",
+                    withClear.Message);
+
+                await Expect(page.GetByTestId("ranking-snapshot-table"))
+                    .Not
+                    .ToContainTextAsync("Silent Foundry");
+
+                await session.GotoAsync(AppRoutes.DeletionHistory);
+                var history = page.GetByTestId("deletion-audit-table");
+
+                await Expect(Ui.CellsFor(history, "Action"))
+                    .ToHaveTextAsync(["Bulk"]);
+
+                await Expect(Ui.CellsFor(history, "Outcome"))
+                    .ToHaveTextAsync(["Deleted"]);
+
+                await Expect(history.GetByTestId("seerr-clear"))
+                    .ToHaveTextAsync("Seerr record: Cleared");
+
+                Assert.Equal([SilentFoundryTmdbId], radarr.DeletedMovieIds);
+                Assert.Equal([mediaId], seerr.MediaDeletes);
+            });
+
+    /// <summary>
+    ///     The bulk series confirmation, likewise: no Seerr sentence with the TV flag off and nothing sent on dismissal;
+    ///     with the flag on it ends with the plural sentence. Rank 1 is Moss Archive, which the scenario's conflicting
+    ///     Seerr request names by TMDb ID, so the confirmed bulk deletion runs the clear step and records it on its Bulk
+    ///     audit row as skipped, sending no Seerr DELETE.
+    /// </summary>
+    [Fact]
+    public Task TvBulkDeletion_ConfirmationAnnouncesTheClearOnlyWhenClearingIsOn() =>
+        RunIsolatedWithHostAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                var sonarr = Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());
+                var seerr = Seerr(host);
+                var dialogs = new ConfirmDialogs(page);
+
+                var withoutClear = await dialogs.NextAsync(accept: false, () => DeleteTvRecommendationsAsync(page));
+
+                Assert.Equal(DialogType.Confirm, withoutClear.Type);
+                Assert.Contains("ranks 1 through 1 (Moss Archive (2018))", withoutClear.Message);
+                Assert.EndsWith("The series will not be added to Sonarr's import-list exclusion list.",
+                    withoutClear.Message);
+                Assert.DoesNotContain("Seerr", withoutClear.Message);
+                Assert.Empty(sonarr.DeletedSeriesIds);
+                Assert.Empty(seerr.MediaDeletes);
+
+                await session.GotoAsync(AppRoutes.TvRankingSettings);
+
+                await page
+                    .GetByTestId("tv-clear-seerr-record")
+                    .CheckAsync();
+
+                var policyVersion = await SaveTvPolicyAsync(page);
+
+                // A new policy version withholds recommendations, and so the bulk delete, until the next run.
+                await session.GotoAsync(AppRoutes.TvRanking);
+                await RunRankingFromThePageAsync(page, host, "tv-ranking-latest-run", policyVersion);
+
+                var withClear = await dialogs.NextAsync(accept: true, () => DeleteTvRecommendationsAsync(page));
+
+                Assert.Contains("ranks 1 through 1 (Moss Archive (2018))", withClear.Message);
+                Assert.EndsWith(
+                    "The series will not be added to Sonarr's import-list exclusion list. " +
+                    "Each series' Seerr record will also be cleared.",
+                    withClear.Message);
+
+                await Expect(SeriesRow(page, MossArchiveSonarrId))
+                    .ToHaveCountAsync(0);
+
+                await session.GotoAsync(AppRoutes.DeletionHistory);
+                var history = page.GetByTestId("deletion-audit-table");
+
+                await Expect(Ui.CellsFor(history, "Action"))
+                    .ToHaveTextAsync(["Bulk"]);
+
+                await Expect(Ui.CellsFor(history, "Outcome"))
+                    .ToHaveTextAsync(["Deleted"]);
+
+                await Expect(history.GetByTestId("seerr-clear"))
+                    .ToHaveTextAsync("Seerr record: Skipped: the item's requests are on more than one record, or a " +
+                                     "request could belong to another series");
+
+                Assert.Equal([MossArchiveSonarrId], sonarr.DeletedSeriesIds);
+                Assert.Empty(seerr.MediaDeletes);
+            });
+
+    /// <summary>Opens the bulk movie confirmation for rank 1, the Populated scenario's only recommendation.</summary>
+    private static async Task DeleteMovieRecommendationsAsync(IPage page)
+    {
+        await Ui.FillFieldAsync(page.GetByLabel("Delete through rank"), "1");
+
+        await Ui
+            .Button(page, "Delete recommendations")
+            .ClickAsync();
+    }
+
+    /// <summary>
+    ///     Opens the bulk series confirmation at its default rank, 1. The season preview has a field with the same
+    ///     "Delete through rank" label, so the default is used rather than filling an ambiguous field.
+    /// </summary>
+    private static Task DeleteTvRecommendationsAsync(IPage page) =>
+        Ui
+            .Button(page, "Delete recommendations")
+            .ClickAsync();
+
     private static FakeSeerrClient Seerr(CleanarrE2EHost host) =>
         Assert.IsType<FakeSeerrClient>(host.Services.GetRequiredService<ISeerrClient>());
 
@@ -416,8 +566,8 @@ public sealed class SeerrClearIsolatedTests(IsolatedHostFixture fixture) : E2ETe
         return details;
     }
 
-    /// <summary>Turns the movie clear switch on from the open settings tab and saves a new policy version.</summary>
-    private static async Task EnableMovieClearAsync(IPage page)
+    /// <summary>Turns the movie clear switch on from the open settings tab and returns the new policy version.</summary>
+    private static async Task<int> EnableMovieClearAsync(IPage page)
     {
         var chip = page.GetByTestId("movie-policy-version");
         var version = await ReadVersionAsync(chip);
@@ -438,9 +588,12 @@ public sealed class SeerrClearIsolatedTests(IsolatedHostFixture fixture) : E2ETe
 
         await Expect(chip)
             .ToContainTextAsync($"Current version: v{version + 1}");
+
+        return version + 1;
     }
 
-    private static async Task SaveTvPolicyAsync(IPage page)
+    /// <summary>Saves the open TV settings tab and returns the new TV policy version.</summary>
+    private static async Task<int> SaveTvPolicyAsync(IPage page)
     {
         var chip = page.GetByTestId("tv-policy-version");
         var version = await ReadVersionAsync(chip);
@@ -451,6 +604,41 @@ public sealed class SeerrClearIsolatedTests(IsolatedHostFixture fixture) : E2ETe
 
         await Expect(chip)
             .ToContainTextAsync($"v{version + 1}");
+
+        return version + 1;
+    }
+
+    /// <summary>
+    ///     Advances the frozen clock past the policy save, so the run and the deletion's policy recheck both start after
+    ///     it, then clicks "Run ranking now" and waits for the completed run under <paramref name="policyVersion" />.
+    /// </summary>
+    private static async Task RunRankingFromThePageAsync(
+        IPage page,
+        CleanarrE2EHost host,
+        string latestRunTestId,
+        int policyVersion)
+    {
+        Assert
+            .IsType<ScenarioClock>(host.Services.GetRequiredService<Cleanarr.Domain.Time.IClock>())
+            .Advance(TimeSpan.FromMinutes(1));
+
+        var latestRun = page.GetByTestId(latestRunTestId);
+        var run = Ui.Button(page, "Run ranking now");
+
+        await Expect(run)
+            .ToBeEnabledAsync();
+
+        await run.ClickAsync();
+
+        // The seeded run used the previous policy version, so this version appears only for the new run.
+        await Expect(latestRun)
+            .ToContainTextAsync(new Regex($@"\bv{policyVersion}\b"));
+
+        await Expect(run)
+            .ToBeEnabledAsync();
+
+        await Expect(latestRun)
+            .ToContainTextAsync("Completed");
     }
 
     private static async Task<int> ReadVersionAsync(ILocator chip)
