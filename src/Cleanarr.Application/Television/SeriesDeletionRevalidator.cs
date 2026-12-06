@@ -16,8 +16,9 @@ internal interface ISeriesDeletionRevalidator
 
     /// <summary>
     ///     Runs the same revalidation for a season attempt of the series (design 06 section 11.1). Every series finding
-    ///     refuses, as for <see cref="RevalidateAsync" />, except those a season does not inherit
-    ///     (<see cref="SeasonInheritance" />), matched by raw series code. Returns what the season checks build on.
+    ///     refuses, as for <see cref="RevalidateAsync" />, except those a season does not inherit under the current
+    ///     policy (<see cref="SeasonInheritance.Inherits" />), matched by raw series code. Returns what the season checks
+    ///     build on.
     /// </summary>
     Task<SeriesRevalidation> RevalidateForSeasonAsync(
         int sonarrId,
@@ -68,7 +69,7 @@ internal sealed class SeriesDeletionRevalidator(
         int? tmdbId,
         DeletionAuditContext audit,
         CancellationToken cancellationToken) =>
-        RevalidateCoreAsync(sonarrId, tvdbId, tmdbId, audit, static _ => true, cancellationToken);
+        RevalidateCoreAsync(sonarrId, tvdbId, tmdbId, audit, static (_, _) => true, cancellationToken);
 
     /// <inheritdoc />
     public async Task<SeriesRevalidation> RevalidateForSeasonAsync(
@@ -85,21 +86,24 @@ internal sealed class SeriesDeletionRevalidator(
                 cancellationToken)
             .ConfigureAwait(false);
 
-    /// <summary>A season attempt refuses on every series finding except those a season does not inherit.</summary>
-    private static bool RefusesSeason(SeriesFinding finding) =>
-        !SeasonInheritance.ExcludedEligibilityCodes.Contains(finding.Code, StringComparer.Ordinal) &&
-        !SeasonInheritance.ExcludedProtectionCodes.Contains(finding.Code, StringComparer.Ordinal);
+    /// <summary>
+    ///     A season attempt refuses on every series finding a season inherits under <paramref name="policy" />, the
+    ///     policy this revalidation loaded, so the active-series mode (design 06 D14) is read once, with everything else.
+    /// </summary>
+    private static bool RefusesSeason(SeriesFinding finding, SeriesPolicy policy) =>
+        SeasonInheritance.Inherits(finding.Code, policy.Season);
 
     /// <summary>
     ///     The one body of series revalidation. Every series eligibility and protection finding for which
-    ///     <paramref name="refuses" /> is true is a refusal reason; so are a missing ranking and stale watch activity.
+    ///     <paramref name="refuses" /> is true under the loaded policy is a refusal reason; so are a missing ranking and
+    ///     stale watch activity.
     /// </summary>
     private async Task<SeriesRevalidation> RevalidateCoreAsync(
         int sonarrId,
         int? tvdbId,
         int? tmdbId,
         DeletionAuditContext audit,
-        Func<SeriesFinding, bool> refuses,
+        Func<SeriesFinding, SeriesPolicy, bool> refuses,
         CancellationToken cancellationToken)
     {
         if (tvdbId is not > 0 && tmdbId is not > 0)
@@ -208,7 +212,7 @@ internal sealed class SeriesDeletionRevalidator(
         SeriesPolicy policy,
         IReadOnlyList<SeriesProtectionRule> rules,
         RequestRead? requestRead,
-        Func<SeriesFinding, bool> refuses,
+        Func<SeriesFinding, SeriesPolicy, bool> refuses,
         CancellationToken cancellationToken)
     {
         if (ranked is null)
@@ -264,7 +268,7 @@ internal sealed class SeriesDeletionRevalidator(
         var vetoes = evaluation
             .EligibilityFindings
             .Concat(evaluation.ProtectionFindings)
-            .Where(refuses)
+            .Where(finding => refuses(finding, policy))
             .Select(finding => $"{finding.Code}: {finding.Message}")
             .ToList();
 

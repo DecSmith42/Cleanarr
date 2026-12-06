@@ -2,7 +2,7 @@
 
 Status: shipped through PR 6a. PRs 1-5 (section 15) are implemented: read-only season source data, preview-only
 season ranking, season protections with the season preview, the audit and Sonarr write foundation, and single-row
-season deletion. Of the optional PR 6 items, 6a (bulk season deletion through rank) and 6c (the targeted watch recheck, O5) are implemented; 6b is not. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 6,
+season deletion. All three optional PR 6 items are implemented: 6a (bulk season deletion through rank), 6b (active-series season candidates) and 6c (the targeted watch recheck, O5). This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 6,
 "Per-season and per-episode TV cleanup". It covers season-level candidates in full. Episode-level candidates are out of
 scope, and [section 14](#14-episode-level-candidates-what-would-trigger-them) says what evidence would justify them.
 
@@ -1387,7 +1387,31 @@ As shipped in PR 5 (where the code differs from the sections above):
   that could not be recorded also stops the loop, because its entry stays `Pending`. Every thrown attempt stopped
   before its write-ahead, so it does not stop the loop.
 - **6b. `SeasonCandidatesInActiveSeries`** (D14), with `season-latest` and `season-has-unaired`. Domain tests show that
-  explicit rules still veto in this mode.
+  explicit rules still veto in this mode. **Done.** As shipped:
+  - **Persistence.** PR 2 did not add the `SeasonCandidatesInActiveSeries` column that section 8.2 lists; this PR adds
+    it (`AddSeasonCandidatesInActiveSeries`, database default false), so a version stored before it reads off and is
+    never rewritten (X7). It is on `SeasonPolicy`, `TvSeasonPolicySettings` and the `/settings/tv` Season candidates
+    section ("Allow season candidates in continuing or recently aired series").
+  - **One exclusion statement.** `SeasonInheritance.ActiveSeriesExcludedProtectionCodes` holds the three D14 codes,
+    and `ExcludedProtectionCodesFor(policy)` and `Inherits(code, policy)` combine them with the every-mode lists.
+    `SeasonProtectionEvaluator`, the shared revalidator's season entry point (its refusal predicate now receives the
+    policy that revalidation loaded) and the season service's inherited-finding subtraction all use them, so ranking and
+    deletion apply the same exclusions under the same policy.
+  - **`season-latest`** (detail left open): the highest season number above 0 among **all** of the series' Sonarr
+    episodes, with or without a file, whatever the lifecycle and whether or not `ProtectContinuingSeries` is on. An
+    announced next season with no files therefore takes it, and the season before it is then covered only by the season
+    graces. A series with only specials has no latest season.
+  - **`season-has-unaired`**: any episode of the season with no air date or one after the evaluation time. It
+    duplicates the `season-airing-unknown` and `season-airing-future` eligibility findings as a protection, as section
+    6.2 asks.
+  - **Graces.** `season-airing-grace` and `season-addition-grace` are evaluated in every mode, as before. With the mode
+    on they can refuse a season delete on their own, so PR 5's note that they have no service test no longer holds; they
+    now have one each.
+  - **Deletion uses the current policy.** As for every other check, a season delete revalidates against the current TV
+    policy, not the ranked row's: turning the mode on lets a season the last ranking showed as protected by the
+    continuing veto be deleted before the next TV run, while a season the current policy protects (including by
+    `season-latest` or `season-has-unaired`) always refuses. The season preview is withheld after any policy change
+    until TV ranking runs again.
 - **6c. Targeted watch recheck** (O5). Done. `SeasonWatchRecheck` runs inside the season service's revalidation, after
   the race checks and before the queue and settings reads, and only when the ranked season watch is available, and reports its reason with the other
   season reasons. The show resolution rules moved out of `TvWatchAggregator` into `TvShowAncestry`, which both use;

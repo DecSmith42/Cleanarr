@@ -249,6 +249,7 @@ public sealed class TvSeasonPersistenceTests : IDisposable
 
         AssertJsonEqual(new TvSeasonPolicySettings(), policy.Season);
         Assert.False(policy.Season.EnableSeasonCandidates);
+        Assert.False(policy.Season.SeasonCandidatesInActiveSeries);
         Assert.All(policy.Season.RuleSettings, r => Assert.True(r.IsEnabled));
 
         Assert.Equal(SeasonRuleIds.All,
@@ -270,6 +271,7 @@ public sealed class TvSeasonPersistenceTests : IDisposable
             {
                 EnableSeasonCandidates = true,
                 ProtectSpecialsFromSeasonCleanup = false,
+                SeasonCandidatesInActiveSeries = true,
                 SeasonEpisodePlaysNormalizationCap = 3,
                 SeasonDistinctViewersNormalizationCap = 2,
                 SeasonStorageImpactNormalizationCapBytes = 1_000,
@@ -303,6 +305,7 @@ public sealed class TvSeasonPersistenceTests : IDisposable
 
         Assert.False(stored.ProtectSpecialsFromSeasonCleanup);
         Assert.True(stored.EnableSeasonCandidates);
+        Assert.True(stored.SeasonCandidatesInActiveSeries);
         Assert.Equal(6, await db.Set<TvSeasonRuleWeightEntity>().CountAsync(w => w.PolicyVersion == 2));
     }
 
@@ -350,6 +353,7 @@ public sealed class TvSeasonPersistenceTests : IDisposable
         Assert.Equal(1, policy.PolicyVersion);
         Assert.False(policy.Season.EnableSeasonCandidates);
         Assert.True(policy.Season.ProtectSpecialsFromSeasonCleanup);
+        Assert.False(policy.Season.SeasonCandidatesInActiveSeries);
         Assert.Equal(10, policy.Season.SeasonEpisodePlaysNormalizationCap);
         Assert.Equal(5, policy.Season.SeasonDistinctViewersNormalizationCap);
         Assert.Equal(20_000_000_000, policy.Season.SeasonStorageImpactNormalizationCapBytes);
@@ -363,6 +367,81 @@ public sealed class TvSeasonPersistenceTests : IDisposable
         {
             Assert.Equal(1, await db.Set<TvPolicyEntity>().CountAsync());
             Assert.False(await db.Set<TvSeasonRuleWeightEntity>().AnyAsync());
+        }
+    }
+
+    [Fact]
+    public async Task UpgradeFromSeasonDeletionSchema_ReadsActiveSeriesSeasonsOff_AndKeepsTheStoredSeasonSettings()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<CleanarrDbContext>().UseSqlite(connection)
+            .Options;
+
+        await using (var db = new CleanarrDbContext(options))
+        {
+            await db
+                .GetService<IMigrator>()
+                .MigrateAsync("20261202053339_AddSeasonDeletionAudit");
+
+            // Written with SQL, as the code before design 06 PR 6b stored it: season candidates on, specials unprotected.
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO TvPolicies (Version, CreatedUtc, ProtectContinuingSeries, LatestAiringGracePeriodTicks, " +
+                "RecentlyAddedGracePeriodTicks, WatchLookbackWindowTicks, DataFreshnessThresholdTicks, " +
+                "StorageMeasurementFreshnessThresholdTicks, FreeSpaceBufferBytes, " +
+                "MinimumVoteCountForRatingConfidence, EpisodePlaysNormalizationCap, DistinctViewersNormalizationCap, " +
+                "NoPlaysNormalizedValue, MaxTimeSinceLastWatchedForNormalizationTicks, " +
+                "MaxTimeSinceAddedForNormalizationTicks, StorageImpactNormalizationCapBytes, EnableSeasonCandidates, " +
+                "ProtectSpecialsFromSeasonCleanup, SeasonEpisodePlaysNormalizationCap, " +
+                "SeasonDistinctViewersNormalizationCap, SeasonStorageImpactNormalizationCapBytes) VALUES (1, {0}, 1, " +
+                "25920000000000, 25920000000000, 315360000000000, 6048000000000, 36000000000, 0, 100, 20, 5, 1, " +
+                "315360000000000, 630720000000000, 50000000000, 1, 0, 4, 3, 1000)",
+                SqliteText(Now));
+
+            for (var position = 0; position < SeriesRuleIds.All.Count; position++)
+                await db.Database.ExecuteSqlRawAsync(
+                    "INSERT INTO TvRuleWeights (PolicyVersion, RuleId, DisplayName, Position, Weight, IsEnabled) " +
+                    "VALUES (1, {0}, {1}, {2}, 1, 1)",
+                    SeriesRuleIds.All[position],
+                    $"Series rule {position}",
+                    position);
+
+            for (var position = 0; position < SeasonRuleIds.All.Count; position++)
+                await db.Database.ExecuteSqlRawAsync(
+                    "INSERT INTO TvSeasonRuleWeights (PolicyVersion, RuleId, DisplayName, Position, Weight, " +
+                    "IsEnabled) VALUES (1, {0}, {1}, {2}, 2, 1)",
+                    SeasonRuleIds.All[position],
+                    $"Season rule {position}",
+                    position);
+        }
+
+        await using (var db = new CleanarrDbContext(options))
+            await db.Database.MigrateAsync();
+
+        var policy = await new TvPolicyRepository(new TestFactory(() => new(options)), _clock).GetCurrentAsync();
+
+        Assert.Equal(1, policy.PolicyVersion);
+        Assert.False(policy.Season.SeasonCandidatesInActiveSeries);
+        Assert.True(policy.Season.EnableSeasonCandidates);
+        Assert.False(policy.Season.ProtectSpecialsFromSeasonCleanup);
+        Assert.Equal(4, policy.Season.SeasonEpisodePlaysNormalizationCap);
+        Assert.Equal(3, policy.Season.SeasonDistinctViewersNormalizationCap);
+        Assert.Equal(1_000, policy.Season.SeasonStorageImpactNormalizationCapBytes);
+        Assert.All(policy.Season.RuleSettings, r => Assert.True(r.IsEnabled && r.Weight == 2));
+
+        var domain = TvMapping.ToDomain(policy);
+        domain.Validate();
+        Assert.False(domain.Season.SeasonCandidatesInActiveSeries);
+
+        await using (var db = new CleanarrDbContext(options))
+        {
+            var stored = await db
+                .Set<TvPolicyEntity>()
+                .SingleAsync();
+
+            Assert.Equal(1, stored.Version);
+            Assert.False(stored.SeasonCandidatesInActiveSeries);
         }
     }
 
