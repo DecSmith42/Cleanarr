@@ -71,4 +71,30 @@ public sealed class RadarrMovieManagementService(
             () => client.DeleteMovieAsync(radarrId, cancellationToken),
             cancellationToken);
     }
+
+    /// <summary>
+    ///     The automated entry point (design 08 PR 4). Only the automation runner can call it, because only it can create
+    ///     a lease. It runs the same revalidator as <see cref="DeleteMovieAsync" />, with the lease in the gate slot, and
+    ///     sends the DELETE with no cancellation token. It returns what the auditor did rather than throwing.
+    /// </summary>
+    internal Task<AutomatedAttemptResult> DeleteMovieAutomatedAsync(int radarrId, int tmdbId, AutomationRunLease lease)
+    {
+        ArgumentNullException.ThrowIfNull(lease);
+
+        if (radarrId <= 0)
+            throw new ArgumentOutOfRangeException(nameof(radarrId), radarrId, "Radarr movie ID must be positive.");
+
+        if (tmdbId <= 0)
+            throw new ArgumentOutOfRangeException(nameof(tmdbId), tmdbId, "TMDb movie ID must be positive.");
+
+        var audit = new DeletionAuditContext(DeletionMediaKind.Movie, radarrId, lease.RunId, lease.AutomationPolicyVersion)
+        {
+            TmdbId = tmdbId,
+        };
+
+        return auditor.ExecuteAutomatedAsync(audit,
+            lease,
+            token => _revalidator.RevalidateAsync(radarrId, tmdbId, audit, token),
+            () => client.DeleteMovieAsync(radarrId, CancellationToken.None));
+    }
 }

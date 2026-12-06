@@ -5,10 +5,11 @@ combines Radarr and Sonarr inventory, Tautulli viewing activity, and TMDb metada
 preview-only storage recommendations. Movies and TV have independent policies, protections, and ranking histories.
 
 > [!IMPORTANT]
-> Cleanarr is in early development. Recommendations remain previews and are never executed automatically: automated
-> cleanup runs only as a dry run, which records what it would delete and sends nothing. The ranking
-> pages offer explicit, confirmed Radarr and Sonarr actions that delete selected movie or whole-series records and
-> their media files, or one season's files at a time. Per-episode deletion is not supported.
+> Cleanarr is in early development. Recommendations are previews. Automated cleanup deletes nothing unless both a
+> library's automation policy is in Execute mode and the host configuration sets `Automation:AllowExecution=true`;
+> otherwise it runs only as a dry run, which records what it would delete and sends nothing. The ranking pages offer
+> explicit, confirmed Radarr and Sonarr actions that delete selected movie or whole-series records and their media
+> files, or one season's files at a time. Per-episode deletion is not supported.
 
 > [!WARNING]
 > Cleanarr requires a single-admin login, and it still must not be exposed to the internet. It can delete media, and on
@@ -52,8 +53,10 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 - Preview TV storage recommendations against a separately configured storage volume.
 - Optionally spread the libraries over several storage volumes: each movie and series is assigned to a volume at
   ranking time, each volume gets its own preview, and the storage page shows every volume with both libraries' previews.
-- Automated cleanup dry-run: on a schedule, records what would be deleted within configured limits; nothing is
-  deleted. Each library has its own versioned automation policy, Off by default.
+- Automated cleanup on a schedule, within hard limits per run: as a dry run, which records what would be deleted and
+  deletes nothing, or, once you enable execution, deleting recommended movies and whole series through the same checks
+  as a confirmed deletion. Each library has its own versioned automation policy, Off by default; execution also needs
+  a master switch in the host configuration, off by default.
 
 ## Pages
 
@@ -66,9 +69,9 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 | `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, whole-series or season preview recommendations, confirmed Sonarr deletion, and season rows with Protect season and a confirmed season delete action |
 | `/storage` | Read-only storage overview: each library's free space and preview, or, with several volumes, every volume with its movie and TV previews and their combined projection on the same volume |
 | `/deletions` | Audit trail of the most recent movie, series and season deletion attempts, and a Needs review section for attempts whose outcome is unknown |
-| `/automation` | Automation status per library, Pause all automation / Resume, Run dry-run now, and run history |
-| `/automation/runs/{id}` | One automation run: what it was pinned to, why it stopped, and what each item would have done |
-| `/settings` | Settings, one tab per policy. Each tab has its own route, so a link or a reload opens the same tab: `/settings/movies` (movie scoring weights, grace periods, storage policy, and protection rules; `/settings` opens this tab), `/settings/tv` (independent TV scoring policy, normalization caps, season candidates, and protection rules), and `/settings/automation/movies` and `/settings/automation/tv` (each library's automation policy: mode, Off or Dry run, limits, target, and version history) |
+| `/automation` | Automation status and blockers per library, Pause all automation / Resume, Run dry-run now, Acknowledge for runs that stopped execution, and run history |
+| `/automation/runs/{id}` | One automation run: what it was pinned to, why it stopped, and what each item did or would have done; a dry run can be acknowledged here |
+| `/settings` | Settings, one tab per policy. Each tab has its own route, so a link or a reload opens the same tab: `/settings/movies` (movie scoring weights, grace periods, storage policy, and protection rules; `/settings` opens this tab), `/settings/tv` (independent TV scoring policy, normalization caps, season candidates, and protection rules), and `/settings/automation/movies` and `/settings/automation/tv` (each library's automation policy: mode, Off, Dry run or Execute, limits, target, and version history) |
 | `/login` | Single-admin sign-in; the only page, with the error page, that opens without a session |
 
 Existing `/ranking` links remain an alias for the movie ranking page. The old settings routes redirect to their tab:
@@ -153,39 +156,75 @@ more conservative stable-ID correlation described above.
   again. `/ranking/movies` says how many it left out, and their rows say why. Attempts that were refused or sent nothing are not
   counted. If the deletion audit trail cannot be read, the movie preview is withheld.
 
-### Automated cleanup (dry run only)
+### Automated cleanup
 
-Automation never deletes anything in this version. A dry run walks the library's current preview recommendations in
-order, revalidates each one exactly as a confirmed deletion would, and records whether it would be deleted, refused (with
-the reasons) or no longer match the ranked item. No request is sent to Radarr or Sonarr, no deletion audit entry is
-written, and a dry run never delays a manual delete.
+Automation works on each library's current preview recommendations, in their order, within hard limits per run. It
+runs as a dry run unless you enable execution for that library and in the host configuration.
 
 - **Policy:** each library has its own versioned policy on `/settings/automation/movies` and `/settings/automation/tv`:
-  the mode (**Off**, the default, or **Dry run**), the most items and bytes per run (counted from the ranking's expected
-  sizes), the free-space target, and the minimum gap between scheduled runs (6 hours to 30 days, 24 hours by default).
-  The target must be no larger than the ranking policy's free-space buffer. Saving approves the policy against the
-  current ranking policy; if scoring changes later, dry runs still run and show a warning until you save again.
-- **When it runs:** a scheduled dry run follows a clean scheduled ranking of the same library (movies, then TV), at most
+  the mode (**Off**, the default, **Dry run** or **Execute**), the most items and bytes per run (counted from the
+  ranking's expected sizes), the free-space target, and the minimum gap between scheduled runs (6 hours to 30 days, 24
+  hours by default). The target must be no larger than the ranking policy's free-space buffer. Saving approves the
+  policy against the current ranking policy; if scoring changes later, dry runs still run and show a warning, and
+  execution is skipped, until you save again.
+- **When it runs:** a scheduled run follows a clean scheduled ranking of the same library (movies, then TV), at most
   once per minimum gap. Clean means the ranking completed in that cycle with no source failure that a rule or
-  recommendation depended on. **Run dry-run now** on `/automation` runs one at once, whatever the mode, against the
-  latest completed clean ranking within the data-freshness threshold.
+  recommendation depended on. **Run dry-run now** on `/automation` runs a dry run at once, whatever the mode, against the
+  latest completed clean ranking within the data-freshness threshold. There is no "execute now": only a scheduled run
+  executes.
 - **What it plans:** only a prefix of the preview, in its order, stopping at the item limit, before the first item that
   would exceed the byte limit, and once the projected free space reaches the target. It never skips ahead to a smaller
   item, so an item that is refused every time stays first; `/automation` says when that happens. An item whose stable
-  identity was deleted before is never planned again. Free space figures on dry runs are projected, never measured.
-- **When it is skipped:** every skip is recorded with its reason: automation paused, volume mode configured, ranking
-  not clean, storage measurement missing, stale, future-dated, invalid or disagreeing with the preview's by more than
-  1 GiB, no target or byte limit, target above the buffer or already met, recommendations withheld, or nothing to plan.
-- **Pause all automation** on `/automation` stops a run in progress at once and keeps automation paused across
-  restarts until you resume it. Saving a policy also stops that library's run in progress.
+  identity was deleted before (by any route, or confirmed deleted in a review) is never planned or deleted again.
+- **Dry run:** each planned item is revalidated exactly as a confirmed deletion would be, and the run records whether it
+  would be deleted, refused (with the reasons) or no longer match the ranked item. No request is sent to Radarr or
+  Sonarr, no deletion audit entry is written, and a dry run never delays a manual delete. Its free space figures are
+  projected, never measured.
+- **Execute:** needs the library's policy in **Execute** mode and `Automation:AllowExecution=true` in the host
+  configuration (see [Configure](#configure)); without the switch, Execute cannot be saved and an Execute policy's
+  scheduled runs are skipped. Saving Execute also needs a dry run of that library from the last 7 days, acknowledged on
+  its run page, that went through its whole plan under the current ranking policy with the same item limit, byte limit
+  and target, and asks you to confirm. Each planned item then goes
+  through the same revalidation and audit as a confirmed deletion, and is deleted with its files and without adding an
+  import exclusion. Its audit entry on `/deletions` shows "Automated" with its run and automation policy version. A delete of
+  an item someone else is already deleting waits up to 30 seconds and is then skipped as busy. Free space is measured just before each
+  deletion and again after it (at once, then 20 and 60 seconds later) until at least half the expected bytes appear; a
+  pause does not cut those readings short. The run stops when the target is reached.
+- **What stops an execute run:** the target reached; the item or byte limit; three refusals in a row; Radarr or Sonarr
+  unreachable during revalidation; a measurement that fails after a deletion; or a pause, a policy save, a new ranking or
+  host shutdown. These end only that run. Some stops **latch** the library, so no further execute run starts until you
+  press **Acknowledge** on `/automation`: free space that did not increase after a deletion, a DELETE request that
+  failed or timed out after it was sent, an audit entry that could not be saved before a DELETE, and a run that failed
+  unexpectedly or was cut off by a restart. Execution is also skipped while any deletion attempt of that library needs
+  review on `/deletions`.
+- **When a run is skipped:** every skip is recorded with its reason: automation paused, volume mode configured,
+  execution disabled by the master switch, an unacknowledged latched run, an attempt that needs review, ranking not
+  clean, ranking policy not approved (execute only), storage measurement missing, stale, future-dated, invalid or
+  disagreeing with the preview's by more than 1 GiB, no target or byte limit, target above the buffer or already met,
+  recommendations withheld, or nothing to plan.
+- **Pause all automation** on `/automation` stops a run in progress and keeps automation paused across restarts until
+  you resume it. Saving a policy also stops that library's run in progress. A DELETE already sent is never cancelled,
+  so after Pause at most one more deletion can complete: the one whose request had already been approved to send.
 - Automation runs only in single-path storage mode (`Storage:Path`, `Storage:TvPath`). With volumes configured, only
-  Off can be saved and every run is skipped; per-volume automation is not implemented.
-- Automated execution is not implemented.
+  Off can be saved and every run is skipped; per-volume automation is not implemented. Seasons are never automated.
+
+Before enabling execution:
+
+- Point `Storage:Path` and `Storage:TvPath` at the mounted media volume itself, or re-measurement cannot see the space
+  a deletion frees and the first deletion latches the library.
+- A Radarr or Sonarr recycle bin on the same volume, or files hardlinked elsewhere (for example still seeding in a
+  download client), free no space when deleted. The run then stops after one deletion and latches.
+- Deletions add no import exclusion, so a list can add a deleted item back. Automation never deletes the same item
+  twice; only a confirmed manual delete can.
+- Run one Cleanarr instance per database. The scheduler lock and the per-item deletion lock work within one process.
+- **Upgrade note:** once automated deletions are recorded, do not downgrade to a version before automated execution:
+  older versions cannot read the "Automated" audit entries.
 
 ### TV ranking
 
 TV ranking uses audience rating, episode plays, distinct viewers, watch recency, time since added, and bounded storage
-impact. It does not invent a critic rating. Episode plays count individual history plays; distinct viewers are
+impact. It has no critic-rating rule, by design: no source the project uses gives critic scores for whole series, and
+it does not invent one. Episode plays count individual history plays; distinct viewers are
 deduplicated across the whole series. "No plays in lookback" does not mean the show has never been watched.
 
 Each series is one candidate, even if it contains multiple seasons or incomplete downloads. Multi-episode files count
@@ -487,6 +526,7 @@ The application reads these configuration sections:
 | `Auth`, `AllowedHosts` | Admin login and allowed host names; see [First run](#first-run-set-up-the-admin-login) |
 | `ConnectionStrings:Cleanarr` | SQLite connection string; defaults to `Data Source=cleanarr.db` |
 | `Telemetry:Enabled` | Optional OpenTelemetry export switch; export is also enabled when an OTLP endpoint is configured |
+| `Automation:AllowExecution` | Master switch for automated deletion; `false` (the default) or `true`. Read once at startup, so a change needs a restart; any other value stops startup. See [Automated cleanup](#automated-cleanup) |
 
 Seerr is optional. Once either `Seerr:BaseUrl` or `Seerr:ApiKey` is set, both are required and startup fails until
 they are valid. The key needs the Admin, Manage Requests, or View Requests permission, or the status card reports that
@@ -929,8 +969,8 @@ pixel-perfect baselines; never commit them.
 
 Cleanarr is not ready to manage a production library automatically. Movie and whole-series TV ranking, preview
 recommendations, explicitly confirmed deletion through Radarr or Sonarr, an audit trail of deletion attempts, and
-automated cleanup as a dry run only are implemented. Seasons can be ranked, previewed, protected, and deleted one at a
-time. Per-episode ranking, bulk season deletion, per-episode deletion, Sonarr import-list protection, automated cleanup execution,
+automated cleanup (a dry run, or deletion behind a per-library policy and a configuration master switch) are implemented. Seasons can be ranked, previewed, protected, and deleted one at a
+time. Per-episode ranking, bulk season deletion, per-episode deletion, Sonarr import-list protection, automated cleanup of seasons or across several volumes,
 a Seerr requester watch signal, and clearing Seerr records after a deletion remain unimplemented. Access control is a single admin login by design; additional users,
 roles, or viewer accounts are not planned.
 

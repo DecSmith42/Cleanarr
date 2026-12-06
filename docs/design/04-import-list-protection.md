@@ -730,7 +730,7 @@ lands (README X8):
   and add "Sonarr import-list protection uses the tags Sonarr applies to list series; Cleanarr never reads list
   contents." after it. Design 03 edits the same sentence; remove only this phrase.
 - `AGENTS.md:334`: the sentence "TV critic scoring and automatic import-list protection are not implemented." is shared
-  with design 05. Whichever of this PR 3 and 05's documentation PR lands second rewrites it, so neither gives a final
+  with design 05 (historical: item 5 was closed on 2026-12-05, and its closing PR rewrote this sentence). Whichever of this PR 3 and 05's documentation PR lands second rewrites it, so neither gives a final
   replacement that the other would contradict:
   - if this PR lands first, remove only the import-list claim, so that the sentence still says TV critic scoring is
     not implemented, and design 05 later rewrites it;

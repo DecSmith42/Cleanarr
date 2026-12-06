@@ -1,19 +1,30 @@
 namespace Cleanarr.Application.Automation;
 
 /// <summary>
-///     Default <see cref="IAutomationSettingsService" />. It validates D3 (no Execute in this version), D15 (the target
-///     is no larger than the ranking free-space buffer) and D22 (only Off in volume mode), and approves every saved
-///     version against the current ranking policy, which is how an admin re-approves after a scoring change.
+///     Default <see cref="IAutomationSettingsService" />. It validates D4 (Execute needs the master switch), O3 (and an
+///     acknowledged dry-run with the same limits and target from the last 7 days), D15 (the target is no larger than
+///     the ranking free-space buffer) and D22 (only Off in volume mode), and approves every saved version against the
+///     current ranking policy, which is how an admin re-approves after a scoring change.
 /// </summary>
 internal sealed class AutomationSettingsService(
     IEnumerable<IAutomationLibrarySource> sources,
     IAutomationControlStore control,
+    IAutomationRunStore runs,
     IAutomationRunControl runControl,
+    IAutomationMasterSwitch masterSwitch,
     IVolumeModeIndicator volumeMode,
     IClock clock
 ) : IAutomationSettingsService
 {
     private const int HistoryLimit = 50;
+
+    /// <summary>
+    ///     How recent an acknowledged dry-run must be for Execute to be saved with its limits (design 08 O3).
+    /// </summary>
+    internal static readonly TimeSpan AcknowledgedDryRunWindow = TimeSpan.FromDays(7);
+
+    /// <summary>How many recent dry-runs of a library are searched for an acknowledged one.</summary>
+    private const int DryRunSearchLimit = 50;
 
     private readonly IReadOnlyDictionary<AutomationLibrary, IAutomationLibrarySource> _sources =
         sources.ToDictionary(source => source.Library);
@@ -36,6 +47,9 @@ internal sealed class AutomationSettingsService(
             .GetRankingPolicyAsync(cancellationToken)
             .ConfigureAwait(false);
 
+        var acknowledged = await GetAcknowledgedDryRunsAsync(library, ranking.Version, cancellationToken)
+            .ConfigureAwait(false);
+
         return new()
         {
             Library = library,
@@ -46,7 +60,13 @@ internal sealed class AutomationSettingsService(
             VolumeModeConfigured = volumeMode.IsVolumeModeConfigured,
             AvailableModes = volumeMode.IsVolumeModeConfigured
                 ? [AutomationMode.Off]
-                : [AutomationMode.Off, AutomationMode.DryRun],
+                : [AutomationMode.Off, AutomationMode.DryRun, AutomationMode.Execute],
+            AllowExecution = masterSwitch.AllowExecution,
+            ExecuteBlockedReason = ExecuteBlockedReason(acknowledged, current.Limits, current.TargetFreeBytes),
+            AcknowledgedDryRuns = acknowledged,
+            AcknowledgedDryRun = acknowledged.FirstOrDefault(run =>
+                                     AutomationAcknowledgement.Matches(run, current.Limits, current.TargetFreeBytes)) ??
+                                 acknowledged.FirstOrDefault(),
         };
     }
 
@@ -60,9 +80,6 @@ internal sealed class AutomationSettingsService(
 
         var source = Source(library);
 
-        if (input.Mode == AutomationMode.Execute)
-            throw new AutomationSettingsException(AutomationText.ExecuteUnavailableReason);
-
         if (!Enum.IsDefined(input.Mode))
             throw new AutomationSettingsException("Unknown automation mode.");
 
@@ -72,6 +89,15 @@ internal sealed class AutomationSettingsService(
         var ranking = await source
             .GetRankingPolicyAsync(cancellationToken)
             .ConfigureAwait(false);
+
+        if (input.Mode == AutomationMode.Execute)
+        {
+            var acknowledged = await GetAcknowledgedDryRunsAsync(library, ranking.Version, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (ExecuteBlockedReason(acknowledged, input.Limits, input.TargetFreeBytes) is { } blocked)
+                throw new AutomationSettingsException(blocked);
+        }
 
         // Turning a library Off is always allowed, even when the ranking buffer has shrunk below the saved target.
         if (input.Mode != AutomationMode.Off &&
@@ -111,16 +137,125 @@ internal sealed class AutomationSettingsService(
 
     public async Task SetPausedAsync(bool paused, CancellationToken cancellationToken = default)
     {
-        // Pausing writes first, then stops the run, so the persisted pause is what the run's check finds.
-        await control
-            .SetPausedAsync(paused, clock.UtcNow, paused ? CancellationToken.None : cancellationToken)
-            .ConfigureAwait(false);
-
-        if (paused)
-            runControl.RequestStop(null, AutomationStopReason.KillSwitch);
+        try
+        {
+            // Pausing writes first, then stops the run, so the persisted pause is what the run's check finds.
+            await control
+                .SetPausedAsync(paused, clock.UtcNow, paused ? CancellationToken.None : cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            // A pause stops the run in progress even when its write failed: stopping must never depend on the store.
+            if (paused)
+                runControl.RequestStop(null, AutomationStopReason.KillSwitch);
+        }
 
         // Open pages in other circuits show or clear their pause warning now, not at their next navigation.
         runControl.NotifyStateChanged();
+    }
+
+    public async Task AcknowledgeRunAsync(Guid runId, CancellationToken cancellationToken = default)
+    {
+        // The run in progress is not latched; it has not ended.
+        if (runControl.ActiveRunId == runId)
+            throw new AutomationSettingsException("The run is still in progress.");
+
+        var detail = await runs
+            .GetAsync(runId, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (detail?.Run is not { } run)
+            throw new AutomationSettingsException("The automation run does not exist.");
+
+        // Again after the read. A run registers before its Running row exists, so a Running row read here whose run
+        // is not registered belongs to no run in progress.
+        if (runControl.ActiveRunId == runId)
+            throw new AutomationSettingsException("The run is still in progress.");
+
+        if (run.AcknowledgedUtc is not null)
+            throw new AutomationSettingsException("The automation run has already been acknowledged.");
+
+        if (!NeedsAcknowledgement(run))
+            throw new AutomationSettingsException("The automation run needs no acknowledgement.");
+
+        try
+        {
+            await runs
+                .AcknowledgeAsync(runId, clock.UtcNow, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (AutomationRunStoreException ex)
+        {
+            // The store's messages are fixed text.
+            throw new AutomationSettingsException(ex.Message);
+        }
+
+        runControl.NotifyStateChanged();
+    }
+
+    /// <summary>
+    ///     A run an admin may acknowledge: an execute run that latches its library (design 08 D17), or a dry-run that
+    ///     ran its plan, whose acknowledgement records that the admin reviewed it (O3).
+    /// </summary>
+    internal static bool NeedsAcknowledgement(AutomationRunRecord run) =>
+        run.Mode switch
+        {
+            AutomationMode.Execute => run.Status is AutomationRunStatus.Interrupted or AutomationRunStatus.Failed
+                                          or AutomationRunStatus.Running ||
+                                      (run.Status == AutomationRunStatus.Stopped &&
+                                       run.StopReason is { } reason &&
+                                       AutomationStopRules.Latches(reason)),
+            AutomationMode.DryRun => AutomationAcknowledgement.EvaluatedItsWholePlan(run),
+            _ => false,
+        };
+
+    /// <summary>
+    ///     Why Execute cannot be saved with <paramref name="limits" /> and <paramref name="target" />: the master
+    ///     switch first, then an acknowledged dry-run (design 08 O3) that matches the limits a run copies (the item
+    ///     limit, the byte limit and the target). Any qualifying dry-run in the window may match, not only the newest.
+    /// </summary>
+    private string? ExecuteBlockedReason(
+        IReadOnlyList<AutomationRunRecord> acknowledged,
+        AutomationLimits limits,
+        long? target)
+    {
+        if (volumeMode.IsVolumeModeConfigured)
+            return AutomationText.VolumeModeReason;
+
+        if (!masterSwitch.AllowExecution)
+            return AutomationText.MasterSwitchOffReason;
+
+        return acknowledged.Any(run => AutomationAcknowledgement.Matches(run, limits, target))
+            ? null
+            : AutomationText.ExecuteNeedsAcknowledgedDryRunReason;
+    }
+
+    /// <summary>
+    ///     The acknowledged dry-runs of the library from the last 7 days that evaluated every planned item (each ended
+    ///     at its projected target, its plan's end or a limit, so nothing was left not attempted) under the current
+    ///     ranking policy, newest first. A dry-run under an older ranking policy does not show what the current scoring
+    ///     would delete.
+    /// </summary>
+    private async Task<IReadOnlyList<AutomationRunRecord>> GetAcknowledgedDryRunsAsync(
+        AutomationLibrary library,
+        int rankingPolicyVersion,
+        CancellationToken cancellationToken)
+    {
+        var now = clock.UtcNow;
+
+        var recent = await runs
+            .GetRecentAsync(DryRunSearchLimit, library, false, cancellationToken)
+            .ConfigureAwait(false);
+
+        return
+        [
+            .. recent.Where(run => AutomationAcknowledgement.EvaluatedItsWholePlan(run) &&
+                                   run.RankingPolicyVersion == rankingPolicyVersion &&
+                                   run.AcknowledgedUtc is not null &&
+                                   run.StartedUtc <= now &&
+                                   now - run.StartedUtc <= AcknowledgedDryRunWindow),
+        ];
     }
 
     private IAutomationLibrarySource Source(AutomationLibrary library) =>
@@ -136,6 +271,7 @@ internal sealed class AutomationQueryService(
     IAutomationControlStore control,
     IAutomationRunControl runControl,
     IDeletionReviewService reviews,
+    IAutomationMasterSwitch masterSwitch,
     IVolumeModeIndicator volumeMode,
     ILogger<AutomationQueryService> logger
 ) : IAutomationQueryService
@@ -168,6 +304,7 @@ internal sealed class AutomationQueryService(
         {
             Control = state,
             VolumeModeConfigured = volumeMode.IsVolumeModeConfigured,
+            AllowExecution = masterSwitch.AllowExecution,
             ActiveLibrary = runControl.ActiveLibrary,
             Libraries = libraries,
             RecentRuns = recent,
@@ -198,6 +335,8 @@ internal sealed class AutomationQueryService(
         {
             Paused = state.Paused,
             Mode = policy.Mode,
+            Policy = policy,
+            AllowExecution = masterSwitch.AllowExecution,
             ActiveLibrary = runControl.ActiveLibrary,
             LastDryRunId = lastDryRun?.Id,
         };
@@ -219,8 +358,9 @@ internal sealed class AutomationQueryService(
 
         if (policy.Mode != AutomationMode.Off)
         {
+            // The cool-down is per effective mode: a scheduled run of an Execute policy is an execute run.
             var lastStart = await runs
-                .GetLastStartAsync(source.Library, AutomationMode.DryRun, cancellationToken)
+                .GetLastStartAsync(source.Library, policy.Mode, cancellationToken)
                 .ConfigureAwait(false);
 
             nextEligible = lastStart + policy.Limits.MinimumGapBetweenRuns;
@@ -253,6 +393,31 @@ internal sealed class AutomationQueryService(
             unresolved = null;
         }
 
+        IReadOnlyList<AutomationRunRecord>? latched;
+
+        try
+        {
+            // Read outside the scheduler lock, so the run in progress, which is Running, is dropped. It is read after
+            // the query: a run registers before its Running row exists, so its row is never seen unregistered.
+            var blocking = await runs
+                .GetUnacknowledgedBlockingRunsAsync(source.Library, cancellationToken)
+                .ConfigureAwait(false);
+
+            var active = runControl.ActiveRunId;
+
+            latched = [.. blocking.Where(run => run.Id != active)];
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Could not read latched automation runs ({ExceptionType}).", ex.GetType().Name);
+
+            latched = null;
+        }
+
         // Read per library, so skipped runs and the other library never push these out of a bounded history.
         var lastRun = (await runs
                 .GetRecentAsync(1, source.Library, true, cancellationToken)
@@ -277,6 +442,7 @@ internal sealed class AutomationQueryService(
             UnresolvedAttempts = unresolved,
             FirstCandidateRefusedRuns = stalledRuns,
             FirstCandidateRefusalReasons = stallReasons,
+            LatchedRuns = latched,
         };
     }
 
@@ -319,7 +485,6 @@ internal sealed class AutomationQueryService(
         return (count, reasons);
     }
 
-    // Every run is a dry run in this version; the mode filter keeps the meaning once execute runs exist.
     private async Task<AutomationRunRecord?> GetLastDryRunAsync(
         AutomationLibrary library,
         CancellationToken cancellationToken) =>
