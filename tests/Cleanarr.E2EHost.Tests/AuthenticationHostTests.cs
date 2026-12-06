@@ -574,8 +574,8 @@ public sealed partial class AuthenticationHostTests
         (string Path, string Expected)[] cases =
         [
             ("/login", "/"),
-            ("/login?returnUrl=%2Fradarr", "/radarr"),
-            ("/LOGIN/?returnUrl=%2Fradarr", "/radarr"),
+            ("/login?returnUrl=%2Fdeletions", "/deletions"),
+            ("/LOGIN/?returnUrl=%2Fdeletions", "/deletions"),
         ];
 
         foreach (var (path, expected) in cases)
@@ -598,9 +598,9 @@ public sealed partial class AuthenticationHostTests
         await using var host = await StartHostAsync();
         using var client = new TestClient(host);
 
-        // "/radarr?q=café 🎬", with the query value decoded as the form and query readers decode it.
-        const string returnUrl = "/radarr?q=café \U0001F3AC";
-        const string expected = "/radarr?q=caf%C3%A9%20%F0%9F%8E%AC";
+        // "/deletions?q=café 🎬", with the query value decoded as the form and query readers decode it.
+        const string returnUrl = "/deletions?q=café \U0001F3AC";
+        const string expected = "/deletions?q=caf%C3%A9%20%F0%9F%8E%AC";
 
         using var login = await client.PostLoginAsync(host.AdminUsername, host.AdminPassword, returnUrl);
 

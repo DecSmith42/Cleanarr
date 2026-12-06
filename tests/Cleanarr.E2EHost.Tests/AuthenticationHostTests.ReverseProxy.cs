@@ -77,10 +77,10 @@ public sealed partial class AuthenticationHostTests
         using var client = await TestClient.SignedInAsync(host, forwardedHttps: true);
 
         using var root = await client.Http.GetAsync("/login");
-        using var radarr = await client.Http.GetAsync("/login?returnUrl=%2Fradarr");
+        using var deletions = await client.Http.GetAsync("/login?returnUrl=%2Fdeletions");
 
         Assert.Equal("/", Location(root));
-        Assert.Equal("/radarr", Location(radarr));
+        Assert.Equal("/deletions", Location(deletions));
     }
 
     [Theory]
