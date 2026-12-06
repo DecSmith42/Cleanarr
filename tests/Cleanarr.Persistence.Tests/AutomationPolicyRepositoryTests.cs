@@ -209,6 +209,63 @@ public sealed class AutomationPolicyRepositoryTests : IDisposable
         Assert.Equal(3, await db.Set<AutomationControlEventEntity>().CountAsync());
     }
 
+    [Fact]
+    public async Task GetEventsSinceAsync_ReturnsNothingWithNoEvents() =>
+        Assert.Empty(await Control.GetEventsSinceAsync(Now));
+
+    [Fact]
+    public async Task GetEventsSinceAsync_ReturnsEventsAtOrAfterTheTimeWithThePreviousStateAcrossTheBoundary()
+    {
+        await Control.SetPausedAsync(true, Now.AddHours(-2));
+        await Control.SetPausedAsync(false, Now.AddHours(-1));
+        await Control.SetPausedAsync(true, Now);
+        await Control.SetPausedAsync(true, Now.AddMinutes(1));
+
+        var events = await Control.GetEventsSinceAsync(Now);
+
+        Assert.Equal([(true, Now, (bool?)false), (true, Now.AddMinutes(1), true)],
+            events.Select(e => (e.Paused, e.ChangedUtc, e.PreviousPaused)));
+
+        Assert.True(events[0].IsChange);
+        Assert.False(events[1].IsChange);
+        Assert.True(events[0].Sequence < events[1].Sequence);
+
+        // From before the first event ever, the first has no predecessor.
+        var all = await Control.GetEventsSinceAsync(Now.AddHours(-3));
+
+        Assert.Equal([null, true, false, true], all.Select(e => e.PreviousPaused));
+        Assert.Empty(await Control.GetEventsSinceAsync(Now.AddMinutes(2)));
+    }
+
+    [Theory]
+    [InlineData(150, 120)]
+    [InlineData(150, 0)]
+    [InlineData(101, 1)]
+    [InlineData(100, 0)]
+    [InlineData(201, 1)]
+    public async Task GetEventsSinceAsync_PagesThroughMoreThanOnePage(int count, int firstInWindow)
+    {
+        for (var i = 0; i < count; i++)
+            await Control.SetPausedAsync(i % 3 != 0, Now.AddMinutes(i));
+
+        var events = await Control.GetEventsSinceAsync(Now.AddMinutes(firstInWindow));
+
+        Assert.Equal(count - firstInWindow, events.Count);
+
+        for (var index = 0; index < events.Count; index++)
+        {
+            var i = firstInWindow + index;
+
+            Assert.Equal(Now.AddMinutes(i), events[index].ChangedUtc);
+            Assert.Equal(i % 3 != 0, events[index].Paused);
+
+            Assert.Equal(i == 0
+                    ? (bool?)null
+                    : (i - 1) % 3 != 0,
+                events[index].PreviousPaused);
+        }
+    }
+
     private AutomationControlRepository Control => new(new TestDbContextFactory(_fixture.CreateContext));
 
     private PolicyStore Store(AutomationLibrary library) =>

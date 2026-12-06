@@ -15,7 +15,7 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261206090415_AddSeerrClearFollowUps";
+    public override string LastMigrationId => "20261206215507_AddNotifications";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -579,6 +579,168 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("MovieIdentityMappings");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.NotificationChannelEntity", b =>
+            {
+                b.Property<string>("Channel")
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("FirstEnabledUtc")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Channel");
+
+                b.ToTable("NotificationChannels");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.NotificationEventEntity", b =>
+            {
+                b.Property<long>("Sequence")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Channel")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("EventKey")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EventKind")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid?>("RunId")
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid?>("SendId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Sequence");
+
+                b.HasIndex("SendId");
+
+                b.HasIndex("Channel", "EventKey")
+                    .IsUnique();
+
+                b.HasIndex("Channel", "Status");
+
+                b.ToTable("NotificationEvents");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.NotificationSendEntity", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("Attempts")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Channel")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("FailureCategory")
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("HttpStatus")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Kind")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("LastAttemptUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("NextAttemptUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("SettingsVersion")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Status");
+
+                b.HasIndex("Channel", "CreatedUtc");
+
+                b.ToTable("NotificationSends");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.NotificationSettingsEntity", b =>
+            {
+                b.Property<int>("Version")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("AttemptsNeedReview")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("AutomationPaused")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("AutomationResumed")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("CreatedUtc")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("DryRunResults")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("IncludeTitles")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("RunDeleted")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("RunInterrupted")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("RunInterruptedDryRun")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("RunNeedsAttention")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("RunNeedsAttentionDryRun")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("TelegramEnabled")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("WebhookEnabled")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Version");
+
+                b.ToTable("NotificationSettings");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.ProtectionFindingEntity", b =>
