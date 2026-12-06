@@ -760,7 +760,7 @@ The class comment (`:5-11`) changes to list Seerr as optional.
   requester, title, or media ID. A run-level metric for the number of Seerr requests counted is optional.
 - `Components/Pages/Status.razor`: replace the index-based arrays at `:70` and `:83` with a list of
   `(ServiceStatus, Func<Task<string>>)` pairs, so a new card cannot be paired with the wrong check. Design 05's MDBList
-  card lands later and extends this list. Inject `ISeerrClient`. The Seerr card:
+  card lands later and extends this list (historical: item 5 was closed on 2026-12-05, so no MDBList card will land). Inject `ISeerrClient`. The Seerr card:
   - says "Not configured" in a neutral colour, with a hint about the `Seerr` section, when `!IsConfigured`;
   - says "Available" with "Seerr {version}; API key can view all requests" on success;
   - says "Unavailable" with "API key cannot view every request; request history would be incomplete" when the key lacks
@@ -823,7 +823,7 @@ The class comment (`:5-11`) changes to list Seerr as optional.
   - **Loading:** a delayed fake Seerr.
 - Existing tests to re-check because Populated and IntegrationErrors change:
   - the status card count and order in `PopulatedScenarioTests` and `IntegrationErrorsScenarioTests`. Seerr adds a
-    fifth card to the four at `1350c4c`; design 05's MDBList card comes later;
+    fifth card to the four at `1350c4c`; design 05's MDBList card comes later (historical: item 5 was closed on 2026-12-05, so no MDBList card will land);
   - the warning-list assertions in `IntegrationErrorsScenarioTests`;
   - any snapshot-count assertions in `CleanarrE2EHostFactoryTests` and `TvScenarioTests`. Seerr adds no rows there, but
     it does add source timestamps.
@@ -1169,7 +1169,7 @@ display code.
 - `:128`: Seerr row: "Authenticated status and paginated request history (read only)".
 - `:38`, `:50` and `:130` ("The `/status` page currently checks Radarr, Sonarr, Plex, and Tautulli."): `/status` also
   checks Seerr, which reads "Not configured" when unset. Keep the TMDb and Plex sentences that follow `:130`. These
-  sentences are shared with design 05's MDBList card, which lands later and writes their final wording (README X8), so
+  sentences are shared with design 05's MDBList card, which lands later and writes their final wording (README X8) (historical: item 5 was closed on 2026-12-05, so no MDBList card will land), so
   this PR adds only Seerr and fixes no total that 05 would contradict.
 - The Configure table (`:233-246`): add the `Seerr` section, and a note that Seerr is optional and the API key belongs in
   user secrets.
@@ -1188,12 +1188,12 @@ display code.
   the sentence consistent (README X8).
 - `/status` wording: add an optional Seerr check to the route-table row and to "`/status` must continue checking
   Radarr, Sonarr, Plex, and Tautulli independently". Both are shared with design 05's MDBList card. This PR adds only
-  the Seerr part, and design 05, which lands later, rewrites them to cover both optional cards (README X8).
+  the Seerr part, and design 05, which lands later, rewrites them to cover both optional cards (README X8) (historical: item 5 was closed on 2026-12-05, so no MDBList card will land).
 - Repository layout: `src/Cleanarr.Seerr/ - Seerr API client (optional integration)`.
 - Configuration and security (`:244`): add `Seerr` to "The application binds `Radarr`, `Sonarr`, `Plex`, `Tautulli`,
   and `Tmdb` typed options in `Program.cs`", and say that it is bound only when `Seerr:BaseUrl` or `Seerr:ApiKey` is set
   (D3).
-- Integration rules: Seerr is the only optional client. Design 05 rewrites this sentence when MDBList lands.
+- Integration rules: Seerr is the only optional client. Design 05 rewrites this sentence when MDBList lands (historical: item 5 was closed on 2026-12-05, so no MDBList card will land).
   - `UnconfiguredSeerrClient` fails closed.
   - Always send `take`.
   - Check `auth/me` permissions before trusting history.

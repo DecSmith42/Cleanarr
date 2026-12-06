@@ -5,7 +5,8 @@ This roadmap lists work that is **planned but not implemented**. Nothing here is
 follow.
 
 The order reflects risk as much as value. Items that only add data or protection come first. Items that widen what
-Cleanarr can delete come later and depend on the earlier ones. Automated cleanup comes last.
+Cleanarr can delete come later and depend on the earlier ones. Automated cleanup of movies and whole series has shipped
+(see the README); what would widen it comes last.
 
 ## Guiding constraints
 
@@ -50,13 +51,6 @@ stable (see [`docs/design/04-import-list-protection.md`](docs/design/04-import-l
 the series a list adds in Sonarr and protect that tag with a Sonarr-tag rule, or use explicit TV protections. An
 unresolved list must never be treated as having no members.
 
-### 5. TV critic scoring
-
-**Today:** TV ranking has no critic-rating rule.
-
-**Planned:** a configurable TV critic-rating rule from TMDb or another stable source, in the independent TV policy. It
-must not reuse the movie rule's settings. A missing rating is an explicit finding, not a neutral or favorable score.
-
 ### Not yet decided: deletions that may free no space
 
 Detect hardlinked or recycle-bin deletions that may free no space. Today the README documents both as limitations of
@@ -75,27 +69,36 @@ diagnostics to decide it. Reconsider if, over at least two monthly reviews, a la
 episodes. An episode file would be the unit, matched to watch activity through episode TVDb IDs rather than numbering,
 with the same step-by-step audit as season deletion.
 
-## Last: automated cleanup
+## Last: wider automated cleanup
 
-### 8. Automated cleanup execution
+Automated cleanup of movies and whole series ships behind a per-library Execute policy and a configuration master
+switch (see the README). These extensions would each need their own design first.
 
-**Today:** recommendations are preview only. Every deletion is confirmed explicitly by the admin. Automated cleanup
-ships as a dry run only: a versioned per-library policy (Off or Dry run) with item, byte and free-space limits, a
-persisted cool-down, a kill switch, and runs that revalidate each planned item and record what would be deleted without
-sending any request. It runs only in single-path storage mode.
+### Not yet decided: automation notifications
 
-**Planned (execution) only after the dry-run period:**
+Notify the admin (for example by webhook or push) when an execute run deletes something or latches its library. Today
+visibility comes from `/automation`, the layout banners, `/deletions`, logs and metrics. An outbound channel is a new
+integration with its own secret and sends data off the host, so it needs a design for the channel, the secret handling
+and what a message may contain.
 
-- An Execute mode on the same policy, enabled separately for movies and TV, that also needs a configuration master
-  switch, with the dry run's limits re-measured after each deletion and latching stops when space is not reclaimed.
-- The same revalidation as manual deletion, immediately before each request, with any veto or unavailable data stopping
-  that item.
-- Every attempt audited, with the automation policy version recorded alongside the ranking policy version.
-- Idempotent retries that cannot send a duplicate deletion.
+### Not yet decided: automation with several storage volumes
+
+Per-volume-group automation. Today automation runs only in single-path storage mode and is refused when volumes are
+configured. It would need a per-group target in the automation policy, planning and re-measurement on each item's own
+volume group, and a rule for movie and TV targets that share a group.
+
+### Not yet decided: automated season cleanup
+
+Automating season candidates. Today seasons are deleted only one at a time after explicit confirmation, and automation
+acts only on whole series. It would need its own opt-in on the TV automation policy, an automated variant of the
+step-by-step season attempt with the run's lease in place of the session check, and its own anti-churn key.
 
 ## Not planned
 
 - **Additional users, roles, or viewer accounts.** Cleanarr has one admin login by design.
+- **TV critic scoring (former item 5).** No stable source the owner accepts gives critic scores for whole series:
+  TMDb and Sonarr carry none, and the owner decided against an MDBList or OMDb integration. The TMDb audience rating
+  remains the TV rating signal. See [`docs/design/05-tv-critic-scoring.md`](docs/design/05-tv-critic-scoring.md).
 - **Internet exposure.** The single-admin login is not designed for an untrusted network, and a TLS reverse proxy on
   the LAN does not change that. See the warning in [`README.md`](README.md).
 

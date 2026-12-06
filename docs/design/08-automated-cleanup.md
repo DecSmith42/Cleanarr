@@ -1,6 +1,7 @@
 # Design: Automated cleanup execution
 
-Status: PRs 1, 2 and 3 shipped (automation is dry-run only); PR 4 is not implemented. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 8,
+Status: shipped. PRs 1 to 4 are implemented; PR 5 (notifications) is not planned. Each PR in section 17 lists where the
+code differs from this design. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 8,
 "Automated cleanup execution". It is the last and highest-risk roadmap item: it lets Cleanarr send Radarr and Sonarr
 DELETE requests without an admin confirming each one.
 
@@ -104,7 +105,7 @@ place.
 | 2. TLS reverse proxy | None. Automation runs in the background and has no request context. | None. |
 | 3. Seerr request history | A Seerr protection rule takes part through the shared revalidator (D6), with no automation-specific code. Seerr unavailable means a veto on every item, and the run stops after the refusal limit (§8.4). A Seerr failure while every Seerr rule is off is `Informational` (X3) and does not make the ranking unclean. | PR 1 lands before 03 PR 3, which adds its live Seerr fetch to the extracted revalidator (X1). Its revalidation tests must also run against the automated path (§16.2). |
 | 4. Sonarr import-list protection | Import-list membership is a TV veto through the shared revalidator. Its D4 already refuses unless every covered list tags with `sync` or `add`. Lag between a list fetch and the tag (04 G1) matters more without a human, so while the 04 rule (`ProtectSonarrImportListSeries`) is on, automation also requires the ranking's coverage read and the deletion-time read to agree (§7.5). If item 4 is closed as not feasible, anti-churn (D18) is the only guard against Sonarr re-adding a listed series. | PR 1 lands before 04 PR 3, which adds its live coverage read to the extracted revalidator (X1). Coverage agreement (§7.5) is a precondition of automating TV while the 04 rule is on: PR 3 checks it in dry-run and PR 4 in execute. Note in the README that anti-churn exists. |
-| 5. TV critic scoring | It changes the TV score and therefore the preview order. A ranking-policy change stops execution until the automation policy is re-approved (D7, O4). | None. |
+| 5. TV critic scoring (historical: closed on 2026-12-05, nothing lands) | It would have changed the TV score and therefore the preview order. A ranking-policy change stops execution until the automation policy is re-approved (D7, O4). | None. |
 | 6. Season cleanup ([`06-season-cleanup.md`](06-season-cleanup.md)) | It adds season candidates as a separate, independent preview (06 D9), `DeletionMediaKind.Season`, the `Incomplete` outcome (06 D12, §12.3) and multi-step attempts through `DeletionAuditor.ExecuteStepsAsync` (06 §12.5). Its season service reuses the shared series revalidator (X1). Automation reads only the whole-series preview and refuses any candidate that is not a whole series (D20). Unresolved `Season` attempts block TV automation (D11), and season attempts take `DeletionTargetLocks` under the series key; 06 has no lock of its own (06 D15, D21). | Execution must not ship while season candidates could enter the whole-series preview list; an item 6 integration test pins that before PR 4. Whichever of 06 PR 4 and 08 PR 2 lands second reconciles the audit schema to X4. 06 PR 4 can test `ILiveDeletionAttempts` registration against 08 PR 1, but tests the unresolved-attempt query only once 08 PR 2 has landed (§17, PR 2). |
 | 7. Multi-volume storage ([`07-multi-volume-storage.md`](07-multi-volume-storage.md)) | In volume mode the movie preview returns `StorageMeasurementStatus.PerVolume` and the TV preview `IsAvailable = false` with "TV storage recommendations are shown per volume." (07 §7, §8.6), and the single-path measurement providers are not registered (07 §8.10). Automation v1 therefore runs only in single-path mode, and every non-`Off` policy is refused at save and at run time in volume mode (D22, §12.5). | None for ordering. This design owns the volume-mode refusal (07 §3.10). 08 PR 3 adds it, keyed on whether volume-mode configuration is present (`IVolumeModeIndicator`, §6.2), and implements it from `StorageLayout.IsLegacy` when 07 has landed (the merged-sequence order). If 07 has not landed, there is no volume configuration, so the check is a no-op until the 07 PR that introduces volume configuration (07 PR 2, `StorageLayout`) wires it to `StorageLayout.IsLegacy`, with a test that volume configuration makes automation refuse. |
 
@@ -1365,6 +1366,54 @@ As planned:
 **Owner gate before PR 4:** run dry-runs on the real library for an agreed period, and review them on `/automation`.
 
 ### PR 4: Execution behind the policy and the master switch
+
+**Shipped.** As built:
+
+- The runner never takes a management service. It calls an internal `IAutomationExecutor` per library
+  (`MovieAutomationExecutor`, `TvAutomationExecutor`), which calls the management service's internal automated entry
+  point, so the dry-run safety test now states the invariant as "the runner reaches a delete only through its executors,
+  and a dry-run never calls one" (the dry-run tests run with executors that throw). The management services are
+  registered as their concrete types too, for the executors.
+- `AutomationRunLease` takes the item as `CheckItemAsync(item)`, which makes it the lease's current item, and
+  `EnsureActiveAsync` refuses an attempt on any other target. A gate pass counts toward the limits and clears the current
+  item, so a second gate call for the same item is refused. A check that cannot read its data is a run-scope refusal
+  with no stop reason, which fails the run (and so latches it, D17), in both slots. Every read uses no cancellation
+  token; persisted state (pause, policy version and mode, ranking pins) labels a stop before the in-process reason.
+- `DeletionAuditor.ExecuteAutomatedAsync` shares `ExecuteLockedAsync` with the manual path: it passes the lease as the
+  gate and `CancellationToken.None` as the token for the pending write, the DELETE and the failure category after the
+  gate. The manual path passes its caller's token in both places, as before. Busy (a lock timeout) is inside the
+  returned result too.
+- Section 12.2 does not say what the gain is measured from. The run reads its single-path provider just before each
+  attempt, after the lease's check and before the lock wait and revalidation, and measures the gain from that reading,
+  so space freed or used by other activity since an earlier reading is not credited to or charged against the
+  deletion. A failed reading there stops with `MeasurementUnavailable` and nothing sent; a reading at the target stops
+  with `TargetReached`.
+- A stop request does not cut a settle wait short (section 10.2 left this open): the waits send nothing, and a run
+  must not end without judging whether its deletion freed space. Only host shutdown does, and then the space counts as
+  not reclaimed, which latches. An execute run stores a final measurement in `EndFreeBytes`.
+- An attempt the executor returned is held until its item is written, so a write failure after a DELETE still records
+  the item with its real outcome and audit link, never `NotAttempted`. The final run write is separate from the failure
+  path: if it fails the row stays `Running`, which latches an execute run, with its real stop reason lost but its items
+  intact. A pause stops the run in progress even if the pause write fails. The lease rechecks the stop token as its
+  last step before a pass.
+- An attempt cancelled during the lock wait or revalidation is recorded as an item `Failed`, linked to its
+  `Failed(Cancelled)` audit entry, and the run stops with the persisted cause.
+- O3 is implemented as the owner decisions accepted it: `IAutomationSettingsService` refuses Execute unless a dry-run of
+  that library from the last 7 days was acknowledged, evaluated every planned item (it ended at its projected target,
+  its plan's end or a limit), ran under the current ranking policy version, and has the same item limit, byte limit and
+  target. Any such dry-run in the window may match the limits being saved, not only the newest. The minimum gap is not
+  compared, because runs do not copy it.
+- The runner chooses the run's ID and registers it with `IAutomationRunControl` before saving its Running row
+  (`AutomationRunStart.Id`), so a reader outside the scheduler lock never sees that row unregistered and cannot
+  acknowledge a run that is still starting.
+  `AcknowledgeRunAsync` acknowledges such a dry-run, or an execute run that latches (D17), never the run in progress.
+- `IAutomationMasterSwitch` is implemented by `ConfiguredAutomationMasterSwitch` in `src/Cleanarr/Services`
+  (`CleanarrAutomationConfiguration`): unset or blank is off, `true` or `false` in any case is read, anything else
+  stops startup naming the key. `RankingScheduler` takes it and logs the pinned state when it starts.
+- `RankingScheduler.RunScheduledCycleForTestsAsync` (internal, visible to the E2E and E2E host test projects) runs one
+  scheduled cycle on demand, because execute runs start only from a scheduled cycle and the browser tests' host has
+  no scheduled ticks. No page can reach it. `E2EHostOptions.AllowAutomationExecution` sets the host's switch.
+- Item 4 is closed, so the coverage expectation (section 7.5) stays dormant on the execute path as on the dry-run.
 
 Lands last (`README.md` merged sequence step 13). Preconditions:
 

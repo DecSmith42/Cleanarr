@@ -31,6 +31,18 @@ public sealed class AutomationVolumeModeTests
     }
 
     [Fact]
+    public void Registration_WithoutAMasterSwitch_FailsWhenTheSchedulerIsResolved()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddCleanarrApplication();
+
+        using var provider = services.BuildServiceProvider();
+
+        Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IRankingScheduler>());
+    }
+
+    [Fact]
     public void Registration_SharesOneRunControlAndOneSchedulerForRankingAndAutomation()
     {
         using var provider = Provider(null);
@@ -48,10 +60,13 @@ public sealed class AutomationVolumeModeTests
         var runs = new MemoryAutomationRunStore();
 
         var outcome = await new AutomationRunner([harness.Movies],
+                [harness.MovieExecutor],
                 runs,
                 harness.Control,
                 harness.RunControl,
                 harness.Audits,
+                harness.Reviews,
+                harness.MasterSwitch,
                 new StorageLayoutVolumeModeIndicator(VolumeModeLayouts.TwoVolumes()),
                 harness.Clock,
                 NullLogger<AutomationRunner>.Instance)
@@ -67,7 +82,9 @@ public sealed class AutomationVolumeModeTests
     {
         var service = new AutomationSettingsService([new FakeAutomationSource()],
             new MemoryAutomationControlStore(),
+            new MemoryAutomationRunStore(),
             new AutomationRunControl(),
+            new FixedMasterSwitch(true),
             new StorageLayoutVolumeModeIndicator(VolumeModeLayouts.TwoVolumes()),
             new MutableClock(Now));
 
@@ -91,6 +108,7 @@ public sealed class AutomationVolumeModeTests
         if (layout is not null)
             services.AddSingleton(layout);
 
+        services.AddSingleton<IAutomationMasterSwitch>(new FixedMasterSwitch(false));
         services.AddCleanarrApplication();
 
         return services.BuildServiceProvider();

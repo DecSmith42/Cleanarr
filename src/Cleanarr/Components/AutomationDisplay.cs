@@ -168,6 +168,78 @@ public static class AutomationDisplay
             _ => Color.Default,
         };
 
+    /// <summary>
+    ///     One sentence on how an execute run that blocks its library ended: stopped with a latching reason,
+    ///     interrupted, failed, or left Running.
+    /// </summary>
+    public static string LatchedSummary(AutomationRunRecord run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+
+        var started = $"The execute run of {Time(run.StartedUtc)}";
+
+        return run.Status switch
+        {
+            AutomationRunStatus.Stopped when run.StopReason is { } reason => $"{started} stopped: {StopReason(reason)}",
+            AutomationRunStatus.Interrupted => $"{started} was interrupted: Cleanarr stopped while it was in progress.",
+            AutomationRunStatus.Failed => $"{started} failed with an unexpected error.",
+            AutomationRunStatus.Running => $"{started} is still recorded as running, but no run is in progress.",
+            _ => $"{started} ended {Status(run.Status).ToLowerInvariant()}.",
+        };
+    }
+
+    /// <summary>
+    ///     What the Acknowledge confirmation says for an execute run that blocks its library (design 08 section 11.3,
+    ///     step 4): why it stopped, what to check first, and that acknowledging retries nothing.
+    /// </summary>
+    public static string AcknowledgeGuidance(AutomationRunRecord run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+
+        var manager = run.Library == AutomationLibrary.Television
+            ? "Sonarr"
+            : "Radarr";
+
+        var pathKey = run.Library == AutomationLibrary.Television
+            ? "Storage:TvPath"
+            : "Storage:Path";
+
+        var check = run.Status switch
+        {
+            AutomationRunStatus.Stopped => run.StopReason switch
+            {
+                AutomationStopReason.SpaceNotReclaimed =>
+                    $"Free space did not increase after a deletion. Check {manager}'s recycle bin, whether the files " +
+                    "were hardlinks (for example, still seeding in a download client), and that " +
+                    $"{pathKey} is on the media volume.",
+                AutomationStopReason.DeleteFailed =>
+                    "A deletion request failed, timed out or was interrupted after it was sent, so it may have been " +
+                    $"applied. Check in {manager} whether the item is still there, and record what you found in the " +
+                    "Needs review section of Deletion history.",
+                AutomationStopReason.AuditUnavailable =>
+                    "An audit record could not be saved, so its deletion was never sent. Check that Cleanarr's " +
+                    "database is writable and its disk has free space, and look for database errors in Cleanarr's log.",
+                { } other => $"{StopReason(other)} Check the run's items and Deletion history.",
+                null => "Check the run's items and Deletion history.",
+            },
+            AutomationRunStatus.Interrupted =>
+                "Cleanarr stopped while this run was in progress, so a deletion may have been sent without its result " +
+                "being recorded. Check Deletion history for attempts that need review, and check the run's items in " +
+                $"{manager}.",
+            AutomationRunStatus.Failed =>
+                "The run ended with an unexpected error. Check Cleanarr's log for the error type, Deletion history for " +
+                $"attempts that need review, and the run's items in {manager}.",
+            AutomationRunStatus.Running =>
+                "This run is still recorded as running, but no run is in progress, so its result was never saved. " +
+                $"Check Deletion history for attempts that need review, and the run's items in {manager}. A restart " +
+                "marks it interrupted.",
+            _ => "Check the run's items and Deletion history.",
+        };
+
+        return $"{check} Acknowledging records that you checked. It retries nothing, and the next scheduled run " +
+               "starts from a fresh ranking.";
+    }
+
     /// <summary>The sentence for a run's warnings, or null when it has none.</summary>
     public static string? Warnings(AutomationRunWarnings warnings) =>
         warnings.HasFlag(AutomationRunWarnings.RankingPolicyNotApproved)

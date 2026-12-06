@@ -13,8 +13,9 @@ Stage 1 ([design 03](03-seerr-requests.md)) shipped the read-only client, reques
 ranking details. Its §15 left both parts out of scope and said stage 2 would reopen the snapshot privacy invariant.
 §8 of this design does that.
 
-All line references are to `main` at commit `e836c47`. Design 08 PR 4 (automated execution) is in progress on
-`feature/automation-execution`. B depends on it, and §9.7 is written against that branch as it stands on 2026-12-05.
+All line references are to `main` at commit `e836c47`. Design 08 PR 4 (automated execution) was in progress on
+`feature/automation-execution` when this was written and has since merged (#40). B depends on it. §9.7 was written
+against that branch as it stood on 2026-12-05, and PR 3 re-checks it against `main`.
 
 ## Contents
 
@@ -133,7 +134,7 @@ watchlist entries** for that title. §14 puts this in the README, and the settin
   series rule ID without normalisation would make every stored TV policy fail validation.
 - Snapshots persist the latest requester's Seerr user ID, never a name (design 03 D10, `EntitySafetyTests`).
 - Deletion: `DeletionAuditor.ExecuteAsync` writes `Pending`, sends the DELETE, then calls `TryCompleteAsync`, which
-  swallows a failed outcome write (`DeletionAuditor.cs:629-800`). On `feature/automation-execution`, design 08 PR 4
+  swallows a failed outcome write (`DeletionAuditor.cs:629-800`). Design 08 PR 4 (merged as #40)
   adds `ExecuteAutomatedAsync`, which returns an `AutomatedAttemptResult`.
 
 ## 4. A: user matching
@@ -612,8 +613,8 @@ run `atom UiTestHeadless`. Each updates AGENTS.md, README and ROADMAP item 3 for
 | 3 | `feature/seerr-clear-foundation` | `DeleteMediaRecordAsync`, the media `status4k` DTO field, `auth/me` `MANAGE_REQUESTS`, the follow-up table and store, the auditor step in both the manual and automated paths, and the policy flag fields and migration, with **no** way to turn the flag on (no UI, and the settings service refuses `true`). Application and persistence tests. | PR 2 (shared Seerr client files) and design 08 PR 4 merged |
 | 4 | `feature/seerr-clear-after-deletion` | The management services pass the resolve and send delegates, the settings switch, the dialog lines, the `/deletions` display, the `/status` line, E2E tests and docs. | PR 3 |
 
-PRs 1-2 (A) and 3-4 (B) can be reviewed apart. PR 3 waits for design 08 PR 4 because both change `DeletionAuditor`
-and the automated path.
+PRs 1-2 (A) and 3-4 (B) can be reviewed apart. PR 3 builds on design 08 PR 4 (now merged) because both change
+`DeletionAuditor` and the automated path.
 
 ## 14. Documentation updates
 

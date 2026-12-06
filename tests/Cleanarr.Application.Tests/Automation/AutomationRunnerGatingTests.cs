@@ -82,23 +82,22 @@ public sealed class AutomationRunnerGatingTests
         Assert.All(items, item => Assert.Equal(AutomationItemOutcome.WouldDelete, item.Outcome));
     }
 
-    [Theory]
-    [InlineData(AutomationRunTrigger.Scheduled)]
-    [InlineData(AutomationRunTrigger.ManualDryRun)]
-    public async Task ExecutePolicy_StillRunsAsADryRun(AutomationRunTrigger trigger)
+    [Fact]
+    public async Task ExecutePolicy_ManualTrigger_RunsAsADryRunEvenWithTheMasterSwitchOn()
     {
         var harness = new RunnerHarness();
+        harness.MasterSwitch.AllowExecution = true;
 
         harness.Movies.Policy = harness.Movies.Policy with
         {
             Mode = AutomationMode.Execute,
         };
 
-        await harness.RunAsync(trigger);
+        await harness.RunAsync();
 
         var (run, items) = harness.Single();
         Assert.Equal(AutomationMode.DryRun, run.Mode);
-        Assert.Equal(trigger, run.Trigger);
+        Assert.Equal(AutomationRunTrigger.ManualDryRun, run.Trigger);
         Assert.All(items, item => Assert.Equal(AutomationItemOutcome.WouldDelete, item.Outcome));
         Assert.Empty(harness.Audits.Entries);
     }
