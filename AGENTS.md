@@ -18,13 +18,14 @@ TV runs can also rank every season of every series for review (design 06 PR 2), 
 as an alternative to the whole-series preview (design 06 PR 3). Season protection
 rules protect one season and block whole-series deletion of its series. A season's files can be deleted from its row in
 the series details, one season at a time, after explicit confirmation in a dialog (design 06 PR 5), through Sonarr's
-file-level writes and the stepped audit model. The season preview offers a delete-through-rank bulk action (design 06
-PR 6a) that runs one single-season attempt per season, in rank order, and stops at the first that may need review.
-Per-episode deletion, Sonarr import-list protection, the Seerr requester watch signal, clearing Seerr records after a
-deletion, and automated cleanup of seasons or in volume mode are not implemented. Automated cleanup (design 08) runs on
-schedule within each library's versioned automation policy: Off, DryRun (records what automation would delete within its
-limits and sends nothing) or Execute, which deletes recommended movies and whole series through the same revalidators
-and `DeletionAuditor` as a confirmed deletion, and only while the pinned configuration master switch
+file-level writes and the stepped audit model; just before it, Tautulli is read again for plays of that season since
+the ranking, including one in progress (design 06 PR 6c). The season preview offers a delete-through-rank bulk action
+(design 06 PR 6a) that runs one single-season attempt per season, in rank order, and stops at the first that may need
+review. Per-episode deletion, Sonarr import-list protection, the Seerr requester watch signal, clearing Seerr records
+after a deletion, and automated cleanup of seasons or in volume mode are not implemented. Automated cleanup (design 08)
+runs on schedule within each library's versioned automation policy: Off, DryRun (records what automation would delete
+within its limits and sends nothing) or Execute, which deletes recommended movies and whole series through the same
+revalidators and `DeletionAuditor` as a confirmed deletion, and only while the pinned configuration master switch
 `Automation:AllowExecution` is on (off by default).
 Storage can be measured on one path per library or, in volume mode (design 07), on several configured volumes, with
 items allocated to volumes at ranking time, per-volume-group previews on the ranking pages, and the read-only
@@ -277,7 +278,8 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   immediately before each explicitly confirmed deletion request, re-run the ranking eligibility and protection evaluators
   against current manager data, current rules and policy, and TMDb metadata. Watch activity is not re-aggregated: the
   item must be in the latest completed ranking, whose watch data must be available and within the data-freshness
-  threshold (TV also carries forward that ranking's watch findings). Any veto, unparsable active rule, or data
+  threshold (TV also carries forward that ranking's watch findings). A season deletion alone also rechecks Tautulli
+  for plays since the ranking (see the season service below). Any veto, unparsable active rule, or data
   unavailable to verify a veto throws `DeletionRefusedException` and nothing is deleted. Movie recommendations also drop snapshots covered by movie, manual, or person rules added after the run, and movies a deletion attempt may have changed since the run started (design 06 D17, as for TV);
   movie recommendations are withheld when the ranking used another policy version, is stale or future-dated, or predates
   an added or updated company or Radarr-tag rule. Delete actions on each ranking page run one at a time. Before a bulk
@@ -328,8 +330,20 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   counted; `season-files-changed-since-confirmation`), on the races in design 06 section 11.9 (`season-already-clean`, `season-files-changed`,
   `season-episodes-changed`, `season-download-queued`, `season-queue-unavailable`; a current owned set that is a
   subset of the ranked set is allowed), and on Sonarr settings that differ from what the dialog showed
-  (`sonarr-settings-changed`) or cannot be read (`sonarr-settings-unavailable`). The identity checks, the policy switch
-  and a missing season row refuse one at a time; the season findings, races, queue and settings are reported together. The plan is one unmonitor step covering every current episode of the season when chosen, then
+  (`sonarr-settings-changed`) or cannot be read (`sonarr-settings-unavailable`). After the races and before
+  the queue and settings reads, only when the ranked season watch is available, `SeasonWatchRecheck` (design 06 PR 6c, O5) reads Tautulli's current activity (`GetActivityAsync`, one `get_activity` read, any state) and then its episode history live from one day
+  before the ranked watch as-of time, never filtered by show key: a row is new when it started at or after that time,
+  stopped at or after five minutes before it, or has no stop time. Each live episode session joins those rows as a play
+  in progress dated now (activity is read first, so a session that stops between the reads is in history); other media
+  types are ignored, and a live episode with no show key is unresolved. Each show key in the new rows is resolved against
+  the series alone with the ranking's rules (`TvShowAncestry`, show metadata then the rows' GUIDs, no identity
+  cache; conflicting identifiers refuse, and with no identifier at all one shared title other than the series' own makes it another show), and the series' rows are attributed through `TvSeasonWatchAttribution` against the revalidated episodes. A
+  play of the season by any user, finished or in progress, refuses (`season-watched-since-ranking`); activity or history that cannot be read completely
+  (`season-watch-recheck-unavailable`) or a show key, row or numbering that cannot be proven
+  (`season-watch-recheck-unresolved`) refuses too, never read as no plays; other seasons and other shows do not. Its
+  reasons are fixed text with no title, user or rating key. Whole-series deletion never reads Tautulli. The identity
+  checks, the policy switch and a missing season row refuse one at a time; the season findings, races, queue,
+  settings and watch recheck are reported together. The plan is one unmonitor step covering every current episode of the season when chosen, then
   one file step per current owned file in ascending ID order. The step recheck reads the current TV policy version, the
   active TV rules (any with `UpdatedUtc` at or after the revalidation start counts as a change), the series' episode
   files and its unfiltered episodes, and stops with `ConditionsChanged` unless the file is still filed under the series

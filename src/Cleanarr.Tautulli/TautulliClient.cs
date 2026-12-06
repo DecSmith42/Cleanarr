@@ -253,6 +253,22 @@ public sealed class TautulliClient : ITautulliClient
             .ToArray();
     }
 
+    public async Task<IReadOnlyList<TautulliActivitySession>> GetActivityAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var requestUri = string.Concat("api/v2?cmd=get_activity&out_type=json&apikey=", Uri.EscapeDataString(_apiKey));
+
+        var activity = await SendTvAsync<TautulliActivity>(requestUri, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (activity?.Sessions is not { } sessions ||
+            activity.StreamCount != sessions.Count ||
+            sessions.Any(session => session is null || string.IsNullOrWhiteSpace(session.MediaType)))
+            throw new InvalidDataException("Tautulli returned incomplete or invalid activity.");
+
+        return sessions;
+    }
+
     public async Task<TautulliShowMetadata> GetShowMetadataAsync(
         int ratingKey,
         CancellationToken cancellationToken = default)
