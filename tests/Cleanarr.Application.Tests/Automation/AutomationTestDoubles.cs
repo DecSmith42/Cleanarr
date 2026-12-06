@@ -244,6 +244,32 @@ internal sealed class MemoryAutomationControlStore : IAutomationControlStore
 
         return Task.CompletedTask;
     }
+
+    /// <summary>Events in insertion order; an event's sequence is its position plus one, as the table numbers them.</summary>
+    public Task<IReadOnlyList<AutomationControlEvent>> GetEventsSinceAsync(
+        DateTimeOffset since,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            var result = new List<AutomationControlEvent>();
+
+            for (var index = 0; index < Events.Count; index++)
+            {
+                if (Events[index].ChangedUtc < since)
+                    continue;
+
+                result.Add(new(index + 1,
+                    Events[index].Paused,
+                    Events[index].ChangedUtc,
+                    index == 0
+                        ? null
+                        : Events[index - 1].Paused));
+            }
+
+            return Task.FromResult<IReadOnlyList<AutomationControlEvent>>(result);
+        }
+    }
 }
 
 /// <summary>
@@ -555,6 +581,25 @@ internal sealed class MemoryAutomationRunStore : IAutomationRunStore
                 ? null
                 : new AutomationRunDetail(run, [.. _items[runId].OrderBy(item => item.Position)]));
         }
+    }
+
+    public Task<IReadOnlyList<AutomationFinishedRun>> GetFinishedSinceAsync(
+        DateTimeOffset since,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+            return Task.FromResult<IReadOnlyList<AutomationFinishedRun>>([
+                .. _runs
+                    .Where(run => run.Status is not (AutomationRunStatus.Running or AutomationRunStatus.Skipped) &&
+                                  run.CompletedUtc >= since)
+                    .OrderBy(run => run.CompletedUtc)
+                    .Select(run => new AutomationFinishedRun(run,
+                        (_items.TryGetValue(run.Id, out var items)
+                            ? items
+                            : [])
+                        .GroupBy(item => item.Outcome)
+                        .ToDictionary(group => group.Key, group => group.Count()))),
+            ]);
     }
 
     private static AutomationRunRecord ToRecord(AutomationRunStart start, AutomationRunStatus status) =>

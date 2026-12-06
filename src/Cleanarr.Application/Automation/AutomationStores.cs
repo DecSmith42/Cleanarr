@@ -43,12 +43,31 @@ public sealed record AutomationControlState(bool Paused, DateTimeOffset? Changed
     public static AutomationControlState NotPaused { get; } = new(false, null);
 }
 
+/// <summary>
+///     One kill-switch event as stored, with the state of the event before it, so a reader can tell a change from a
+///     row that repeats the previous state. <see cref="PreviousPaused" /> is null for the first event ever saved.
+/// </summary>
+public sealed record AutomationControlEvent(long Sequence, bool Paused, DateTimeOffset ChangedUtc, bool? PreviousPaused)
+{
+    /// <summary>Whether the event changed the state. With no earlier event, the state before it was not paused.</summary>
+    public bool IsChange =>
+        Paused != (PreviousPaused ?? false);
+}
+
 /// <summary>The global kill switch, kept as an append-only event log. The latest event is the current state.</summary>
 public interface IAutomationControlStore
 {
     Task<AutomationControlState> GetCurrentAsync(CancellationToken cancellationToken = default);
 
     Task SetPausedAsync(bool paused, DateTimeOffset changedUtc, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     The events whose <c>ChangedUtc</c> is at or after <paramref name="since" />, in sequence order, each with the
+    ///     state of the event before it (design 10 section 6.1).
+    /// </summary>
+    Task<IReadOnlyList<AutomationControlEvent>> GetEventsSinceAsync(
+        DateTimeOffset since,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -195,6 +214,18 @@ public sealed record AutomationRunRecord
 /// <summary>One run with its items, in plan order.</summary>
 public sealed record AutomationRunDetail(AutomationRunRecord Run, IReadOnlyList<AutomationRunItemRecord> Items);
 
+/// <summary>A finished run with the number of its items per outcome. An outcome with no item is absent.</summary>
+public sealed record AutomationFinishedRun(
+    AutomationRunRecord Run,
+    IReadOnlyDictionary<AutomationItemOutcome, int> OutcomeCounts)
+{
+    /// <summary>The number of items with <paramref name="outcome" />.</summary>
+    public int Count(AutomationItemOutcome outcome) =>
+        OutcomeCounts.TryGetValue(outcome, out var count)
+            ? count
+            : 0;
+}
+
 /// <summary>A run-store change that is not allowed. The message is fixed text and names no media.</summary>
 public sealed class AutomationRunStoreException(string message) : InvalidOperationException(message);
 
@@ -287,4 +318,13 @@ public interface IAutomationRunStore
 
     /// <summary>One run with its items, or null.</summary>
     Task<AutomationRunDetail?> GetAsync(Guid runId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Runs with a final status other than Skipped whose <see cref="AutomationRunRecord.CompletedUtc" /> is at or
+    ///     after <paramref name="since" />, oldest completion first, each with its item counts per outcome (design 10
+    ///     section 6.1).
+    /// </summary>
+    Task<IReadOnlyList<AutomationFinishedRun>> GetFinishedSinceAsync(
+        DateTimeOffset since,
+        CancellationToken cancellationToken = default);
 }

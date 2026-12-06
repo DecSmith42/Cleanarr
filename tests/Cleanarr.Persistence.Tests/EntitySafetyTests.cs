@@ -62,6 +62,10 @@ public sealed class EntitySafetyTests
         typeof(AutomationRunReviewEntity),
         typeof(DeletionAuditReviewEntity),
         typeof(DeletionAuditFollowUpEntity),
+        typeof(NotificationSettingsEntity),
+        typeof(NotificationChannelEntity),
+        typeof(NotificationSendEntity),
+        typeof(NotificationEventEntity),
     ];
 
     public static IEnumerable<object[]> EntityTypeCases() =>
@@ -297,5 +301,48 @@ public sealed class EntitySafetyTests
                 nameof(DeletionAuditFollowUpEntity.CompletedUtc),
             ],
             properties.Select(p => p.Name));
+    }
+
+    /// <summary>
+    ///     Design 10 section 10: the notification tables hold enum member names, event keys, numbers and instants only.
+    ///     No address, chat, message text, title or response is ever stored.
+    /// </summary>
+    [Theory]
+    [InlineData(typeof(NotificationSettingsEntity), new string[0])]
+    [InlineData(typeof(NotificationChannelEntity), new[] { nameof(NotificationChannelEntity.Channel) })]
+    [InlineData(typeof(NotificationSendEntity),
+        new[]
+        {
+            nameof(NotificationSendEntity.Channel),
+            nameof(NotificationSendEntity.Kind),
+            nameof(NotificationSendEntity.Status),
+            nameof(NotificationSendEntity.FailureCategory),
+        })]
+    [InlineData(typeof(NotificationEventEntity),
+        new[]
+        {
+            nameof(NotificationEventEntity.Channel),
+            nameof(NotificationEventEntity.EventKey),
+            nameof(NotificationEventEntity.EventKind),
+            nameof(NotificationEventEntity.Status),
+        })]
+    public void NotificationEntities_StoreNoAddressMessageTitleOrResponse(Type entityType, string[] strings)
+    {
+        var properties = entityType
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .ToList();
+
+        // A switch such as IncludeTitles holds no text, so only non-bool properties are checked by name.
+        Assert.DoesNotContain(properties.Where(p => p.PropertyType != typeof(bool)),
+            p => new[]
+            {
+                "address", "url", "uri", "host", "chat", "message", "text", "title", "body", "response", "exception",
+                "user",
+            }.Any(f => p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)));
+
+        Assert.Equal(strings,
+            properties
+                .Where(p => p.PropertyType == typeof(string))
+                .Select(p => p.Name));
     }
 }

@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Cleanarr.Domain\Cleanarr.Domain.csproj" />
+    <ProjectReference Include="..\Cleanarr.Notifications\Cleanarr.Notifications.csproj" />
     <ProjectReference Include="..\Cleanarr.Radarr\Cleanarr.Radarr.csproj" />
     <ProjectReference Include="..\Cleanarr.Seerr\Cleanarr.Seerr.csproj" />
     <ProjectReference Include="..\Cleanarr.Sonarr\Cleanarr.Sonarr.csproj" />

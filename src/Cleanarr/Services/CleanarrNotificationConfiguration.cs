@@ -1,3 +1,4 @@
+using Cleanarr.Application.Notifications;
 using Cleanarr.Notifications;
 using Microsoft.Extensions.Primitives;
 
@@ -23,9 +24,10 @@ public static class CleanarrNotificationConfiguration
     private const string Prefix = "Cleanarr will not start: ";
 
     /// <summary>
-    ///     Validates and registers the pinned configuration, and a client for each configured channel. Returns the
-    ///     startup warnings to log once the host is built (a webhook over plain HTTP). <c>Program.cs</c> calls this
-    ///     before the host is built.
+    ///     Validates and registers the pinned configuration, a client for each configured channel and, when any channel
+    ///     is configured, the notification dispatcher. Returns the startup warnings to log once the host is built (a
+    ///     webhook over plain HTTP). <c>Program.cs</c> calls this before the host is built, so the dispatcher's process
+    ///     start time is captured before any hosted service starts.
     /// </summary>
     public static IReadOnlyList<string> AddCleanarrNotifications(
         this IServiceCollection services,
@@ -36,6 +38,7 @@ public static class CleanarrNotificationConfiguration
 
         var pinned = Validate(configuration, out var warnings);
         services.AddNotificationClients(pinned);
+        services.AddCleanarrNotificationDispatcher(pinned, DateTimeOffset.UtcNow);
 
         return warnings;
     }

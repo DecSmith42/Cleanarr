@@ -588,6 +588,71 @@ public sealed class AutomationRunRepositoryTests : IDisposable
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Repository.GetRecentAsync(0));
     }
 
+    [Fact]
+    public async Task GetFinishedSinceAsync_ReturnsRunsCompletedAtOrAfterTheTimeInCompletionOrderWithOutcomeCounts()
+    {
+        // Started two days before the window; the startup sweep completes it inside the window.
+        var interrupted = await Repository.StartRunAsync(Start(startedUtc: Now.AddDays(-2)));
+        await Repository.AddItemAsync(interrupted, Item(0, AutomationItemOutcome.Deleted, 10));
+        Assert.Equal(1, await Repository.MarkInterruptedAsync(Now.AddMinutes(2)));
+
+        var before = await Repository.StartRunAsync(Start(startedUtc: Now.AddMinutes(-10)));
+        await Repository.CompleteRunAsync(before, AutomationRunStatus.Completed, null, null, null, Now.AddSeconds(-1));
+
+        var later = await Repository.StartRunAsync(Start(AutomationLibrary.Television,
+            AutomationMode.DryRun,
+            Now.AddMinutes(-5)));
+
+        await Repository.AddItemAsync(later, Item(0, AutomationItemOutcome.WouldDelete, 10));
+        await Repository.AddItemAsync(later, Item(1, AutomationItemOutcome.WouldDelete, 20));
+        await Repository.AddItemAsync(later, Item(2, AutomationItemOutcome.WouldRefuse, 30));
+
+        await Repository.CompleteRunAsync(later,
+            AutomationRunStatus.Completed,
+            AutomationStopReason.PlanExhausted,
+            null,
+            null,
+            Now.AddMinutes(3));
+
+        // Completed exactly at the start of the window.
+        var atSince = await Repository.StartRunAsync(Start(startedUtc: Now.AddMinutes(-1)));
+        await Repository.AddItemAsync(atSince, Item(0, AutomationItemOutcome.Deleted, 10));
+        await Repository.AddItemAsync(atSince, Item(1, AutomationItemOutcome.Failed, 20));
+        await Repository.AddItemAsync(atSince, Item(2, AutomationItemOutcome.Deleted, 30));
+
+        await Repository.CompleteRunAsync(atSince,
+            AutomationRunStatus.Stopped,
+            AutomationStopReason.DeleteFailed,
+            null,
+            null,
+            Now);
+
+        // Neither a skipped run nor one still running is finished.
+        await Repository.RecordSkippedAsync(Start(startedUtc: Now.AddMinutes(1)), AutomationSkipReason.KillSwitch);
+        await Repository.StartRunAsync(Start(startedUtc: Now.AddMinutes(4)));
+
+        var finished = await Repository.GetFinishedSinceAsync(Now);
+
+        Assert.Equal([atSince, interrupted, later], finished.Select(run => run.Run.Id));
+
+        Assert.Equal(AutomationRunStatus.Stopped, finished[0].Run.Status);
+        Assert.Equal(2, finished[0].Count(AutomationItemOutcome.Deleted));
+        Assert.Equal(1, finished[0].Count(AutomationItemOutcome.Failed));
+        Assert.Equal(0, finished[0].Count(AutomationItemOutcome.Refused));
+        Assert.Equal(2, finished[0].OutcomeCounts.Count);
+
+        Assert.Equal(AutomationRunStatus.Interrupted, finished[1].Run.Status);
+        Assert.Equal(Now.AddDays(-2), finished[1].Run.StartedUtc);
+        Assert.Equal(Now.AddMinutes(2), finished[1].Run.CompletedUtc);
+        Assert.Equal(1, finished[1].Count(AutomationItemOutcome.Deleted));
+
+        Assert.Equal(AutomationMode.DryRun, finished[2].Run.Mode);
+        Assert.Equal(2, finished[2].Count(AutomationItemOutcome.WouldDelete));
+        Assert.Equal(1, finished[2].Count(AutomationItemOutcome.WouldRefuse));
+
+        Assert.Empty(await Repository.GetFinishedSinceAsync(Now.AddMinutes(3).AddTicks(1)));
+    }
+
     private async Task<Guid> StartExecuteAsync() =>
         await Repository.StartRunAsync(Start());
 

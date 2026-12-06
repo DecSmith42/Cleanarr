@@ -475,6 +475,82 @@ public sealed class AutomationRunRepository(IDbContextFactory<CleanarrDbContext>
                 .ToList());
     }
 
+    /// <summary>
+    ///     <c>CompletedUtc</c> is stored as text, which SQLite cannot compare as a time, so the status filter runs in SQL
+    ///     over the run rows only, the time comparison in memory, and the item counts are read for the runs that remain.
+    ///     Skipped runs, by far the most numerous, never leave the database.
+    /// </summary>
+    public async Task<IReadOnlyList<AutomationFinishedRun>> GetFinishedSinceAsync(
+        DateTimeOffset since,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var skipped = nameof(AutomationRunStatus.Skipped);
+
+        var candidates = await db
+            .Set<AutomationRunEntity>()
+            .AsNoTracking()
+            .Where(r => r.Status != Running && r.Status != skipped && r.CompletedUtc != null)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var finished = candidates
+            .Where(r => r.CompletedUtc >= since)
+            .OrderBy(r => r.CompletedUtc)
+            .ThenBy(r => r.Sequence)
+            .ToList();
+
+        if (finished.Count == 0)
+            return [];
+
+        var ids = finished
+            .Select(r => r.Id)
+            .ToList();
+
+        var counts = await db
+            .Set<AutomationRunItemEntity>()
+            .AsNoTracking()
+            .Where(i => ids.Contains(i.RunId))
+            .GroupBy(i => new
+            {
+                i.RunId,
+                i.Outcome,
+            })
+            .Select(group => new
+            {
+                group.Key.RunId,
+                group.Key.Outcome,
+                Count = group.Count(),
+            })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var acknowledgements = await db
+            .Set<AutomationRunReviewEntity>()
+            .AsNoTracking()
+            .Where(r => ids.Contains(r.RunId))
+            .ToDictionaryAsync(r => r.RunId, r => r.AcknowledgedUtc, cancellationToken)
+            .ConfigureAwait(false);
+
+        return finished
+            .Select(entity => new AutomationFinishedRun(ToRecord(entity,
+                    acknowledgements.TryGetValue(entity.Id, out var acknowledgedUtc)
+                        ? acknowledgedUtc
+                        : null),
+                counts
+                    .Where(count => count.RunId == entity.Id)
+                    // An outcome this version cannot read is left out rather than guessed.
+                    .Select(count => (Parsed: Enum.TryParse<AutomationItemOutcome>(count.Outcome, out var outcome),
+                        Outcome: outcome,
+                        count.Count))
+                    .Where(count => count.Parsed)
+                    .ToDictionary(count => count.Outcome, count => count.Count)))
+            .ToList();
+    }
+
     private async Task InsertAsync(AutomationRunEntity entity, CancellationToken cancellationToken)
     {
         await using var db = await factory

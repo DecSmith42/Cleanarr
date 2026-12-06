@@ -198,4 +198,73 @@ public sealed class AutomationControlRepository(IDbContextFactory<CleanarrDbCont
             .SaveChangesAsync(cancellationToken)
             .ConfigureAwait(false);
     }
+
+    /// <summary>
+    ///     Reads newest first, a page at a time, until an event before <paramref name="since" />, which is kept only as the
+    ///     predecessor of the oldest event returned. <c>ChangedUtc</c> is stored as text, which SQLite cannot compare as a
+    ///     time, so the time comparison runs in memory; events are appended in time order, so the sequence order is the
+    ///     time order.
+    /// </summary>
+    public async Task<IReadOnlyList<AutomationControlEvent>> GetEventsSinceAsync(
+        DateTimeOffset since,
+        CancellationToken cancellationToken = default)
+    {
+        const int pageSize = 100;
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        // Newest first: the events in the window, then at most one predecessor.
+        var newestFirst = new List<AutomationControlEventEntity>();
+        var beforeSequence = long.MaxValue;
+        var reachedPredecessor = false;
+
+        while (!reachedPredecessor)
+        {
+            var page = await db
+                .Set<AutomationControlEventEntity>()
+                .AsNoTracking()
+                .Where(e => e.Sequence < beforeSequence)
+                .OrderByDescending(e => e.Sequence)
+                .Take(pageSize)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            foreach (var entity in page)
+            {
+                newestFirst.Add(entity);
+
+                if (entity.ChangedUtc < since)
+                {
+                    reachedPredecessor = true;
+
+                    break;
+                }
+            }
+
+            if (page.Count < pageSize)
+                break;
+
+            beforeSequence = page[^1].Sequence;
+        }
+
+        var result = new List<AutomationControlEvent>();
+
+        for (var index = newestFirst.Count - 1; index >= 0; index--)
+        {
+            var entity = newestFirst[index];
+
+            if (entity.ChangedUtc < since)
+                continue;
+
+            var previous = index + 1 < newestFirst.Count
+                ? newestFirst[index + 1].Paused
+                : (bool?)null;
+
+            result.Add(new(entity.Sequence, entity.Paused, entity.ChangedUtc, previous));
+        }
+
+        return result;
+    }
 }
