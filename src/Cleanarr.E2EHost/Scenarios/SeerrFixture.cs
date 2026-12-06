@@ -4,7 +4,9 @@ namespace Cleanarr.E2EHost.Scenarios;
 ///     Synthetic Seerr requests for the E2E scenarios. Every ID, name and date is synthetic. Shared scenarios keep both
 ///     request rules off, so these requests change no rankable, protected or recommended row there; isolated tests turn
 ///     the rules on. Each call builds a new list, so a test that adds a request to one host's fake never changes
-///     another host's data.
+///     another host's data. Every request names its own Seerr media record (<see cref="SeerrMediaRequest.MediaId" />)
+///     with no 4K data, so clearing a deleted item's record (design 09) can resolve it; the IDs differ from every TMDb
+///     and Sonarr ID in the scenarios.
 /// </summary>
 internal static class SeerrFixture
 {
@@ -33,6 +35,18 @@ internal static class SeerrFixture
     /// <summary>The series whose TVDb ID the conflicting request carries.</summary>
     public const int ConflictTvdbSeriesId = SeriesFixture.ManualId;
 
+    /// <summary>The Seerr media record of the Harbor Signal request.</summary>
+    public const int RecentlyRequestedMovieMediaId = 60_001;
+
+    /// <summary>The Seerr media record of the Silent Foundry request, which a Seerr clear after its deletion removes.</summary>
+    public const int LongAgoRequestedMovieMediaId = 60_002;
+
+    /// <summary>The Seerr media record of the Cobalt Observatory request, which a Seerr clear after its deletion removes.</summary>
+    public const int RequestedSeriesMediaId = 60_003;
+
+    /// <summary>The Seerr media record of the conflicting TV request.</summary>
+    public const int ConflictRequestMediaId = 60_004;
+
     public static readonly TimeSpan RecentlyRequestedMovieAge = TimeSpan.FromDays(10);
     public static readonly TimeSpan LongAgoRequestedMovieAge = TimeSpan.FromDays(400);
     public static readonly TimeSpan RequestedSeriesAge = TimeSpan.FromDays(20);
@@ -52,31 +66,46 @@ internal static class SeerrFixture
     /// <summary>The Populated scenario's requests.</summary>
     public static IReadOnlyList<SeerrMediaRequest> Populated(DateTimeOffset utcNow) =>
     [
-        MovieRequest(1,
-            RecentlyRequestedMovieId,
-            utcNow - RecentlyRequestedMovieAge,
-            RequesterAId,
-            RequesterAName),
-        MovieRequest(2,
-            LongAgoRequestedMovieId,
-            utcNow - LongAgoRequestedMovieAge,
-            EmailShapedRequesterId,
-            EmailShapedRequesterName),
-        TvRequest(3,
-            RequestedSeriesId,
-            SeriesTvdbId(RequestedSeriesId),
-            utcNow - RequestedSeriesAge,
-            RequesterBId,
-            RequesterBName),
+        OnRecord(MovieRequest(1,
+                RecentlyRequestedMovieId,
+                utcNow - RecentlyRequestedMovieAge,
+                RequesterAId,
+                RequesterAName),
+            RecentlyRequestedMovieMediaId),
+        OnRecord(MovieRequest(2,
+                LongAgoRequestedMovieId,
+                utcNow - LongAgoRequestedMovieAge,
+                EmailShapedRequesterId,
+                EmailShapedRequesterName),
+            LongAgoRequestedMovieMediaId),
+        OnRecord(TvRequest(3,
+                RequestedSeriesId,
+                SeriesTvdbId(RequestedSeriesId),
+                utcNow - RequestedSeriesAge,
+                RequesterBId,
+                RequesterBName),
+            RequestedSeriesMediaId),
 
         // One request whose TMDb TV ID names one series and whose TVDb ID names another.
-        TvRequest(4,
-            ConflictTmdbSeriesId,
-            SeriesTvdbId(ConflictTvdbSeriesId),
-            utcNow - ConflictRequestAge,
-            RequesterAId,
-            RequesterAName),
+        OnRecord(TvRequest(4,
+                ConflictTmdbSeriesId,
+                SeriesTvdbId(ConflictTvdbSeriesId),
+                utcNow - ConflictRequestAge,
+                RequesterAId,
+                RequesterAName),
+            ConflictRequestMediaId),
     ];
+
+    /// <summary>
+    ///     Places <paramref name="request" /> on the Seerr media record <paramref name="mediaId" />, whose 4K status is
+    ///     unknown (no 4K data), as Seerr reports a record that only ever had a regular request.
+    /// </summary>
+    public static SeerrMediaRequest OnRecord(SeerrMediaRequest request, int mediaId) =>
+        request with
+        {
+            MediaId = mediaId,
+            MediaStatus4k = SeerrMediaStatus.Unknown,
+        };
 
     /// <summary>A movie request, with the display name mapped the way the real client maps it.</summary>
     public static SeerrMediaRequest MovieRequest(
