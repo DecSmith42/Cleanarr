@@ -61,4 +61,18 @@ public static class CleanarrTelemetry
 
     public static readonly Histogram<long> RankingCandidateCount =
         Meter.CreateHistogram<long>("cleanarr.ranking.candidates", "movie", "Candidates processed by ranking runs.");
+
+    // Notification metrics carry the channel kind, event kind and category only: never a URL, title or ID.
+    public const string NotificationTickActivityName = "cleanarr.notifications.tick";
+
+    public static readonly Counter<long> NotificationsSent =
+        Meter.CreateCounter<long>("cleanarr.notifications.sent", "send", "Notification sends a receiver accepted.");
+
+    public static readonly Counter<long> NotificationsFailed =
+        Meter.CreateCounter<long>("cleanarr.notifications.failed", "send", "Notification send attempts that failed.");
+
+    public static readonly Counter<long> NotificationsSuppressed =
+        Meter.CreateCounter<long>("cleanarr.notifications.suppressed",
+            "event",
+            "Notification events not sent on their own: expired, held for a digest, or disabled.");
 }
