@@ -935,14 +935,16 @@ distinctive values that cannot appear by chance, for example a token `987654321:
 - **A retry rebuilds its message** from the event rows its send carried, because no message text is stored: runs are
   read again from the run store, kill-switch events by sequence, and unresolved attempts from the current set. An
   attempt reviewed in between drops out; a send left with nothing to describe is closed with its first failure category
-  and no next attempt. A retry starts only while the hour has room, and is not counted as a new send. An
-  unresolved-attempt retry waits for a tick that could read the unresolved set.
+  and no next attempt. A retry adds no send row, but each retry sent takes a place in the tick's room, so the hour never
+  carries more than 12 requests. An unresolved-attempt retry waits for a tick that could read the unresolved set.
 - **A held latched run is named in the digest's `Runs`** (an allowlist field) as well as in its kind line, so the digest
-  opens with the latched line and is never silent.
+  opens with the latched line and is never silent. A digest line's earliest time is when its first event was held,
+  because an event row records when it was written, not when the event happened.
 - **A new-event send whose keys all fail the unique insert** (another tick or process took them) is marked `Failed` with
   `Unknown` and sends nothing, as an empty digest claim does.
 - **Disabled events get no row**, as the status set has no value for them, so they are seen again each tick inside the
-  lookback. Each is counted in `.suppressed` once per process.
+  lookback. Each is counted in `.suppressed` once per process. So turning a toggle on announces the matching events of
+  the last 24 hours (older ones are recorded `Expired`), within the channel's backlog window.
 - **Retention runs after the detection reads**, not before them, because its unresolved rule needs the current set.
   When that set cannot be read, run and kill-switch events are still sent, the unresolved rule is skipped, and the
   sightings are kept. "Two consecutive ticks" counts only ticks that read the set: a tick skipped for an active run

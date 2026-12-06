@@ -327,7 +327,8 @@ public sealed class NotificationDispatcher(
 
         var room = NotificationLimits.SendsPerHour - used;
 
-        // 1. Retries. A retry is another attempt of the same send, not a new send, but none starts while the hour is full.
+        // 1. Retries. A retry is another attempt of the same send, so it adds no send row, but it is still an HTTP
+        // request: each one sent takes a place in this tick's room, so the hour never carries more than the cap.
         if (room > 0)
         {
             var retries = await store
@@ -336,11 +337,15 @@ public sealed class NotificationDispatcher(
 
             foreach (var retry in retries)
             {
+                if (room <= 0)
+                    break;
+
                 if (stopping.IsCancellationRequested)
                     return false;
 
-                await RetryAsync(services, store, retry, settings, detection, tally, stopping)
-                    .ConfigureAwait(false);
+                if (await RetryAsync(services, store, retry, settings, detection, tally, stopping)
+                        .ConfigureAwait(false))
+                    room--;
             }
         }
 
@@ -377,6 +382,14 @@ public sealed class NotificationDispatcher(
             .ConfigureAwait(false);
 
         var pending = new List<NotificationCandidate>();
+
+        // Keys that left detection (past the lookback, or since enabled) no longer need remembering.
+        var detectedKeys = fresh
+            .Select(candidate => channel + "|" + candidate.Key)
+            .ToHashSet(StringComparer.Ordinal);
+
+        _countedDisabled.RemoveWhere(key => key.StartsWith(channel + "|", StringComparison.Ordinal) &&
+                                            !detectedKeys.Contains(key));
 
         foreach (var candidate in fresh.Where(candidate => !recorded.Contains(candidate.Key)))
         {
@@ -547,9 +560,9 @@ public sealed class NotificationDispatcher(
     /// <summary>
     ///     Claims a due retry with one conditional UPDATE and, only if the claim changed the row, rebuilds its message from
     ///     the event rows it carried and sends it again. A message is never stored, so it is built from the same persisted
-    ///     rows as the first attempt.
+    ///     rows as the first attempt. Returns whether a request was sent.
     /// </summary>
-    private async Task RetryAsync(
+    private async Task<bool> RetryAsync(
         IServiceProvider services,
         INotificationStore store,
         NotificationSendRecord retry,
@@ -560,7 +573,7 @@ public sealed class NotificationDispatcher(
     {
         // An unresolved-attempt message is rebuilt from the current set; without it, the retry waits for a later tick.
         if (retry.Kind == NotificationKind.AttemptsNeedReview && detection.Unresolved is null)
-            return;
+            return false;
 
         var events = await store
             .GetEventsForSendAsync(retry.Id, stopping)
@@ -571,7 +584,7 @@ public sealed class NotificationDispatcher(
         if (!await store
                 .TryClaimRetryAsync(retry.Id, retry.Attempts, now, CancellationToken.None)
                 .ConfigureAwait(false))
-            return;
+            return false;
 
         var claimed = retry with
         {
@@ -592,11 +605,13 @@ public sealed class NotificationDispatcher(
                     CancellationToken.None)
                 .ConfigureAwait(false);
 
-            return;
+            return false;
         }
 
         await DeliverAsync(services, store, claimed, message, tally)
             .ConfigureAwait(false);
+
+        return true;
     }
 
     private async Task<NotificationMessage?> RebuildAsync(

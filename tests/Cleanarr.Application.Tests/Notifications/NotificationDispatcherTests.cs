@@ -605,6 +605,29 @@ public sealed class NotificationDispatcherTests
     }
 
     [Fact]
+    public async Task Retries_TakePlacesInTheHourlyLimit()
+    {
+        // Eleven sends this hour, and three retryable failures due: only one request fits.
+        for (var index = 0; index < NotificationLimits.SendsPerHour - 1; index++)
+            _harness.Store.SeedSend(Sent(_harness.Clock.UtcNow.AddMinutes(-30)));
+
+        for (var index = 0; index < 3; index++)
+            _harness.Store.SeedSend(Sent(_harness.Clock.UtcNow.AddMinutes(-60).AddSeconds(-1)) with
+            {
+                Kind = NotificationKind.Test,
+                Status = NotificationSendStatus.Failed,
+                FailureCategory = NotificationFailureCategory.Unreachable,
+                HttpStatus = null,
+                NextAttemptUtc = _harness.Clock.UtcNow.AddMinutes(-1),
+            });
+
+        await TickAsync(_harness.CreateDispatcher());
+
+        Assert.Single(Client.Messages);
+        Assert.Equal(2, _harness.Store.Sends.Count(send => send.Status == NotificationSendStatus.Failed));
+    }
+
+    [Fact]
     public async Task TwoOverlappingClaimsOfOneRetry_SendItOnce()
     {
         Client.Result = call => call == 0
