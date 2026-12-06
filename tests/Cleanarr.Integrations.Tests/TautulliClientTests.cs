@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Text.Json.Serialization;
+
 namespace Cleanarr.Integrations.Tests;
 
 public sealed class TautulliClientTests
@@ -378,6 +381,219 @@ public sealed class TautulliClientTests
         Assert.True(Assert.Single(handler.Requests)
             .CancellationToken.IsCancellationRequested);
     }
+
+    [Fact]
+    public async Task GetUsersAsync_ReadsNumericAndStringIdsAndSendsTheCommand()
+    {
+        const string json = """
+                            {
+                              "response": {
+                                "result": "success",
+                                "message": null,
+                                "data": [
+                                  {
+                                    "user_id": 1001,
+                                    "username": "synthetic-user-a",
+                                    "friendly_name": "Synthetic A",
+                                    "email": "synthetic.a@tautulli.example",
+                                    "thumb": "https://plex.example/users/synthetic-a/avatar",
+                                    "keep_history": 1,
+                                    "is_active": 1
+                                  },
+                                  {
+                                    "user_id": "1002",
+                                    "username": "synthetic-user-b",
+                                    "friendly_name": "Synthetic B",
+                                    "email": "synthetic.b@tautulli.example",
+                                    "keep_history": "0",
+                                    "is_active": 1
+                                  },
+                                  {
+                                    "user_id": "5000000000",
+                                    "keep_history": 1
+                                  }
+                                ]
+                              }
+                            }
+                            """;
+
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        var users = await provider
+            .GetRequiredService<ITautulliClient>()
+            .GetUsersAsync();
+
+        Assert.Equal([new TautulliUser(1001, true), new TautulliUser(1002, false), new TautulliUser(5_000_000_000, true)],
+            users);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal("https://tautulli.example/proxy/tautulli/api/v2", request.Uri.GetLeftPart(UriPartial.Path));
+        var query = request.Query();
+        Assert.Equal(3, query.Count);
+        Assert.Equal("get_users", query["cmd"]);
+        Assert.Equal("json", query["out_type"]);
+        Assert.Equal(ApiKey, query["apikey"]);
+        Assert.DoesNotContain(ApiKey, request.Uri.OriginalString, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{ "response": { "result": "success", "message": null, "data": [] } }""")]
+    [InlineData("""{ "response": { "result": "success", "message": null, "data": null } }""")]
+    [InlineData("""{ "response": { "result": "success", "message": null } }""")]
+    [InlineData("""{ "response": { "result": "success", "message": null, "data": [null] } }""")]
+    public async Task GetUsersAsync_RejectsAnEmptyOrMissingList(string json)
+    {
+        await AssertUsersRejectedAsync(json);
+    }
+
+    [Theory]
+    [InlineData("""{ "user_id": 1001, "keep_history": 1 }, { "user_id": 1001, "keep_history": 1 }""")]
+    [InlineData("""{ "user_id": 1001, "keep_history": 1 }, { "user_id": "1001", "keep_history": 0 }""")]
+    public async Task GetUsersAsync_RejectsDuplicateIds(string rows)
+    {
+        await AssertUsersRejectedAsync(UsersJson(rows));
+    }
+
+    [Theory]
+    [InlineData("2")]
+    [InlineData("-1")]
+    [InlineData("\"2\"")]
+    [InlineData("\"yes\"")]
+    [InlineData("\"\"")]
+    [InlineData("null")]
+    [InlineData("true")]
+    [InlineData("1.5")]
+    public async Task GetUsersAsync_RejectsABadKeepHistory(string value)
+    {
+        await AssertUsersRejectedAsync(UsersJson($$"""{ "user_id": 1001, "keep_history": {{value}} }"""));
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_SkipsTheBuiltInLocalUser()
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(UsersJson(
+            """{ "user_id": 0, "keep_history": 1 }, { "user_id": 1001, "keep_history": 1 }"""));
+        await using var provider = CreateProvider(handler);
+
+        var users = await provider.GetRequiredService<ITautulliClient>().GetUsersAsync();
+
+        var user = Assert.Single(users);
+        Assert.Equal(1001, user.PlexAccountId);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("\"0\"")]
+    public async Task GetUsersAsync_RejectsAListHoldingOnlyTheLocalUser(string value)
+    {
+        await AssertUsersRejectedAsync(UsersJson($$"""{ "user_id": {{value}}, "keep_history": 1 }"""));
+    }
+
+    [Theory]
+    [InlineData("-7")]
+    [InlineData("\"-7\"")]
+    [InlineData("\"abc\"")]
+    [InlineData("\"\"")]
+    [InlineData("\" 12\"")]
+    [InlineData("\"+12\"")]
+    [InlineData("null")]
+    [InlineData("1.5")]
+    [InlineData("\"1.5\"")]
+    [InlineData("[]")]
+    public async Task GetUsersAsync_RejectsAUserIdThatIsNotANonNegativeInteger(string value)
+    {
+        await AssertUsersRejectedAsync(UsersJson($$"""{ "user_id": {{value}}, "keep_history": 1 }"""));
+    }
+
+    [Theory]
+    [InlineData("""{ "keep_history": 1 }""")]
+    [InlineData("""{ "user_id": 1001 }""")]
+    public async Task GetUsersAsync_RejectsAMissingRequiredField(string row)
+    {
+        await AssertUsersRejectedAsync(UsersJson(row));
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_RejectsAFailureEnvelope()
+    {
+        const string json = """{ "response": { "result": "error", "message": "synthetic failure", "data": [] } }""";
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => provider
+            .GetRequiredService<ITautulliClient>()
+            .GetUsersAsync());
+
+        Assert.DoesNotContain("synthetic failure", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_ThrowsForNonSuccessWithoutApiKey()
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(HttpStatusCode.Unauthorized);
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => provider
+            .GetRequiredService<ITautulliClient>()
+            .GetUsersAsync());
+
+        Assert.Equal(HttpStatusCode.Unauthorized, exception.StatusCode);
+        Assert.DoesNotContain(ApiKey, exception.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Uri.EscapeDataString(ApiKey), exception.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_FailureMessagesNameNoUser()
+    {
+        var exception = await AssertUsersRejectedAsync(UsersJson(
+            """{ "user_id": 987654, "keep_history": 1, "username": "synthetic-user" }, { "user_id": 987654, "keep_history": 1 }"""));
+
+        Assert.DoesNotContain("987654", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("synthetic", exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void TautulliUser_BindsNoNameOrEmailAndPrintsNoIdentifier()
+    {
+        var record = typeof(ITautulliClient).Assembly.GetType("Cleanarr.Tautulli.TautulliUserRecord", true)!;
+
+        var bound = record
+            .GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            .Select(static property => property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? property.Name)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.Equal(["keep_history", "user_id"], bound);
+
+        Assert.Equal(["KeepsHistory", "PlexAccountId"],
+            typeof(TautulliUser)
+                .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .Select(static property => property.Name)
+                .Order(StringComparer.Ordinal));
+
+        var user = new TautulliUser(987_654, true);
+        Assert.DoesNotContain("987654", user.ToString(), StringComparison.Ordinal);
+    }
+
+    private static async Task<InvalidDataException> AssertUsersRejectedAsync(string json)
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(() => provider
+            .GetRequiredService<ITautulliClient>()
+            .GetUsersAsync());
+
+        Assert.DoesNotContain(ApiKey, exception.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Uri.EscapeDataString(ApiKey), exception.ToString(), StringComparison.Ordinal);
+
+        return exception;
+    }
+
+    private static string UsersJson(string rows) =>
+        $$"""{ "response": { "result": "success", "message": null, "data": [ {{rows}} ] } }""";
 
     private static ServiceProvider CreateProvider(SnapshotHttpMessageHandler handler) =>
         IntegrationTestServices.Build<ITautulliClient>(handler,

@@ -11,6 +11,7 @@ merge order) are historical and describe nothing that will land.
 | 1. Compose deployment | [01-compose-deployment.md](01-compose-deployment.md) |
 | 2. TLS reverse proxy | [02-reverse-proxy.md](02-reverse-proxy.md) |
 | 3. Seerr request history | [03-seerr-requests.md](03-seerr-requests.md) |
+| 3. Seerr stage 2 | [09-seerr-stage-2.md](09-seerr-stage-2.md) |
 | 4. Sonarr import-list protection | [04-import-list-protection.md](04-import-list-protection.md) |
 | 5. TV critic scoring (closed, not planned) | [05-tv-critic-scoring.md](05-tv-critic-scoring.md) |
 | 6. Per-season TV cleanup | [06-season-cleanup.md](06-season-cleanup.md) |
@@ -70,8 +71,9 @@ Recorded 2026-11-28. These override the matching open decision in each design.
     season (or a whole-series request).
   - The rule may be enabled while Seerr is unconfigured, with a warning; deletions are then refused.
 - **Item 3 stage 2 (2026-12-05):** build both remaining Seerr parts, the requester watch signal and clearing the Seerr
-  media record after a deletion (design 09). Design 09's open decisions are recorded here once the owner has reviewed
-  it.
+  media record after a deletion (design 09). The owner merged design 09 on 2026-12-06 with no comments, so each of its
+  open decisions O1-O10 takes the design's recommendation. In particular, the requester rule's contribution is
+  persisted like every other one, with fixed texts (O1), and an unmatched requester counts only in the denominator (O2).
 - **Items 5-8:** every remaining open decision takes the design's recommendation, including the proposals agents made
   in design 06 (10-minute season attempt cap, `Pending -> Refused` transition, `ConditionsChanged` and
   `TimeLimitReached` categories) and design 08 (30-second lock wait, 1 GiB measurement agreement). Any can be revisited
@@ -218,7 +220,7 @@ and 06 both follow this.
     `IVolumeModeIndicator` wired to the registered `StorageLayout`).
 13. Done: 08 PR 4 (execution behind the per-library Execute policy and the `Automation:AllowExecution` master switch,
     with X3-X6 in place; ships item 8). Differences from the design are listed under PR 4 in design 08.
-14. 09 PRs 1-4 (Seerr stage 2). PRs 1-2 (the requester watch signal) can start once the design is reviewed. PR 3
+14. 09 PRs 1-4 (Seerr stage 2). In progress: PR 1 (the Seerr and Tautulli user reads). PR 2 follows PR 1. PR 3
     (the clearing foundation) builds on 08 PR 4, because both change `DeletionAuditor` and the automated path. PR 4
     follows PR 3.
 15. Under review: 08 PR 5, notifications ([design 10](10-automation-notifications.md)). If accepted, its three

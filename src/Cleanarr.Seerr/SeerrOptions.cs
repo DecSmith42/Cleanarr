@@ -18,6 +18,12 @@ public sealed class SeerrOptions
     /// <summary>The largest accepted <see cref="MaxRequests" />.</summary>
     public const int MaxMaxRequests = 1_000_000;
 
+    /// <summary>The smallest accepted <see cref="MaxUsers" />.</summary>
+    public const int MinMaxUsers = 1;
+
+    /// <summary>The largest accepted <see cref="MaxUsers" />.</summary>
+    public const int MaxMaxUsers = 1_000_000;
+
     /// <summary>The largest accepted <see cref="MaxRateLimitRetries" />.</summary>
     public const int MaxMaxRateLimitRetries = 5;
 
@@ -39,7 +45,9 @@ public sealed class SeerrOptions
     /// </summary>
     public string ApiKey { get; set; } = string.Empty;
 
-    /// <summary>Requests per page, always sent as <c>take</c> because the server default is 10.</summary>
+    /// <summary>
+    ///     Requests or users per page, always sent as <c>take</c> because the server default is 10.
+    /// </summary>
     public int PageSize { get; set; } = 100;
 
     /// <summary>
@@ -47,6 +55,12 @@ public sealed class SeerrOptions
     ///     returned silently capped.
     /// </summary>
     public int MaxRequests { get; set; } = 50_000;
+
+    /// <summary>
+    ///     A safety cap on the users read from the Seerr user list. More than this fails the read; the list is never
+    ///     returned silently capped.
+    /// </summary>
+    public int MaxUsers { get; set; } = 10_000;
 
     /// <summary>Extra attempts after an HTTP 429 response. Every call is a GET, so retrying is safe.</summary>
     public int MaxRateLimitRetries { get; set; } = 2;

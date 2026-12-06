@@ -3,6 +3,7 @@ namespace Cleanarr.Tautulli;
 public sealed class TautulliClient : ITautulliClient
 {
     private const int HistoryPageSize = 1000;
+    private const long LocalUserId = 0;
     private readonly string _apiKey;
     private readonly HttpClient _httpClient;
 
@@ -373,6 +374,47 @@ public sealed class TautulliClient : ITautulliClient
             throw new InvalidDataException("Tautulli returned incomplete or truncated children metadata.");
 
         return children;
+    }
+
+    public async Task<IReadOnlyList<TautulliUser>> GetUsersAsync(CancellationToken cancellationToken = default)
+    {
+        var requestUri = string.Concat("api/v2?cmd=get_users&out_type=json&apikey=", Uri.EscapeDataString(_apiKey));
+
+        var rows = await SendTvAsync<IReadOnlyList<TautulliUserRecord?>>(requestUri, cancellationToken)
+            .ConfigureAwait(false);
+
+        // Tautulli answers [] when its database query fails, so an empty list is a failed read, never "no users".
+        if (rows is null || rows.Count == 0)
+            throw new InvalidDataException("Tautulli returned an empty user list.");
+
+        var users = new List<TautulliUser>(rows.Count);
+        var ids = new HashSet<long>();
+
+        // Messages are fixed and name no user.
+        foreach (var row in rows)
+        {
+            if (row is null || row.UserId < 0)
+                throw new InvalidDataException("Tautulli returned a user without a valid ID.");
+
+            // Tautulli adds a built-in "Local" user with ID 0 for unauthenticated sessions. It is no plex.tv account,
+            // so no Seerr user can match it, and it is skipped.
+            if (row.UserId == LocalUserId)
+                continue;
+
+            if (row.KeepHistory is not (0 or 1))
+                throw new InvalidDataException("Tautulli returned a user with an invalid history setting.");
+
+            if (!ids.Add(row.UserId))
+                throw new InvalidDataException("Tautulli returned the same user more than once.");
+
+            users.Add(new(row.UserId, row.KeepHistory == 1));
+        }
+
+        // The server owner is always listed, so a list holding only the Local user is a failed read too.
+        if (users.Count == 0)
+            throw new InvalidDataException("Tautulli returned an empty user list.");
+
+        return users;
     }
 
     private async Task<T?> SendTvAsync<T>(string requestUri, CancellationToken cancellationToken)

@@ -18,7 +18,7 @@ public sealed class RedirectTests
         foreach (var client in new[]
                  {
                      "radarr", "radarr-mediamanagement", "sonarr", "sonarr-mediamanagement", "plex", "tautulli",
-                     "tmdb", "seerr",
+                     "tautulli-users", "tmdb", "seerr", "seerr-users",
                  })
         foreach (var status in RedirectStatuses)
             data.Add(client, status);
@@ -104,10 +104,14 @@ public sealed class RedirectTests
                 .GetIdentityAsync(),
             "tautulli" => provider.GetRequiredService<ITautulliClient>()
                 .GetTautulliInfoAsync(),
+            "tautulli-users" => provider.GetRequiredService<ITautulliClient>()
+                .GetUsersAsync(),
             "tmdb" => provider.GetRequiredService<ITmdbClient>()
                 .GetMovieDetailsAsync(603),
             "seerr" => provider.GetRequiredService<ISeerrClient>()
                 .GetStatusAsync(),
+            "seerr-users" => provider.GetRequiredService<ISeerrClient>()
+                .GetUsersAsync(),
             _ => throw new ArgumentOutOfRangeException(nameof(client), client, null),
         };
 

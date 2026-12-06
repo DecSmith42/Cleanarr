@@ -2,13 +2,23 @@ namespace Cleanarr.Seerr;
 
 /// <summary>
 ///     The read-only Seerr client. Every call is a GET, so a 429 retry is always safe. No exception message contains the
-///     base URL, the API key, a query string, a response body, a requester, or a title; the client has no logger.
+///     base URL, the API key, a query string, a response body, a requester, a user, or a title; the client has no
+///     logger.
 /// </summary>
 public sealed class SeerrClient : ISeerrClient
 {
     // ADMIN (2) implies every permission; MANAGE_REQUESTS (16) and REQUEST_VIEW (16384) each let a caller see every
     // request. Without one, Seerr silently returns only the caller's own requests.
     private const long ViewAllRequestsPermissions = 2 | 16 | 16384;
+
+    // ADMIN (2) or MANAGE_USERS (8). Without one, Seerr silently leaves plexId out of every user it lists.
+    private const long ReadUserPlexLinksPermissions = 2 | 8;
+
+    private const string ViewAllRequestsRequired =
+        "The Seerr API key cannot view every request, so request history would be incomplete.";
+
+    private const string ReadUserPlexLinksRequired =
+        "The Seerr API key cannot read users' Plex accounts; it needs the Admin or Manage Users permission.";
 
     private const string CurrentUserPath = "api/v1/auth/me";
     private const string StatusPath = "api/v1/status";
@@ -19,6 +29,7 @@ public sealed class SeerrClient : ISeerrClient
     private readonly HttpClient _httpClient;
     private readonly int _maxRateLimitRetries;
     private readonly int _maxRequests;
+    private readonly int _maxUsers;
     private readonly int _pageSize;
     private readonly TimeSpan _timeout;
     private readonly TimeProvider _timeProvider;
@@ -33,6 +44,7 @@ public sealed class SeerrClient : ISeerrClient
         _httpClient = httpClient;
         _pageSize = Math.Clamp(value.PageSize, SeerrOptions.MinPageSize, SeerrOptions.MaxPageSize);
         _maxRequests = Math.Clamp(value.MaxRequests, SeerrOptions.MinMaxRequests, SeerrOptions.MaxMaxRequests);
+        _maxUsers = Math.Clamp(value.MaxUsers, SeerrOptions.MinMaxUsers, SeerrOptions.MaxMaxUsers);
         _maxRateLimitRetries = Math.Clamp(value.MaxRateLimitRetries, 0, SeerrOptions.MaxMaxRateLimitRetries);
         _timeout = value.Timeout >= SeerrOptions.MinTimeout && value.Timeout <= SeerrOptions.MaxTimeout
             ? value.Timeout
@@ -64,12 +76,8 @@ public sealed class SeerrClient : ISeerrClient
         var retrievedUtc = _timeProvider.GetUtcNow();
         var sinceUtc = since?.ToUniversalTime();
 
-        var user = await GetAsync<SeerrCurrentUser>(CurrentUserPath, cancellationToken)
+        await RequirePermissionAsync(ViewAllRequestsPermissions, ViewAllRequestsRequired, cancellationToken)
             .ConfigureAwait(false);
-
-        if (!CanViewAllRequests(user))
-            throw new InvalidDataException(
-                "The Seerr API key cannot view every request, so request history would be incomplete.");
 
         var requests = new List<SeerrMediaRequest>();
         var byId = new Dictionary<int, SeerrMediaRequest>();
@@ -147,6 +155,107 @@ public sealed class SeerrClient : ISeerrClient
             if (page.Results.Count < _pageSize)
                 throw new InvalidDataException("Seerr request history was truncated.");
         }
+    }
+
+    public async Task<SeerrUserList> GetUsersAsync(CancellationToken cancellationToken = default)
+    {
+        var retrievedUtc = _timeProvider.GetUtcNow();
+
+        var caller = await RequirePermissionAsync(ReadUserPlexLinksPermissions, ReadUserPlexLinksRequired, cancellationToken)
+            .ConfigureAwait(false);
+
+        var users = new List<SeerrUser>();
+        int? total = null;
+        int? previousId = null;
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var page = await GetAsync<SeerrUserPage>(BuildUserPageUri(users.Count), cancellationToken)
+                .ConfigureAwait(false);
+
+            if (page.PageInfo is null || page.Results is null || page.PageInfo.Results < 0)
+                throw new InvalidDataException("Seerr returned an incomplete user page.");
+
+            // Any change in the total means a user was added or removed mid-paging, so offset paging may have skipped
+            // or repeated a user. The caller retries on its next run.
+            if (total.HasValue && total.Value != page.PageInfo.Results)
+                throw new InvalidDataException("Seerr user list changed during paging.");
+
+            total = page.PageInfo.Results;
+
+            if (total.Value > _maxUsers)
+                throw new InvalidDataException("Seerr user list exceeds MaxUsers and would be truncated.");
+
+            if (page.Results.Count > _pageSize)
+                throw new InvalidDataException("Seerr returned more users than the page size.");
+
+            foreach (var row in page.Results)
+            {
+                var user = MapUser(row);
+
+                // The list is ordered by ID, so strictly increasing IDs also rule out a repeated user. Unlike request
+                // history, an identical repeat is not tolerated: the order is the completeness check.
+                if (previousId >= user.Id)
+                    throw new InvalidDataException("Seerr returned users out of order or repeated.");
+
+                previousId = user.Id;
+                users.Add(user);
+            }
+
+            if (users.Count > total.Value)
+                throw new InvalidDataException("Seerr returned more users than its reported total.");
+
+            if (users.Count == total.Value)
+            {
+                // The key's own user is always listed, so a list without it (an empty one included) is incomplete.
+                if (!users.Exists(user => user.Id == caller.Id))
+                    throw new InvalidDataException("Seerr user list does not include the API key's own user.");
+
+                return new(users.ToArray(), retrievedUtc);
+            }
+
+            if (page.Results.Count < _pageSize)
+                throw new InvalidDataException("Seerr user list was truncated.");
+        }
+    }
+
+    private string BuildUserPageUri(int skip) =>
+        string.Concat("api/v1/user?take=",
+            _pageSize.ToString(CultureInfo.InvariantCulture),
+            "&skip=",
+            skip.ToString(CultureInfo.InvariantCulture),
+            "&sortDirection=asc");
+
+    private static SeerrUser MapUser(SeerrUserDto? row)
+    {
+        // Messages are fixed and name no user.
+        if (row is null || row.Id <= 0)
+            throw new InvalidDataException("Seerr returned a user without a valid ID.");
+
+        if (row.PlexId is <= 0)
+            throw new InvalidDataException("Seerr returned a user with an invalid Plex account ID.");
+
+        var kind = row.UserType is >= (int)SeerrUserKind.Plex and <= (int)SeerrUserKind.Emby
+            ? (SeerrUserKind)row.UserType
+            : SeerrUserKind.Unknown;
+
+        return new(row.Id, kind, row.PlexId);
+    }
+
+    private async Task<SeerrCurrentUser> RequirePermissionAsync(
+        long permissions,
+        string failureMessage,
+        CancellationToken cancellationToken)
+    {
+        var user = await GetAsync<SeerrCurrentUser>(CurrentUserPath, cancellationToken)
+            .ConfigureAwait(false);
+
+        if ((user.Permissions & permissions) == 0)
+            throw new InvalidDataException(failureMessage);
+
+        return user;
     }
 
     private string BuildRequestPageUri(int skip) =>

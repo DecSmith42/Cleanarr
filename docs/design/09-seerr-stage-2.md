@@ -1,8 +1,8 @@
 # Design: Seerr stage 2, the requester watch signal and clearing Seerr records
 
-Status: proposed, awaiting the owner's review; not implemented. This is the implementation design for
-[`ROADMAP.md`](../../ROADMAP.md) item 3's two remaining parts. The owner approved building both on 2026-12-05; this
-design itself is not yet approved:
+Status: accepted on 2026-12-06, with every open decision taking its recommendation; being implemented (PR 1 in
+progress). This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 3's two remaining parts. The
+owner approved building both on 2026-12-05:
 
 - **A. Requester watch signal.** A scored rule, off by default, for movies and whole series. It adds cleanup pressure
   when the people who requested an item in Seerr have not played it.
@@ -185,9 +185,10 @@ The reasons are internal enum values. They are counted per run for the debug log
    `InvalidDataException`, and the list counts as unavailable.
 3. Return `SeerrUser(int Id, SeerrUserKind Kind, long? PlexAccountId)`. `ToString` prints nothing but the count.
 
-`ITautulliClient.GetUsersAsync` sends `cmd=get_users`, rejects an empty list and any row whose `user_id` is not a
-positive integer or whose `keep_history` is not 0 or 1, rejects duplicate `user_id` values, and returns
-`TautulliUser(long PlexAccountId, bool KeepsHistory)`.
+`ITautulliClient.GetUsersAsync` sends `cmd=get_users`, skips Tautulli's built-in "Local" user (`user_id` 0, which
+`plexpy/__init__.py` inserts for unauthenticated sessions and `get_users` returns), rejects an empty list or one
+holding only that user, any row whose `user_id` is negative or not an integer or whose `keep_history` is not 0 or 1,
+and duplicate `user_id` values, and returns `TautulliUser(long PlexAccountId, bool KeepsHistory)`.
 
 Both reads run at most once per ranking run, and only while that library's requester rule is enabled.
 
