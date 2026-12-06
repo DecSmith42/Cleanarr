@@ -79,10 +79,10 @@ switch (see the README). These extensions would each need their own design first
 
 ### Not yet decided: automation notifications
 
-Notify the admin (for example by webhook or push) when an execute run deletes something or latches its library. Today
-visibility comes from `/automation`, the layout banners, `/deletions`, logs and metrics. An outbound channel is a new
-integration with its own secret and sends data off the host, so it needs a design for the channel, the secret handling
-and what a message may contain.
+Notify the admin (by webhook, ntfy or Apprise) when an automation run deletes something, stops or is interrupted,
+when automation is paused or resumed, and when a deletion attempt needs review. A design is under review
+([`docs/design/10-automation-notifications.md`](docs/design/10-automation-notifications.md)); nothing is built until
+the owner accepts it. Today visibility comes from `/automation`, the layout banners, `/deletions`, logs and metrics.
 
 ### Not yet decided: automation with several storage volumes
 
