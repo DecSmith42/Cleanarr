@@ -158,6 +158,10 @@ public sealed class RadarrLibraryQueryServiceTests
         public Task<RadarrImportListMovie[]> GetImportListMoviesAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
+        public Task<RadarrMediaManagementSettings> GetMediaManagementSettingsAsync(
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task DeleteMovieAsync(int movieId, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
@@ -178,6 +182,10 @@ public sealed class RadarrLibraryQueryServiceTests
             TautulliChildrenParent parent,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException("Children metadata is not used by this fake yet.");
+
+        public Task<IReadOnlyList<TautulliActivitySession>> GetActivityAsync(
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
 
         public Task<TautulliShowMetadata> GetShowMetadataAsync(
             int ratingKey,

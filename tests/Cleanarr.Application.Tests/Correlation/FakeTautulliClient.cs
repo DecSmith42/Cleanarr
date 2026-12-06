@@ -40,6 +40,10 @@ public sealed class FakeTautulliClient : ITautulliClient
         CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Children metadata is not used by this fake yet.");
 
+    public Task<IReadOnlyList<TautulliActivitySession>> GetActivityAsync(
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
     public Task<TautulliShowMetadata> GetShowMetadataAsync(
         int ratingKey,
         CancellationToken cancellationToken = default) =>

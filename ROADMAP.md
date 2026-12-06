@@ -54,15 +54,19 @@ unresolved list must never be treated as having no members.
 
 ### Not yet decided: deletions that may free no space
 
-Detect hardlinked or recycle-bin deletions that may free no space. Today the README documents both as limitations of
-the storage previews.
+**Done:** the recycle-bin half. The ranking pages and `/storage` warn when Radarr's or Sonarr's recycle bin is set, or
+when the setting cannot be read (design 07 optional PR 7). The warning changes no preview.
+
+**Not yet decided:** detecting hardlinked files, which still free no space while another link remains. The README
+documents it as a limitation of the storage previews (design 07 open decision 6, optional PR 8).
 
 ## Longer term: wider cleanup scope
 
 ### 6. Per-episode TV cleanup
 
-**Today:** seasons can be ranked, previewed, protected, and deleted one at a time from their rows (see the README).
-Episodes are never candidates, and there is no bulk season deletion.
+**Today:** seasons can be ranked, previewed, protected, and deleted from their rows or through a rank of the season
+preview, one season per attempt (see the README). Each season attempt rechecks Tautulli for plays of that season since
+the ranking, and for one in progress, first. Episodes are never candidates.
 
 **Not yet decided:** episode-level candidates, only if seasons prove insufficient. The TV run records aggregate season
 diagnostics to decide it. Reconsider if, over at least two monthly reviews, a large share of otherwise eligible TV bytes
@@ -77,10 +81,10 @@ switch (see the README). These extensions would each need their own design first
 
 ### Not yet decided: automation notifications
 
-Notify the admin (for example by webhook or push) when an execute run deletes something or latches its library. Today
-visibility comes from `/automation`, the layout banners, `/deletions`, logs and metrics. An outbound channel is a new
-integration with its own secret and sends data off the host, so it needs a design for the channel, the secret handling
-and what a message may contain.
+Notify the admin (by webhook, ntfy or Apprise) when an automation run deletes something, stops or is interrupted,
+when automation is paused or resumed, and when a deletion attempt needs review. A design is under review
+([`docs/design/10-automation-notifications.md`](docs/design/10-automation-notifications.md)); nothing is built until
+the owner accepts it. Today visibility comes from `/automation`, the layout banners, `/deletions`, logs and metrics.
 
 ### Not yet decided: automation with several storage volumes
 

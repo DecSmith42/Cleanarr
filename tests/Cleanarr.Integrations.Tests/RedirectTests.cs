@@ -17,7 +17,8 @@ public sealed class RedirectTests
 
         foreach (var client in new[]
                  {
-                     "radarr", "sonarr", "plex", "tautulli", "tautulli-users", "tmdb", "seerr", "seerr-users",
+                     "radarr", "radarr-mediamanagement", "sonarr", "sonarr-mediamanagement", "plex", "tautulli",
+                     "tautulli-users", "tmdb", "seerr", "seerr-users",
                  })
         foreach (var status in RedirectStatuses)
             data.Add(client, status);
@@ -93,8 +94,12 @@ public sealed class RedirectTests
         {
             "radarr" => provider.GetRequiredService<IRadarrClient>()
                 .GetMoviesAsync(),
+            "radarr-mediamanagement" => provider.GetRequiredService<IRadarrClient>()
+                .GetMediaManagementSettingsAsync(),
             "sonarr" => provider.GetRequiredService<ISonarrClient>()
                 .GetSeriesAsync(),
+            "sonarr-mediamanagement" => provider.GetRequiredService<ISonarrClient>()
+                .GetMediaManagementSettingsAsync(),
             "plex" => provider.GetRequiredService<IPlexClient>()
                 .GetIdentityAsync(),
             "tautulli" => provider.GetRequiredService<ITautulliClient>()

@@ -117,6 +117,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddScoped<IStorageRecommendationWorkflow, StorageRecommendationWorkflow>();
         services.AddScoped<IRankingQueryService, RankingQueryService>();
         services.AddScoped<IStorageOverviewService, StorageOverviewService>();
+        services.AddScoped<IRecycleBinStatusService, RecycleBinStatusService>();
         services.AddScoped<IRankingSettingsService, RankingSettingsService>();
 
         services.AddSingleton(new RankingSchedulerOptions

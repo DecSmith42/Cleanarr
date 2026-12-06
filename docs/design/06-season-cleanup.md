@@ -1,8 +1,8 @@
 # Design: per-season TV cleanup (and when to go per-episode)
 
-Status: shipped through PR 5. PRs 1-5 (section 15) are implemented: read-only season source data, preview-only
+Status: shipped through PR 6a. PRs 1-5 (section 15) are implemented: read-only season source data, preview-only
 season ranking, season protections with the season preview, the audit and Sonarr write foundation, and single-row
-season deletion. The optional PR 6 items are not. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 6,
+season deletion. Of the optional PR 6 items, 6a (bulk season deletion through rank) and 6c (the targeted watch recheck, O5) are implemented; 6b is not. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 6,
 "Per-season and per-episode TV cleanup". It covers season-level candidates in full. Episode-level candidates are out of
 scope, and [section 14](#14-episode-level-candidates-what-would-trigger-them) says what evidence would justify them.
 
@@ -126,11 +126,12 @@ Tautulli `get_children_metadata`, with paths and titles removed.
 | # | Fact | Status and source |
 |---|---|---|
 | T1 | `get_history` rows include `parent_rating_key`, `parent_media_index` (season number), `media_index` (episode number), `grandparent_rating_key`, `rating_key`, `row_id`, and `guid`. `parent_title` can be empty. | Verified from the example response at `docs.tautulli.com/api-reference`. PR 1: public, via summary: `datafactory.py` `get_datatables_history` copies `parent_rating_key`, `parent_media_index`, and `media_index` from the history table without casting. Nullability is still assumed, so the client reads a missing, empty, negative, or unparsable value as null. |
-| T2 | `get_history` accepts `parent_rating_key` and `grandparent_rating_key` filters. | Verified: same page. PR 1: not rechecked. |
+| T2 | `get_history` accepts `parent_rating_key` and `grandparent_rating_key` filters. | Verified: same page. PR 1: not rechecked. PR 6c does not use either filter (O5): it reads all episode history since shortly before the ranking and resolves each show key itself. |
 | T3 | `get_children_metadata` takes `rating_key` and `media_type`. It returns `children_list`, whose entries include `media_index`, `rating_key`, `parent_media_index`, and `parent_rating_key`. | Verified: same page. PR 1: public. `pmsconnect.get_item_children` (read verbatim) requests `/library/metadata/{key}/children` with no paging and no `excludeAllLeaves`, keeps every `Directory` or `Video` element without checking for a rating key, sets `children_count` from the container `size`, and returns count 0 with an empty list for an empty container. The API name maps to `webserve.py` `get_children_metadata_details` (via summary). **Assumed:** that Plex can include an "All episodes" entry among a show's seasons, with no rating key and no type. The client skips at most one such entry for a show, which can only make the season set smaller and so fails a numbering check rather than passing it, and rejects every other unverifiable result, an empty list included. |
 | T4 | `get_metadata` for an episode returns `guids`, including a `tvdb://` episode GUID, plus `parent_media_index` and `media_index`. | Verified: same page. Used only as an optional strengthening (O6). PR 1: not rechecked. |
 | T5 | `parent_media_index` in a history row is the Plex season number at play time. | **Assumed.** Section 7.2 limits the impact if Plex's ordering changed after the play. PR 1: not rechecked. |
 | T6 | Plex lists each episode of a multi-episode file as its own episode item. | **Assumed.** If not, the numbering check in section 7.2 fails closed for that series. PR 1: not rechecked. |
+| T7 | `get_activity` returns `stream_count` (a string) and `sessions`, each with `media_type`, `state`, `user_id`, `rating_key`, `grandparent_rating_key`, `parent_media_index`, `media_index`, `grandparent_title` and `guid`, with empty strings for missing values. A session is listed only while it is running and reaches history only when it stops. | From the example response at `docs.tautulli.com/api-reference` (PR 6c). **Not verified** against a running Tautulli. The client accepts `stream_count` as a string or a number, reads a missing, empty or unparsable key or index as null (which the recheck treats as unresolved), and rejects a list whose length differs from the stream count or a session with no media type. |
 
 ## 4. Current state
 
@@ -739,7 +740,9 @@ throw is audited as `Refused`, `IdentityChanged`, or `Failed`, and **nothing is 
    `WithRankedWatch` does for the series.
 7. **Season re-evaluation.** Run only the season-specific parts of the season evaluator (the season findings in
    section 6.1 and the season vetoes in section 6.2) with the current policy and rules. Every finding becomes a refusal
-   reason. Add a season-level equivalent of `watch-stale`.
+   reason. Add a season-level equivalent of `watch-stale`. PR 6c adds a live watch recheck after step 8 (section
+   11.9 and O5): Tautulli plays of the season since the ranking or in progress, or activity or history that cannot be
+   read or attributed, refuse.
 8. **Race checks** (section 11.9). Refuse with `season-files-changed`, `season-episodes-changed`,
    `season-download-queued`, or `season-already-clean` as they apply.
 9. **Sonarr settings.** Read media-management settings. If either value differs from the request's expectation, refuse
@@ -865,7 +868,9 @@ When the admin chose "leave unchanged", there is no monitoring step, and the ord
 - Bulk season deletion (PR 6): one attempt per season, each with its own gate check, as for series. The bulk loop
   stops at the **first** attempt whose outcome is `Incomplete`, `Failed` with `DeleteRequestSent`, or `Pending`.
   Sonarr is then in a state the admin should look at before more writes. A `Refused` (including `Busy`) or
-  `IdentityChanged` attempt does not stop the loop.
+  `IdentityChanged` attempt does not stop the loop. As built (PR 6a): an attempt whose outcome could not be recorded
+  also stops it, because its entry stays `Pending`; every thrown attempt (refused, busy, identity changed, audit
+  unavailable, a source failure during revalidation) stopped before its write-ahead, so it does not stop the loop.
 - Accepted residual risk, extending the one in AGENTS.md: if the session ends while a season's steps are running, the
   remaining files of that season are still deleted, because the admin confirmed the whole season while signed in. The
   next season in a bulk action is refused.
@@ -885,7 +890,7 @@ When the admin chose "leave unchanged", there is no monitoring step, and the ord
 | A TV protection rule or the TV policy is saved during the attempt | The step recheck sees a policy version other than `RevalidationPolicyVersion`, or a rule with `UpdatedUtc` at or after `RevalidationStartedUtc` | Stop with `ConditionsChanged` before the next file step, whether or not the change would veto the season. A retry revalidates against it. |
 | The series is deleted or re-added during the attempt | The step recheck finds the file gone, or the DELETE gets 404 and the list read fails or shows the files gone | A step already sent ends `AlreadyAbsent` or `Failed`. The attempt stops there, or at the next step's recheck with `ConditionsChanged`. |
 | The attempt runs long (slow or timing-out requests) | `SeasonAttemptMaxDuration` has passed since `RevalidationStartedUtc` (step 13.1) | Stop with `TimeLimitReached`. A retry is a new, fully revalidated attempt. |
-| Watch activity after the ranking | Not detected by default. The freshness threshold applies, as for series. | Accepted, as today. O5 proposes a targeted Tautulli recheck. |
+| Watch activity after the ranking | PR 6c (O5): revalidation reads Tautulli's current activity and then its episode history since the ranking's watch as-of time, resolves each show key against the series, and attributes the series' rows and live episode sessions to seasons with the ranking's numbering proof | A play of the season, finished or in progress, refuses `season-watched-since-ranking`. Activity or history that cannot be read refuses `season-watch-recheck-unavailable`; a show key or row that cannot be resolved or attributed refuses `season-watch-recheck-unresolved`. Plays of other seasons, and of shows proven to be other series, do not refuse. Whole-series deletion is unchanged: the freshness threshold applies. A play during the attempt itself is not rechecked (the step recheck stays cheap, O11). |
 
 ### 11.10 After a deletion
 
@@ -1371,10 +1376,24 @@ As shipped in PR 5 (where the code differs from the sections above):
 ### PR 6 (optional, each separately reviewable)
 
 - **6a. Bulk season deletion through rank,** in season preview mode, with the stop rule from section 11.8. E2E covers
-  stopping at the first `Incomplete`.
+  stopping at the first `Incomplete`. **Done.** As built: `SeasonBulkDeletion` (Application, static) selects the
+  reloaded season preview's seasons through the chosen rank (refusing in volume mode or when the reloaded preview is
+  withheld) and runs one `ISonarrSeasonManagementService.DeleteSeasonAsync` attempt per season with
+  `DeletionTrigger.Bulk`; the season service and the revalidators are unchanged. The page runs every target's preflight
+  before confirming and refuses if any fails or the Sonarr settings they read differ. `SeasonBulkDeleteDialog` lists the
+  targets and takes one required monitoring choice for all of them, and each request takes its confirmed files and
+  expected settings from its own preflight. `SeasonDeletionResult` has no `DeleteRequestSent`, so the stop rule derives it from
+  the file-step counts (a file step deleted, unknown or failed), which tests pin against the audit entry. An outcome
+  that could not be recorded also stops the loop, because its entry stays `Pending`. Every thrown attempt stopped
+  before its write-ahead, so it does not stop the loop.
 - **6b. `SeasonCandidatesInActiveSeries`** (D14), with `season-latest` and `season-has-unaired`. Domain tests show that
   explicit rules still veto in this mode.
-- **6c. Targeted watch recheck** (O5), if the owner wants it.
+- **6c. Targeted watch recheck** (O5). Done. `SeasonWatchRecheck` runs inside the season service's revalidation, after
+  the race checks and before the queue and settings reads, and only when the ranked season watch is available, and reports its reason with the other
+  season reasons. The show resolution rules moved out of `TvWatchAggregator` into `TvShowAncestry`, which both use;
+  attribution reuses `TvSeasonWatchAttribution`. One client call was added, `ITautulliClient.GetActivityAsync`
+  (`get_activity`), with integration tests; the ranking's history read keeps `include_activity=0`.
+  Bulk season deletion calls the same service and inherits the recheck. The choices are recorded under O5.
 
 ## 16. Documentation updates
 
@@ -1413,6 +1432,8 @@ addresses (X8).
 | Season scores are mistaken for series scores | Medium | Low | Separate tables and toggle. They are never sorted together. Labels say "season score". |
 | Merge conflicts with item 5 migrations (historical: item 5 is closed) | High | Low | Merge order in section 8.4. |
 | More Tautulli calls per run | Medium | Low | Off by default. Children calls only for series with history and a possible candidate. |
+| Season deletion depends on Tautulli being reachable (PR 6c) | Medium | Low | Accepted with O5: an unreachable or incomplete Tautulli refuses season deletion, never allows it. Whole-series deletion does not read Tautulli. |
+| A session that started more than a day before the ranking and was recorded after it is missed by the recheck (PR 6c) | Low | Low | History is read from one day before the ranking's watch as-of time, and a row counts as new when it stopped after that time. Longer paused sessions are a documented residual. |
 
 ## 18. Open decisions for the owner
 
@@ -1426,10 +1447,10 @@ listed below, so no open decision is removed; the affected decisions (D4, D7, D9
 | O2 | Should the dialog remember the last monitoring choice? | No. Keep the choice explicit every time, with nothing preselected. |
 | O3 | Should the season's own `monitored` flag also be turned off? Without it, episodes added to that season later by a metadata refresh may be monitored (assumed). That needs either a raw-JSON round trip of `PUT api/v3/series/{id}` or verification of `seasonpass` (S9, S10). | Not in this item. Revisit after PR 5 if re-downloads of new episodes in cleaned seasons are seen. |
 | O4 | Should the session gate run between the files of one season? | No. The season is the confirmed unit, and stopping halfway leaves a worse state. This extends the existing accepted residual risk, and AGENTS.md says so. |
-| O5 | Should season revalidation re-query Tautulli for plays of that season since the ranking (`get_history` filtered by `grandparent_rating_key`, T2), refusing when Tautulli is unavailable? | Yes, as PR 6c. It is cheap and season-specific. It makes season deletion depend on Tautulli being reachable, which series deletion does not. |
+| O5 | Should season revalidation re-query Tautulli for plays of that season since the ranking (`get_history` filtered by `grandparent_rating_key`, T2), refusing when Tautulli is unavailable? | **Resolved: built as PR 6c** (owner approval 2026-12-05), with these choices. **When:** in season revalidation, after the race checks and before the Sonarr queue and settings reads (which stay closest to the first send), and only when the ranked season watch is available (otherwise `season-watch-stale` already refuses); not in the step recheck. **Since:** the ranked series row's watch as-of time (the run's watch window end). History is read from one day before it, because Tautulli dates a row by when its session started and records it when it stops; a row counts as new when it started at or after the as-of time, stopped at or after five minutes before it (clock skew), or has no stop time. **Show keys:** no `grandparent_rating_key` filter. Show keys are not persisted (section 7.4), and filtering on keys known from the ranking would read a key it never saw (a show re-added in Plex) as no plays. The recheck reads all episode history in that window with the existing strict, paged `get_history` read and resolves each show key in the new rows against the series alone, by show metadata and then the rows' GUIDs, with the ranking's rules (`TvShowAncestry`). A source that names conflicting identifiers (two of one kind) refuses; it never falls through to a weaker one. When neither names any identifier (a show removed from Plex, with `plex://` episode GUIDs), the rows' title bounds the key as the ranking does: one shared title that differs from the series' title is another show. Rows of another show are ignored; any other key (no title, several titles, or the series' own title) refuses. The identity cache is not read or written. **Attribution:** the series' new rows go through `TvSeasonWatchAttribution` against the revalidated Sonarr episodes: the same index checks and numbering proof as the ranking, with Plex children read for the show keys in the new rows. **Live sessions:** history holds a session only once it stops, so a play still running would not be seen. The recheck first reads Tautulli's current activity (`get_activity`, every session in any state, paused included; a list whose length differs from the reported stream count, or a session with no media type, is unreadable). Only episode sessions count; each joins the new rows as a play dated now and goes through the same show resolution and attribution, and one with no show key refuses as unresolved. Activity is read before history, so a session that stops between the two reads is in the history read. **Users:** a play by any user counts. **Refusals:** `season-watched-since-ranking`, `season-watch-recheck-unavailable` (activity or history could not be read completely, Tautulli unreachable included) and `season-watch-recheck-unresolved` (a show key, row or season numbering that cannot be proven), all fixed text with no title, user or rating key. Whole-series deletion does not read Tautulli. |
 | O6 | Should numbering agreement be strengthened with episode TVDb GUIDs (T4 to S8), at one metadata call per watched episode, with caching? | Not at first. Add it if diagnostics show many series failing the check, or if anime support is wanted. |
 | O7 | Should seasons get their own TMDb season rating, and their own recency and no-plays settings? | Not at first. Reuse the series values and label them as series-level. |
-| O8 | Should bulk season deletion exist (PR 6a)? | Only if single-row use shows a need. It multiplies multi-step attempts. |
+| O8 | Should bulk season deletion exist (PR 6a)? | Only if single-row use shows a need. It multiplies multi-step attempts. Approved by the owner on 2026-12-05 and built as PR 6a. |
 | O9 | Should the specials veto be removable in settings? | Keep the flag, default on, and add a settings warning when it is turned off. |
 | O10 | Should `daily` series be supported in the first release? | Yes. Their seasons are years in Sonarr, and they are a common reclaim target. Exclude them if the numbering check fails often for them. |
 | O11 | Is the per-file step recheck (policy version, rules saved since revalidation, and the file's series, season and episodes in Sonarr; section 11.3, step 13.1) enough, or should every file DELETE be preceded by a full revalidation (steps 3 to 9)? Is 10 minutes the right `SeasonAttemptMaxDuration`? | The recheck, with a 10-minute cap. It covers what can change a file's eligibility within minutes at two Sonarr reads per file. A full revalidation per file repeats the catalog, TMDb, and any Seerr and list-coverage reads for every file, and could refuse halfway on a transient source failure, leaving a partly deleted season more often. |

@@ -219,6 +219,10 @@ public sealed class MultiVolumeScenarioTests(MultiVolumeScenarioFixture fixture)
                             Name = "Delete recommendations",
                         }))
                     .ToHaveCountAsync(0);
+
+                // Design 06 PR 6a: no bulk season delete while the season preview is withheld.
+                await Expect(page.GetByTestId("tv-season-delete-recommendations"))
+                    .ToHaveCountAsync(0);
             });
 
     [Fact]
@@ -339,4 +343,31 @@ public sealed class MultiVolumeScenarioTests(MultiVolumeScenarioFixture fixture)
         Assert.DoesNotContain("/elsewhere/", html, StringComparison.Ordinal);
         Assert.DoesNotContain("cleanarr-e2e", html, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task RankingPages_LinkToTheStoragePageInVolumeMode(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.TvRanking,
+            async session =>
+            {
+                var page = session.Page;
+                var tvLink = page.GetByTestId("tv-storage-link");
+
+                await Expect(tvLink)
+                    .ToHaveAttributeAsync("href", AppRoutes.Storage);
+
+                await session.GotoAsync(AppRoutes.Ranking);
+
+                var movieLink = page.GetByTestId("ranking-storage-link");
+
+                await Expect(movieLink)
+                    .ToHaveAttributeAsync("href", AppRoutes.Storage);
+
+                await movieLink.ClickAsync();
+
+                await Expect(page.GetByTestId("storage-volumes"))
+                    .ToBeVisibleAsync();
+            });
 }

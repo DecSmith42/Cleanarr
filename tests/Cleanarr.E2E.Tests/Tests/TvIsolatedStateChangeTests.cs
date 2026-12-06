@@ -10,6 +10,7 @@ using Cleanarr.E2EHost;
 using Cleanarr.E2EHost.Fakes;
 using Cleanarr.Seerr;
 using Cleanarr.Sonarr;
+using Cleanarr.Tautulli;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
@@ -1169,6 +1170,150 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
             });
 
     /// <summary>
+    ///     Design 06 O5 (PR 6c): a play of the season recorded in Tautulli after the ranking, or one still in progress,
+    ///     refuses the deletion at revalidation. The dialog's confirm reports the refusal, nothing reaches Sonarr, and
+    ///     <c>/deletions</c> records the refused attempt.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task TvSeasonDeletion_APlayOfTheSeasonSinceTheRankingRefusesWithNothingSent(bool inProgress) =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                await PrepareSeasonDeletionAsync(host);
+                AddSeasonPlaySinceRanking(host, inProgress);
+
+                var details = await ExpandSeasonAsync(page);
+
+                await details
+                    .GetByTestId("delete-ranking-season")
+                    .ClickAsync();
+
+                await ConfirmSeasonDeletionAsync(page, "Delete season files");
+
+                await Expect(page.GetByText("Tautulli reports plays of this season since the TV ranking",
+                        new()
+                        {
+                            Exact = false,
+                        }))
+                    .ToBeVisibleAsync();
+
+                var sonarr = Sonarr(host);
+                Assert.Equal(0, sonarr.EpisodeFileDeleteRequests);
+                Assert.Equal(0, sonarr.MonitorRequests);
+
+                await session.GotoAsync(AppRoutes.DeletionHistory);
+
+                await Expect(Ui.CellsFor(page.GetByTestId("deletion-audit-table"), "Outcome"))
+                    .ToHaveTextAsync("Refused");
+            });
+
+    /// <summary>
+    ///     Gives the target series a Plex show whose numbering matches Sonarr's, and records one play of the target
+    ///     season at the host clock's current instant, after the ranking's watch as-of time: a history row, or, when
+    ///     <paramref name="inProgress" /> is set, a live session that is not in history yet.
+    /// </summary>
+    private static void AddSeasonPlaySinceRanking(CleanarrE2EHost host, bool inProgress)
+    {
+        const int showKey = 7_700;
+        var sonarr = Sonarr(host);
+        var tautulli = Assert.IsType<FakeTautulliClient>(host.Services.GetRequiredService<ITautulliClient>());
+        var series = sonarr.Series.Single(s => s.Id == SeasonSeriesId);
+
+        var stored = sonarr
+            .Episodes[SeasonSeriesId]
+            .Where(e => e.EpisodeFileId is > 0)
+            .Select(e => (e.SeasonNumber, e.EpisodeNumber))
+            .ToArray();
+
+        tautulli.ShowMetadata = new Dictionary<int, TautulliShowMetadata>(tautulli.ShowMetadata)
+        {
+            [showKey] = new()
+            {
+                RatingKey = showKey,
+                MediaType = "show",
+                Guids = [$"tmdb://{series.TmdbId}", $"tvdb://{series.TvdbId}"],
+            },
+        };
+
+        var children =
+            new Dictionary<(int RatingKey, TautulliChildrenParent Parent), IReadOnlyList<TautulliChildMetadata>>(
+                tautulli.ChildrenMetadata);
+
+        var seasons = stored
+            .GroupBy(e => e.SeasonNumber)
+            .OrderBy(g => g.Key)
+            .ToArray();
+
+        children[(showKey, TautulliChildrenParent.Show)] = seasons
+            .Select(g => new TautulliChildMetadata(showKey * 10 + g.Key, showKey, g.Key, null))
+            .ToArray();
+
+        foreach (var season in seasons)
+        {
+            var seasonKey = showKey * 10 + season.Key;
+
+            children[(seasonKey, TautulliChildrenParent.Season)] = season
+                .Select(e => new TautulliChildMetadata(seasonKey * 100 + e.EpisodeNumber,
+                    seasonKey,
+                    e.EpisodeNumber,
+                    season.Key))
+                .ToArray();
+        }
+
+        tautulli.ChildrenMetadata = children;
+
+        var now = host
+            .Services
+            .GetRequiredService<Cleanarr.Domain.Time.IClock>()
+            .UtcNow;
+
+        var episode = stored.First(e => e.SeasonNumber == SeasonNumber);
+
+        if (inProgress)
+        {
+            tautulli.Activity =
+            [
+                new()
+                {
+                    MediaType = "episode",
+                    UserId = 1,
+                    RatingKey = 9_002,
+                    GrandparentRatingKey = showKey,
+                    ParentMediaIndex = SeasonNumber,
+                    MediaIndex = episode.EpisodeNumber,
+                },
+            ];
+
+            return;
+        }
+
+        tautulli.EpisodeHistory =
+        [
+            .. tautulli.EpisodeHistory,
+            new()
+            {
+                RowId = 9_001,
+                Date = now.ToUnixTimeSeconds(),
+                Started = now.ToUnixTimeSeconds(),
+                Stopped = now
+                    .AddMinutes(1)
+                    .ToUnixTimeSeconds(),
+                UserId = 1,
+                RatingKey = 9_002,
+                GrandparentRatingKey = showKey,
+                ParentMediaIndex = SeasonNumber,
+                MediaIndex = episode.EpisodeNumber,
+                MediaType = "episode",
+            },
+        ];
+    }
+
+    /// <summary>
     ///     A failure on the second file DELETE leaves the first file deleted and the attempt Incomplete on
     ///     <c>/deletions</c>. The row then offers "Delete remaining files", whose dialog summarizes the earlier attempt,
     ///     and the retry deletes only the file that remained.
@@ -1325,10 +1470,186 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                 Assert.Contains(SeasonSeriesId, after.SeasonRecommendations.ExcludedChangedSonarrIds);
             });
 
+    /// <summary>
+    ///     Design 06 PR 6a: the bulk season delete names the reloaded targets with what Sonarr reports for each, needs a
+    ///     monitoring choice, and deletes one season at a time in rank order. A failure on the second file of the
+    ///     rank 2 season (Moss Archive season 2, two files) leaves it Incomplete, and the loop stops there: the later
+    ///     seasons get no request and no audit entry, and the page reports each season.
+    /// </summary>
+    [Fact]
+    public Task TvBulkSeasonDeletion_StopsAtTheFirstIncompleteSeasonAndTouchesNoLaterSeason() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                var before = await PrepareSeasonDeletionAsync(host);
+                var preview = before.SeasonRecommendations;
+
+                // The scenario's season preview: Moss Archive seasons 1 (one file) and 2 (two files), then two
+                // Cobalt Observatory seasons. The test depends on this order, so check it first.
+                Assert.True(preview.IsAvailable, preview.UnavailableReason);
+                Assert.Equal([(SeasonSeriesId, 1), (SeasonSeriesId, 2), (BaselineSeriesId, 2), (BaselineSeriesId, 1)],
+                    preview.Items.Select(season => (season.SonarrId, season.SeasonNumber)));
+
+                var later = preview
+                    .Items
+                    .Skip(2)
+                    .SelectMany(season => season.Files.Select(file => file.EpisodeFileId))
+                    .ToList();
+
+                // The third file DELETE is the second file of rank 2.
+                var sonarr = Sonarr(host);
+
+                sonarr.FileDeleteFaults = new Dictionary<int, FakeSonarrFileFault>
+                {
+                    [3] = FakeSonarrFileFault.Fail,
+                };
+
+                await page
+                    .GetByTestId("tv-preview-toggle-seasons")
+                    .ClickAsync();
+
+                await Ui.FillFieldAsync(page
+                        .GetByTestId("tv-season-recommendation")
+                        .GetByLabel("Delete through rank"),
+                    "4");
+
+                await page
+                    .GetByTestId("tv-season-delete-recommendations")
+                    .ClickAsync();
+
+                var dialog = page.GetByRole(AriaRole.Dialog);
+
+                await Expect(dialog)
+                    .ToContainTextAsync("Delete the files of 4 seasons?");
+
+                await Expect(dialog.GetByTestId("season-bulk-delete-target"))
+                    .ToHaveCountAsync(4);
+
+                await Expect(dialog
+                        .GetByTestId("season-bulk-delete-target")
+                        .Nth(1))
+                    .ToContainTextAsync("Moss Archive (2018), season 2");
+
+                await Expect(dialog
+                        .GetByTestId("season-bulk-delete-target")
+                        .Nth(1))
+                    .ToContainTextAsync("2 files, 2.8 GB");
+
+                await Expect(dialog.GetByTestId("season-bulk-delete-files"))
+                    .ToHaveTextAsync(
+                        "Sonarr deletes these files. A recycle bin is configured in Sonarr, so it moves them there.");
+
+                var confirm = page.GetByTestId("season-bulk-delete-confirm");
+
+                await Expect(confirm)
+                    .ToBeDisabledAsync();
+
+                await dialog
+                    .GetByText("Leave monitoring unchanged. Sonarr may download these episodes again.")
+                    .ClickAsync();
+
+                await confirm.ClickAsync();
+
+                var results = page.GetByTestId("tv-season-bulk-results");
+
+                await Expect(page.GetByTestId("tv-season-bulk-summary"))
+                    .ToContainTextAsync("Deleted the files of 1 of 4 season(s). Stopped after Season 2 of Moss Archive (2018)");
+
+                await Expect(results.GetByTestId("tv-season-bulk-result"))
+                    .ToHaveCountAsync(4);
+
+                await Expect(results
+                        .GetByTestId("tv-season-bulk-result")
+                        .Nth(1))
+                    .ToContainTextAsync("1 of 2 files deleted; 1 failed");
+
+                await Expect(results
+                        .GetByTestId("tv-season-bulk-result")
+                        .Nth(2))
+                    .ToHaveTextAsync("Season 2 of Cobalt Observatory (2018): not attempted.");
+
+                Assert.Equal(3, sonarr.EpisodeFileDeleteRequests);
+                Assert.Equal(0, sonarr.MonitorRequests);
+                Assert.Equal(2, sonarr.DeletedEpisodeFileIds.Count);
+                Assert.DoesNotContain(sonarr.DeletedEpisodeFileIds, later.Contains);
+                Assert.Empty(sonarr.DeletedSeriesIds);
+
+                await session.GotoAsync(AppRoutes.DeletionHistory);
+                var history = page.GetByTestId("deletion-audit-table");
+
+                await Expect(Ui.CellsFor(history, "Target"))
+                    .ToHaveCountAsync(2);
+
+                await Expect(history)
+                    .Not
+                    .ToContainTextAsync($"Sonarr #{BaselineSeriesId}");
+
+                await Expect(Ui.CellsFor(history, "Action"))
+                    .ToHaveTextAsync(["Bulk", "Bulk"]);
+
+                await Expect(Ui.CellsFor(history, "Outcome").First)
+                    .ToContainTextAsync("Incomplete");
+            });
+
+    /// <summary>
+    ///     The bulk season delete reloads the overview first, and sends nothing when the reloaded season preview is
+    ///     withheld, here because a TV protection rule was saved after the ranking.
+    /// </summary>
+    [Fact]
+    public Task TvBulkSeasonDeletion_WhenTheReloadedPreviewIsWithheld_SendsNothing() =>
+        RunTvIsolatedAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.TvRanking,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                await PrepareSeasonDeletionAsync(host);
+
+                await page
+                    .GetByTestId("tv-preview-toggle-seasons")
+                    .ClickAsync();
+
+                await Expect(page.GetByTestId("tv-season-delete-recommendations"))
+                    .ToBeEnabledAsync();
+
+                // The open page still shows the preview it loaded.
+                await using (var scope = host.Services.CreateAsyncScope())
+                    await scope
+                        .ServiceProvider
+                        .GetRequiredService<ITvRankingSettingsService>()
+                        .SaveProtectionRuleAsync(new()
+                        {
+                            Kind = TvProtectionKind.Series,
+                            ExternalId = BaselineSeriesId + 1_000_000,
+                            DisplayLabel = "Cobalt Observatory",
+                        });
+
+                await page
+                    .GetByTestId("tv-season-delete-recommendations")
+                    .ClickAsync();
+
+                await Expect(page.GetByText(SeasonBulkDeletion.PreviewUnavailableReason))
+                    .ToBeVisibleAsync();
+
+                await Expect(page.GetByRole(AriaRole.Dialog))
+                    .ToHaveCountAsync(0);
+
+                await Expect(page.GetByTestId("tv-season-recommendation-unavailable"))
+                    .ToContainTextAsync("TV protections changed");
+
+                await AssertNothingSentAsync(session, host);
+            });
+
     /// <summary>Moss Archive: an ended, unwatched series whose season 2 owns two files.</summary>
     private const int SeasonSeriesId = 100_002;
 
     private const int SeasonNumber = 2;
+
+    /// <summary>Cobalt Observatory, ranked after Moss Archive in the season preview.</summary>
+    private const int BaselineSeriesId = 100_001;
 
     private static FakeSonarrClient Sonarr(CleanarrE2EHost host) =>
         Assert.IsType<FakeSonarrClient>(host.Services.GetRequiredService<ISonarrClient>());

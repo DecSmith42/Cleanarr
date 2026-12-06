@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Cleanarr.Application.Storage;
 using Cleanarr.E2E.Tests.Infrastructure;
 using static Microsoft.Playwright.Assertions;
 
@@ -139,5 +140,51 @@ public sealed class IntegrationErrorsScenarioTests(IntegrationErrorsScenarioFixt
 
                 await Expect(details.GetByTestId("seerr-request-details"))
                     .ToHaveTextAsync("Request history unavailable for this ranking.");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task RecycleBin_UnreadableSettings_AreReportedAsUnknownOnTheRankingPages(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Ranking,
+            async session =>
+            {
+                var page = session.Page;
+                var movieWarning = page.GetByTestId("ranking-recycle-bin-warning");
+
+                // A failed read is never shown as "no recycle bin".
+                await Expect(movieWarning)
+                    .ToHaveTextAsync(RecycleBinText.Warning("Radarr", RecycleBinState.Unknown)!);
+
+                await Expect(movieWarning)
+                    .ToHaveAttributeAsync("data-state", "unknown");
+
+                await session.GotoAsync(AppRoutes.TvRanking);
+
+                var tvWarning = page.GetByTestId("tv-recycle-bin-warning");
+
+                await Expect(tvWarning)
+                    .ToHaveTextAsync(RecycleBinText.Warning("Sonarr", RecycleBinState.Unknown)!);
+
+                await Expect(tvWarning)
+                    .ToHaveAttributeAsync("data-state", "unknown");
+            });
+
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task RecycleBin_UnreadableSettings_AreReportedAsUnknownOnTheStoragePage(Viewport viewport) =>
+        RunAsync(viewport,
+            AppRoutes.Storage,
+            async session =>
+            {
+                var page = session.Page;
+
+                await Expect(page.GetByTestId("storage-recycle-bin-radarr"))
+                    .ToHaveTextAsync(RecycleBinText.Warning("Radarr", RecycleBinState.Unknown)!);
+
+                await Expect(page.GetByTestId("storage-recycle-bin-sonarr"))
+                    .ToHaveTextAsync(RecycleBinText.Warning("Sonarr", RecycleBinState.Unknown)!);
             });
 }

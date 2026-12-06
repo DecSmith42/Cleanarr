@@ -376,12 +376,43 @@ internal sealed class TvTautulliClient : ITautulliClient
         Children[(showKey, TautulliChildrenParent.Show)] = seasons;
     }
 
+    /// <summary>How many times episode history was read, and the start of the last read. Rows are not filtered.</summary>
+    /// <summary>The current sessions <see cref="GetActivityAsync" /> returns.</summary>
+    public IReadOnlyList<TautulliActivitySession> Activity { get; set; } = [];
+
+    /// <summary>When set, every activity read fails with it.</summary>
+    public Exception? ActivityFailure { get; set; }
+
+    /// <summary>How many times activity was read, and the history-read count when it last was.</summary>
+    public int ActivityCalls { get; private set; }
+
+    public int HistoryCallsBeforeLastActivity { get; private set; }
+
+    public Task<IReadOnlyList<TautulliActivitySession>> GetActivityAsync(CancellationToken cancellationToken = default)
+    {
+        ActivityCalls++;
+        HistoryCallsBeforeLastActivity = HistoryCalls;
+
+        return ActivityFailure is null
+            ? Task.FromResult(Activity)
+            : Task.FromException<IReadOnlyList<TautulliActivitySession>>(ActivityFailure);
+    }
+
+    public int HistoryCalls { get; private set; }
+
+    public DateTimeOffset? LastHistorySince { get; private set; }
+
     public Task<IReadOnlyList<TautulliEpisodeHistoryRecord>> GetEpisodeHistoryAsync(
         DateTimeOffset since,
-        CancellationToken cancellationToken = default) =>
-        Failure is null
+        CancellationToken cancellationToken = default)
+    {
+        HistoryCalls++;
+        LastHistorySince = since;
+
+        return Failure is null
             ? Task.FromResult(Rows)
             : Task.FromException<IReadOnlyList<TautulliEpisodeHistoryRecord>>(Failure);
+    }
 
     public Task<IReadOnlyList<TautulliUser>> GetUsersAsync(CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();
@@ -460,9 +491,35 @@ internal sealed class TvSonarrClient : ISonarrClient
         CancellationToken cancellationToken = default) =>
         Task.FromResult(Files);
 
-    public Task<SonarrMediaManagementSettings> GetMediaManagementSettingsAsync(
-        CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException("Media-management settings are not used by this fake yet.");
+    /// <summary>The settings a read returns, or null to refuse the read as unused by the test.</summary>
+    public SonarrMediaManagementSettings? MediaManagementSettings { get; set; }
+
+    /// <summary>When set, every media-management settings read throws it.</summary>
+    public Exception? MediaManagementException { get; set; }
+
+    /// <summary>When true, every media-management settings read waits until it is canceled.</summary>
+    public bool MediaManagementStalls { get; set; }
+
+    public async Task<SonarrMediaManagementSettings> GetMediaManagementSettingsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (MediaManagementStalls)
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+
+        return await ReadMediaManagementSettingsAsync(cancellationToken);
+    }
+
+    private Task<SonarrMediaManagementSettings> ReadMediaManagementSettingsAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (MediaManagementException is { } exception)
+            return Task.FromException<SonarrMediaManagementSettings>(exception);
+
+        return MediaManagementSettings is { } settings
+            ? Task.FromResult(settings)
+            : throw new NotSupportedException("Media-management settings are not used by this test.");
+    }
 
     public Task<IReadOnlyList<SonarrQueueItem>> GetQueueForSeriesAsync(
         int seriesId,
