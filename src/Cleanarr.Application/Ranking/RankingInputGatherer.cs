@@ -191,8 +191,13 @@ public sealed class RankingInputGatherer(
                                 0;
 
                 // A play with no account cannot be matched to a requester either, so it is reported with the Tautulli
-                // user list, which is where the account would have come from.
-                var unattributed = requested && watch is not null && Unattributed(identity.TmdbId, watchAggregation);
+                // user list, which is where the account would have come from. It is reported only while both user
+                // lists were read: a failed list already accounts for every requested movie, once per source.
+                var unattributed = requested &&
+                                   !accounts.SeerrUsersFailed &&
+                                   !accounts.TautulliUsersFailed &&
+                                   watch is not null &&
+                                   Unattributed(identity.TmdbId, watchAggregation);
 
                 if (unattributed)
                     unattributedRequestedCount++;

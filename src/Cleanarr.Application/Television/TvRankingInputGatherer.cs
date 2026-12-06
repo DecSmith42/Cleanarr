@@ -190,12 +190,16 @@ public sealed class TvRankingInputGatherer(
             RequesterAccounts.LogCounts(logger, "TV", tally);
 
             // A requested series with a Local-user play is unknown, not unwatched; report it with the Tautulli user list.
-            var unattributed = gatheredInputs.Count(input =>
-                activity.UnattributedPlaySonarrIds.Contains(input.Identity.SonarrId) &&
-                matches?.GetValueOrDefault(input.Identity.SonarrId) is
-                {
-                    Requesters.Count: > 0, Conflict: false, Unverifiable: false, RequestersUnverifiable: false,
-                });
+            // It is reported only while both user lists were read: a failed list already accounts for every requested
+            // series, so each source records one failure and the page's lists stay attributable to their source.
+            var unattributed = accounts is { SeerrUsersFailed: true } or { TautulliUsersFailed: true }
+                ? 0
+                : gatheredInputs.Count(input =>
+                    activity.UnattributedPlaySonarrIds.Contains(input.Identity.SonarrId) &&
+                    matches?.GetValueOrDefault(input.Identity.SonarrId) is
+                    {
+                        Requesters.Count: > 0, Conflict: false, Unverifiable: false, RequestersUnverifiable: false,
+                    });
 
             if (unattributed > 0)
                 failures.Add(RequesterWatchFailures.UnattributedPlays(unattributed, "series", now));

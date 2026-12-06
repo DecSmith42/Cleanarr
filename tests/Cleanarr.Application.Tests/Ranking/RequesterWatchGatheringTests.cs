@@ -180,6 +180,38 @@ public sealed class RequesterWatchGatheringTests
         Assert.Equal(Now, Candidate(result, 103).SourceDataTimestamps[failure.Source]);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AFailedUserList_RecordsNoSecondUnattributedPlayFailure(bool seerrUsersFail, bool tautulliUsersFail)
+    {
+        var harness = new Harness
+        {
+            UnattributedPlays = new HashSet<int> { 102 },
+        };
+
+        if (seerrUsersFail)
+            harness.Accounts.SeerrFailure = new InvalidDataException("synthetic");
+
+        if (tautulliUsersFail)
+            harness.Accounts.TautulliFailure = new InvalidDataException("synthetic");
+
+        var result = await harness.GatherAsync();
+
+        // The failed list already covers every requested movie; each source records exactly one failure.
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal(seerrUsersFail
+                ? RequesterWatchFailures.SeerrUsersSource
+                : RequesterWatchFailures.TautulliUsersSource,
+            failure.Source);
+
+        Assert.Null(Summary(result, 102));
+
+        // The unattributed play no longer marks the Tautulli source on its own when only the Seerr list failed.
+        Assert.Equal(seerrUsersFail ? Now : null,
+            Candidate(result, 102).SourceDataTimestamps[RequesterWatchFailures.TautulliUsersSource]);
+    }
+
     [Fact]
     public async Task WatchUnavailable_LeavesEverySummaryNull()
     {

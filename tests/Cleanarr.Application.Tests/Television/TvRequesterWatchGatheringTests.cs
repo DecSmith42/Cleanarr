@@ -156,6 +156,29 @@ public sealed class TvRequesterWatchGatheringTests
         Assert.Equal(SourceFailureSeverity.Blocking, failure.Severity);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AFailedUserList_RecordsNoSecondUnattributedPlayFailure(bool seerrUsersFail, bool tautulliUsersFail)
+    {
+        var accounts = new RequesterWatchGatheringTests.FakeAccounts
+        {
+            SeerrFailure = seerrUsersFail ? new InvalidDataException("synthetic") : null,
+            TautulliFailure = tautulliUsersFail ? new InvalidDataException("synthetic") : null,
+        };
+
+        var result = await Gatherer(Seerr(), accounts, localUserPlays: [1]).GatherAsync(RuleOn(), Now);
+
+        // The failed list already covers every requested series; each source records exactly one failure.
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal(seerrUsersFail
+                ? RequesterWatchFailures.SeerrUsersSource
+                : RequesterWatchFailures.TautulliUsersSource,
+            failure.Source);
+
+        Assert.Null(Input(result, 1).RequesterWatch);
+    }
+
     [Fact]
     public async Task WatchUnavailable_LeavesTheSeriesNull()
     {

@@ -920,8 +920,9 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   aggregate keeps the day-granular history bounds, and `TvWatchResult.ViewerAccounts`). Account 0 (Tautulli's
   built-in Local user) is never a viewing account. A requested movie with a play in the window that has no account or
   account 0 (`UnattributedPlayTmdbIds`), or a requested series with an account-0 play (`UnattributedPlaySonarrIds`; the
-  TV history read still rejects a null user), gets no summary, and the run records one `Blocking` `TautulliUsers`
-  failure with fixed text and a count. A summary is null when the Seerr history or the item's watch data is
+  TV history read still rejects a null user), gets no summary, and, only while both user lists were read, the run records
+  one `Blocking` `TautulliUsers` failure with fixed text and a count (a failed list already covers every requested item,
+  so each source records one failure and the pages' lists stay attributable to their source). A summary is null when the Seerr history or the item's watch data is
   unavailable, when a series' request match is a conflict or unverifiable in the request window, or when any request of
   any age conflicts for it or leaves it unverifiable (`TvRequestMatch.RequestersUnverifiable`; request protection
   still judges only the window), or when the item has a counted request and either user list failed; an item with no counted request gets `RequesterWatchSummary.NotRequested`. The user lists,
