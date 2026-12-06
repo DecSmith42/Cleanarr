@@ -890,7 +890,7 @@ distinctive values that cannot appear by chance, for example a token `987654321:
 **As built (PR 1).** Where the code differs from the text above, this is what shipped:
 
 - **The Telegram facts marked assumed are not confirmed against a live bot.** No bot and no recorded answers were
-  available, so PR 1 ships section 9's fallback instead of relying on them: a 2xx answer counts as `Sent` only when
+  available, so PR 1 ships section 9's fallback (owner decision O11, section 17) instead of relying on them: a 2xx answer counts as `Sent` only when
   its body (read up to 64 KiB, with nothing but the top-level `ok` parsed, logged or kept) has `"ok": true`; any
   other 2xx is `Failed` with `Unknown` and is never retried. Non-2xx answers are classified by status as section 6.4
   says, so the 429 and 4xx facts only decide which final category a failure gets. Plain text without `parse_mode`
@@ -968,7 +968,7 @@ distinctive values that cannot appear by chance, for example a token `987654321:
 
 ## 17. Owner decisions
 
-The owner answered every decision on 2026-12-06. Each took the recommendation except O2.
+The owner answered every decision on 2026-12-06. Each took the recommendation except O2. O11 was raised and answered during PR 1.
 
 | # | Question | Answer (2026-12-06) |
 |---|---|---|
@@ -982,6 +982,7 @@ The owner answered every decision on 2026-12-06. Each took the recommendation ex
 | O8 | Allow plain `http` endpoints? | Yes, with a startup warning and a settings-tab warning, as recommended. This now applies only to the webhook, because Telegram is HTTPS only (section 8.2). |
 | O9 | Sign webhook bodies (HMAC) in v1? | No, as recommended. The optional `Authorization` header is enough on a LAN. |
 | O10 | `Notifications:LinkBaseUrl` must be in `AllowedHosts`? | Yes, as recommended, so a link can only point at an address Cleanarr answers on. |
+| O11 | PR 1 could not confirm the Telegram facts marked assumed (no bot, no recorded answers). How does the client decide a 2xx is a success? | Answered 2026-12-06 during PR 1: section 9's fallback. A 2xx is `Sent` only when the body, read capped at 64 KiB with nothing else parsed or kept, has `"ok": true`; otherwise it is `Failed` with `Unknown`, never retried. Non-2xx answers are classified by status as designed. The assumed facts stay recorded as unconfirmed against a live bot. |
 
 ## 18. Out of scope and interactions
 
