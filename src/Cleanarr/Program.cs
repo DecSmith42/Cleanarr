@@ -42,6 +42,9 @@ builder.Services.AddTmdbClient(options => builder
 // Optional. Must come before AddCleanarrApplication, whose fallback registers UnconfiguredSeerrClient.
 builder.Services.AddCleanarrSeerr(builder.Configuration);
 
+// Optional. Validates the Notifications keys and stops startup naming the key; registers a client per configured channel.
+var notificationWarnings = builder.Services.AddCleanarrNotifications(builder.Configuration);
+
 var connectionString = builder.Configuration.GetConnectionString("Cleanarr") ?? "Data Source=cleanarr.db";
 builder.Services.AddCleanarrPersistence(connectionString);
 
@@ -76,6 +79,9 @@ var app = builder.Build();
 
 foreach (var warning in storageWarnings)
     app.Logger.LogWarning("Storage configuration: {Warning}", warning);
+
+foreach (var warning in notificationWarnings)
+    app.Logger.LogWarning("Notification configuration: {Warning}", warning);
 
 app.EnsureCleanarrHostFiltering();
 app.EnsureCleanarrForwardedHeaders();

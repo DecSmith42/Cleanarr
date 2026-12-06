@@ -21,6 +21,7 @@ global using Cleanarr.Domain.Storage;
 global using Cleanarr.Domain.Time;
 global using Cleanarr.Persistence.DependencyInjection;
 global using Cleanarr.Plex;
+global using Cleanarr.Notifications;
 global using Cleanarr.Radarr;
 global using Cleanarr.Seerr;
 global using Cleanarr.Services;

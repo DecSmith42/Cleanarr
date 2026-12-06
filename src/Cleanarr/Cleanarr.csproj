@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Cleanarr.Application\Cleanarr.Application.csproj" />
+    <ProjectReference Include="..\Cleanarr.Notifications\Cleanarr.Notifications.csproj" />
     <ProjectReference Include="..\Cleanarr.Persistence\Cleanarr.Persistence.csproj" />
     <ProjectReference Include="..\Cleanarr.Plex\Cleanarr.Plex.csproj" />
     <ProjectReference Include="..\Cleanarr.Radarr\Cleanarr.Radarr.csproj" />
