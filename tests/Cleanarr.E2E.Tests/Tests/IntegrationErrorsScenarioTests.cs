@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Cleanarr.Application.Storage;
 using Cleanarr.E2E.Tests.Infrastructure;
 using static Microsoft.Playwright.Assertions;
@@ -7,9 +6,8 @@ namespace Cleanarr.E2E.Tests.Tests;
 
 /// <summary>
 ///     Coverage for independently failing integrations. Cleanarr must surface a service-specific failure
-///     without corrupting a combined result: the status page has to report each probe on its own, the
-///     Radarr page has to keep listing the inventory it did load while reporting the Tautulli failure, and
-///     the ranking page has to show the completed run's per-source failures instead of an empty screen.
+///     without corrupting a combined result: the status page has to report each probe on its own, and the
+///     ranking page has to show the completed run's per-source failures instead of an empty screen.
 /// </summary>
 [Collection(Collections.IntegrationErrors)]
 public sealed class IntegrationErrorsScenarioTests(IntegrationErrorsScenarioFixture fixture)
@@ -40,29 +38,6 @@ public sealed class IntegrationErrorsScenarioTests(IntegrationErrorsScenarioFixt
                 // usable so an operator can retry after fixing the service.
                 await Expect(Ui.Button(page, "Refresh"))
                     .ToBeEnabledAsync();
-            });
-
-    [Theory]
-    [InlineData(Viewport.Desktop)]
-    [InlineData(Viewport.Mobile)]
-    public Task Radarr_KeepsTheInventoryWhileReportingTheTautulliFailure(Viewport viewport) =>
-        RunAsync(viewport,
-            AppRoutes.Radarr,
-            async session =>
-            {
-                var page = session.Page;
-                var table = page.GetByTestId("radarr-movies-table");
-
-                await Expect(Ui.CellsFor(table, "Title"))
-                    .ToHaveCountAsync(3);
-
-                await Expect(table)
-                    .ToContainTextAsync("Threadbare Compass");
-
-                // The page reports the failing source explicitly rather than silently showing stale data.
-                await Expect(page.GetByText(new Regex("Tautulli:"))
-                        .First)
-                    .ToBeVisibleAsync();
             });
 
     [Theory]

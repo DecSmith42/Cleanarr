@@ -49,27 +49,6 @@ public sealed class EmptyScenarioTests(EmptyScenarioFixture fixture) : ScenarioT
     [Theory]
     [InlineData(Viewport.Desktop)]
     [InlineData(Viewport.Mobile)]
-    public Task Radarr_ShowsTheEmptyInventoryState(Viewport viewport) =>
-        RunAsync(viewport,
-            AppRoutes.Radarr,
-            async session =>
-            {
-                var page = session.Page;
-                var table = page.GetByTestId("radarr-movies-table");
-
-                await Expect(table)
-                    .ToContainTextAsync("No movies were returned by Radarr.");
-
-                await Expect(Ui.CellsFor(table, "Title"))
-                    .ToHaveCountAsync(0);
-
-                await Expect(Ui.Button(page, "Refresh"))
-                    .ToBeEnabledAsync();
-            });
-
-    [Theory]
-    [InlineData(Viewport.Desktop)]
-    [InlineData(Viewport.Mobile)]
     public Task Ranking_ShowsACompletedRunWithNoSnapshots(Viewport viewport) =>
         RunAsync(viewport,
             AppRoutes.Ranking,

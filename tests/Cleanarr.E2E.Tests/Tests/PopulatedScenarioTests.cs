@@ -9,8 +9,7 @@ namespace Cleanarr.E2E.Tests.Tests;
 
 /// <summary>
 ///     Interaction coverage for the fully populated scenario: navigation, the independent service-status
-///     checks, the Radarr inventory table (including a calculated, Tautulli-derived column), and the
-///     ranking page's run summary, storage recommendation, sorting, and per-row score explanation.
+///     checks, and the ranking page's run summary, storage recommendation, sorting, and per-row score explanation.
 ///     Every test here is read-only, so they safely share one seeded host.
 /// </summary>
 [Collection(Collections.Populated)]
@@ -96,7 +95,6 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                 var page = session.Page;
 
                 await Ui.NavigateAsync(page, "Service status", AppRoutes.Status, "Service status");
-                await Ui.NavigateAsync(page, "Radarr", AppRoutes.Radarr, "Radarr movies");
                 await Ui.NavigateAsync(page, "Movie ranking", AppRoutes.Ranking, "Movie ranking");
                 await Ui.NavigateAsync(page, "TV ranking", AppRoutes.TvRanking, "TV ranking");
                 await Ui.NavigateAsync(page, "Storage", AppRoutes.Storage, "Storage");
@@ -156,7 +154,6 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                          {
                              "Overview",
                              "Service status",
-                             "Radarr",
                              "Movie ranking",
                              "TV ranking",
                              "Storage",
@@ -168,7 +165,7 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
                         .ToBeVisibleAsync();
 
                 await Expect(Ui.NavigationMenu(page).GetByTestId("nav-section"))
-                    .ToHaveTextAsync(["Libraries", "Cleanup", "System"]);
+                    .ToHaveTextAsync(["Cleanup", "System"]);
 
                 // Each heading names its links' group for assistive technology.
                 await Expect(Ui.NavigationMenu(page)
@@ -225,68 +222,6 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
     [Theory]
     [InlineData(Viewport.Desktop)]
     [InlineData(Viewport.Mobile)]
-    public Task Radarr_ListsSyntheticMovies(Viewport viewport) =>
-        RunAsync(viewport,
-            AppRoutes.Radarr,
-            async session =>
-            {
-                var page = session.Page;
-                var table = page.GetByTestId("radarr-movies-table");
-
-                await Expect(Ui.CellsFor(table, "Title"))
-                    .ToHaveCountAsync(7);
-
-                await Expect(table)
-                    .ToContainTextAsync("Harbor Signal");
-
-                await Expect(Ui.CellsFor(table, "Watched past year"))
-                    .ToHaveCountAsync(7);
-            });
-
-    /// <summary>
-    ///     Sorting is exercised at the desktop viewport only: below MudBlazor's <c>Sm</c> breakpoint the
-    ///     table switches to its stacked layout, which hides the header row - and with it the only sort
-    ///     control the page offers - so there is no mobile sort interaction to drive.
-    /// </summary>
-    [Fact]
-    public Task Radarr_SortsSourceAndCalculatedColumns() =>
-        RunAsync(Viewport.Desktop,
-            AppRoutes.Radarr,
-            async session =>
-            {
-                var table = session.Page.GetByTestId("radarr-movies-table");
-
-                await Expect(Ui.CellsFor(table, "Title"))
-                    .ToHaveCountAsync(7);
-
-                // Source column: sorted straight from the Radarr payload.
-                await Ui.SortByAsync(table, "Title");
-
-                var ascendingTitles = await Ui.ReadCellTextsAsync(Ui.CellsFor(table, "Title"));
-                Assert.Equal("Glass Meridian", ascendingTitles[0]);
-                Assert.Equal("Silent Foundry", ascendingTitles[^1]);
-
-                await Ui.SortByAsync(table, "Title", SortOrder.Descending);
-
-                var descendingTitles = await Ui.ReadCellTextsAsync(Ui.CellsFor(table, "Title"));
-                Assert.Equal("Silent Foundry", descendingTitles[0]);
-                Assert.Equal("Glass Meridian", descendingTitles[^1]);
-
-                // Calculated column: derived in the page from Tautulli watch history, not from Radarr.
-                await Ui.SortByAsync(table, "Watched past year");
-
-                var ascendingCounts = await ReadIntegersAsync(Ui.CellsFor(table, "Watched past year"));
-                Assert.Equal(ascendingCounts.OrderBy(count => count), ascendingCounts);
-
-                await Ui.SortByAsync(table, "Watched past year", SortOrder.Descending);
-
-                var descendingCounts = await ReadIntegersAsync(Ui.CellsFor(table, "Watched past year"));
-                Assert.Equal(descendingCounts.OrderByDescending(count => count), descendingCounts);
-            });
-
-    [Theory]
-    [InlineData(Viewport.Desktop)]
-    [InlineData(Viewport.Mobile)]
     public Task Ranking_ShowsCompletedRunRecommendationAndSnapshots(Viewport viewport) =>
         RunAsync(viewport,
             AppRoutes.Ranking,
@@ -328,8 +263,9 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
             });
 
     /// <summary>
-    ///     Sorting is exercised at the desktop viewport only, for the reason documented on
-    ///     <see cref="Radarr_SortsSourceAndCalculatedColumns" />. TMDb #100002 is the scenario's highest
+    ///     Sorting is exercised at the desktop viewport only: below MudBlazor's <c>Sm</c> breakpoint the
+    ///     table switches to its stacked layout, which hides the header row - and with it the only sort
+    ///     control the page offers - so there is no mobile sort interaction to drive. TMDb #100002 is the scenario's highest
     ///     scored candidate, so descending order must surface it first.
     /// </summary>
     [Fact]
@@ -688,19 +624,6 @@ public sealed partial class PopulatedScenarioTests(PopulatedScenarioFixture fixt
     /// <summary>Extracts the TMDb identifier from a ranking table's movie cell (e.g. "TMDb #100001").</summary>
     [GeneratedRegex(@"TMDb #(\d+)")]
     private static partial Regex TmdbIdPattern();
-
-    private static async Task<IReadOnlyList<int>> ReadIntegersAsync(ILocator cells)
-    {
-        var texts = await Ui.ReadCellTextsAsync(cells);
-
-        return
-        [
-            .. texts.Select(text =>
-                int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
-                    ? value
-                    : throw new InvalidOperationException($"Expected an integer cell value but found '{text}'.")),
-        ];
-    }
 
     [Theory]
     [InlineData(Viewport.Desktop)]
