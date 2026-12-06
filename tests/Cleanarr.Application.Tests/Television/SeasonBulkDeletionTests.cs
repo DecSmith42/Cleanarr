@@ -114,6 +114,44 @@ public sealed class SeasonBulkDeletionTests
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             SeasonBulkDeletion.CreateRequests([Preflight(1, 1, [1])], (DeletionMonitoringChoice)99));
 
+    // ---- Preflight identity ----
+
+    [Fact]
+    public void PreflightsMatchTargets_WhenEachPreflightReadItsTarget_AndRequestsCarryThatIdentity()
+    {
+        var targets = new[] { Season(1, 2), Season(3, 1) };
+        var preflights = new[] { Preflight(1, 2, [11]), Preflight(3, 1, [31]) };
+
+        Assert.True(SeasonBulkDeletion.PreflightsMatchTargets(targets, preflights));
+
+        var requests = SeasonBulkDeletion.CreateRequests(preflights, DeletionMonitoringChoice.LeaveUnchanged);
+
+        Assert.Equal(targets.Select(target => target.SeriesTvdbId), requests.Select(request => (int?)request.SeriesTvdbId));
+    }
+
+    [Fact]
+    public void PreflightsMatchTargets_RefusesWhenASeriesTvdbIdChangedSinceTheOverview()
+    {
+        // A TV run completed while the deletion was prepared, and Sonarr ID 3 now carries another series.
+        var targets = new[] { Season(1, 2), Season(3, 1) };
+        var preflights = new[] { Preflight(1, 2, [11]), Preflight(3, 1, [31]) with { SeriesTvdbId = 9_999 } };
+
+        Assert.False(SeasonBulkDeletion.PreflightsMatchTargets(targets, preflights));
+    }
+
+    [Fact]
+    public void PreflightsMatchTargets_RefusesATargetWithNoSeriesTvdbId() =>
+        Assert.False(SeasonBulkDeletion.PreflightsMatchTargets([Season(1, 2) with { SeriesTvdbId = null }],
+            [Preflight(1, 2, [11])]));
+
+    [Fact]
+    public void PreflightsMatchTargets_RefusesAnotherSeasonSonarrIdOrCount()
+    {
+        Assert.False(SeasonBulkDeletion.PreflightsMatchTargets([Season(1, 2)], [Preflight(1, 3, [11])]));
+        Assert.False(SeasonBulkDeletion.PreflightsMatchTargets([Season(1, 2)], [Preflight(2, 2, [11]) with { SeriesTvdbId = 1_001 }]));
+        Assert.False(SeasonBulkDeletion.PreflightsMatchTargets([Season(1, 2), Season(3, 1)], [Preflight(1, 2, [11])]));
+    }
+
     [Theory]
     [InlineData(true, false, true)]
     [InlineData(false, false, false)]

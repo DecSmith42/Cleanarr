@@ -369,8 +369,10 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   are unchanged. The page reloads the overview first (the page session's deleted series and the D17 exclusions left
   out), and `SelectTargets` refuses with nothing sent in volume mode or unless the reloaded season preview is
   available, then takes its seasons ranked 1 through the chosen rank. The page runs the read-only preflight for every
-  target, one at a time, and sends nothing if any fails or they read different Sonarr settings
-  (`SettingsAgree`). `SeasonBulkDeleteDialog` names each reloaded target with its current files and bytes and takes one
+  target, one at a time, and sends nothing if any fails, if any read another Sonarr ID, season or series TVDb ID than
+  its reloaded target (`PreflightsMatchTargets`; a TV run can complete between the reload and a preflight, and the
+  requests carry the preflight's identity while the dialog labels from the reload), or if they read different Sonarr
+  settings (`SettingsAgree`). `SeasonBulkDeleteDialog` names each reloaded target with its current files and bytes and takes one
   required monitoring choice for all of them; `CreateRequests` builds each request from that season's own preflight
   (`ConfirmedFileIds` and the expected settings), as the single-row dialog does. `RunAsync` sends the attempts one at
   a time with `CancellationToken.None`, checks the page token only between attempts (where the page also shows

@@ -376,7 +376,6 @@ internal sealed class TvTautulliClient : ITautulliClient
         Children[(showKey, TautulliChildrenParent.Show)] = seasons;
     }
 
-    /// <summary>How many times episode history was read, and the start of the last read. Rows are not filtered.</summary>
     /// <summary>The current sessions <see cref="GetActivityAsync" /> returns.</summary>
     public IReadOnlyList<TautulliActivitySession> Activity { get; set; } = [];
 
@@ -398,6 +397,7 @@ internal sealed class TvTautulliClient : ITautulliClient
             : Task.FromException<IReadOnlyList<TautulliActivitySession>>(ActivityFailure);
     }
 
+    /// <summary>How many times episode history was read, and the start of the last read. Rows are not filtered.</summary>
     public int HistoryCalls { get; private set; }
 
     public DateTimeOffset? LastHistorySince { get; private set; }
