@@ -1,0 +1,152 @@
+@using Cleanarr.Application.Deletion
+@using Cleanarr.Application.Television
+@* The bulk season delete dialog (design 06 PR 6a). It opens only after the season preview was reloaded and a read-only
+   preflight succeeded for every target, and it names each target with what Sonarr reports for it now: never a path.
+   One monitoring choice applies to every season; it is required and nothing is preselected. Confirming returns the
+   choice; Cancel, closing the dialog or a dropped circuit returns nothing, and nothing is sent. *@
+<MudDialog data-testid="season-bulk-delete-dialog">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Delete the files of @SeasonCount(Targets.Count)?</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudStack Spacing="3">
+            <MudText data-testid="season-bulk-delete-summary">
+                Season recommendations ranked 1 through @Targets[^1].Rank, deleted one season at a time in rank order.
+                Sonarr deletes only the episode files each season owns now and keeps every series record.
+            </MudText>
+
+            <MudSimpleTable Dense="true" Outlined="true" data-testid="season-bulk-delete-targets">
+                <thead>
+                <tr>
+                    <th>Rank</th>
+                    <th>Season</th>
+                    <th>Files now</th>
+                </tr>
+                </thead>
+                <tbody>
+                @foreach (var target in Targets)
+                {
+                    <tr data-testid="season-bulk-delete-target">
+                        <td>#@target.Rank</td>
+                        <td>@target.SeriesLabel, @SeasonLabel(target.Preflight.SeasonNumber)</td>
+                        <td>
+                            @SeasonDeleteDialog.FileCount(target.Preflight.CurrentFileCount),
+                            @FormatBytes(target.Preflight.CurrentBytes)
+                            @if (target.Preflight.DiffersFromRanking)
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Info"
+                                         data-testid="season-bulk-delete-differs">
+                                    The ranking saw @SeasonDeleteDialog.FileCount(target.Preflight.RankedFileCount),
+                                    @FormatBytes(target.Preflight.RankedBytes). Only the files Sonarr reports now are
+                                    deleted.
+                                </MudText>
+                            }
+                            @if (target.Preflight.LatestAttempt is { OffersRetry: true } latest)
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Warning"
+                                         data-testid="season-bulk-delete-latest-attempt">
+                                    @(latest.Outcome == DeletionAuditOutcome.Pending
+                                        ? "The latest attempt has no recorded outcome"
+                                        : "The latest attempt was incomplete"):
+                                    @SeasonDeleteDialog.SummarizeFiles(latest.Files).
+                                </MudText>
+                            }
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </MudSimpleTable>
+
+            <MudText Typo="Typo.body2" data-testid="season-bulk-delete-files">
+                @(Targets[0].Preflight.RecycleBinConfigured
+                    ? "Sonarr deletes these files. A recycle bin is configured in Sonarr, so it moves them there."
+                    : "No recycle bin is configured in Sonarr, so the files are deleted permanently.")
+            </MudText>
+
+            <MudText Typo="Typo.body2" data-testid="season-bulk-delete-stop-rule">
+                Each season is checked again immediately before its files are deleted, and a season that no longer
+                qualifies is skipped. The action stops at the first season where only some files were deleted, where
+                the deletion failed after a file request was sent, or whose outcome is unknown, so you can check Sonarr
+                and /deletions before anything else is deleted.
+            </MudText>
+
+            <div>
+                <MudText Typo="Typo.subtitle2" id="season-bulk-delete-monitoring-label">
+                    Monitoring after deletion
+                </MudText>
+                <MudRadioGroup T="DeletionMonitoringChoice?" @bind-Value="_monitoring" role="radiogroup"
+                               aria-labelledby="season-bulk-delete-monitoring-label" aria-required="true"
+                               data-testid="season-bulk-delete-monitoring">
+                    <MudRadio T="DeletionMonitoringChoice?" Color="Color.Primary"
+                              Value="@((DeletionMonitoringChoice?)DeletionMonitoringChoice.UnmonitorSeasonEpisodes)"
+                              data-testid="season-bulk-delete-unmonitor">
+                        Unmonitor every episode in each of these seasons, so Sonarr does not download them again.
+                    </MudRadio>
+                    <MudRadio T="DeletionMonitoringChoice?" Color="Color.Primary"
+                              Value="@((DeletionMonitoringChoice?)DeletionMonitoringChoice.LeaveUnchanged)"
+                              data-testid="season-bulk-delete-leave-monitoring">
+                        Leave monitoring unchanged. Sonarr may download these episodes again.
+                    </MudRadio>
+                </MudRadioGroup>
+                @if (Targets[0].Preflight.SonarrAutoUnmonitor)
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Secondary"
+                             data-testid="season-bulk-delete-auto-unmonitor">
+                        Sonarr is set to unmonitor deleted episodes, so it will unmonitor them even if you leave
+                        monitoring unchanged.
+                    </MudText>
+                }
+            </div>
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel" data-testid="season-bulk-delete-cancel">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Error" StartIcon="@Icons.Material.Filled.DeleteSweep"
+                   Disabled="@(_monitoring is null)" OnClick="Confirm" data-testid="season-bulk-delete-confirm">
+            Delete files of @SeasonCount(Targets.Count)
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+
+    private DeletionMonitoringChoice? _monitoring;
+
+    [CascadingParameter]
+    private IMudDialogInstance MudDialog { get; set; } = null!;
+
+    /// <summary>
+    ///     The targets in rank order, each with its preflight. There is at least one, and every preflight read the same
+    ///     Sonarr settings, so the dialog states them once.
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public IReadOnlyList<Target> Targets { get; set; } = [];
+
+    private void Cancel() => MudDialog.Cancel();
+
+    private void Confirm()
+    {
+        if (_monitoring is not { } monitoring)
+            return;
+
+        MudDialog.Close(DialogResult.Ok(monitoring));
+    }
+
+    private static string SeasonLabel(int seasonNumber) =>
+        seasonNumber == 0
+            ? "specials (season 0)"
+            : $"season {seasonNumber}";
+
+    private static string SeasonCount(int count) =>
+        count == 1
+            ? "1 season"
+            : $"{count} seasons";
+
+    private static string FormatBytes(long bytes) =>
+        $"{bytes / (1024d * 1024 * 1024):N1} GB";
+
+    /// <summary>One season to delete: its season-preview rank, its series label, and its preflight.</summary>
+    public sealed record Target(int Rank, string SeriesLabel, SeasonDeletionPreflight Preflight);
+
+}
