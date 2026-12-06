@@ -53,7 +53,12 @@ internal interface IPlaywrightHelper : IBuildAccessor
             ? ("xvfb-run", $"--auto-servernum dotnet {arguments}")
             : ("dotnet", arguments);
 
-        var retryLogPath = GetNoBufferSpaceRetryLogPath();
+        // Resolved here and handed to the tests as an absolute path, because the test host runs in the test output
+        // directory and would resolve a relative override somewhere else.
+        var playwrightArtifactsDirectory = GetPlaywrightArtifactsDirectory();
+        environment["CLEANARR_E2E_PLAYWRIGHT_DIRECTORY"] = playwrightArtifactsDirectory;
+
+        var retryLogPath = RootedFileSystem.Path.Combine(playwrightArtifactsDirectory, "no-buffer-space-retries.txt");
 
         if (RootedFileSystem.File.Exists(retryLogPath))
             RootedFileSystem.File.Delete(retryLogPath);
@@ -75,20 +80,18 @@ internal interface IPlaywrightHelper : IBuildAccessor
     }
 
     /// <summary>
-    ///     The list of page loads the suite retried after Chromium's <c>net::ERR_NO_BUFFER_SPACE</c>, written by the
-    ///     test project's <c>NoBufferSpaceRetry</c> under its Playwright artifact directory. It resolves that directory
-    ///     the same way the tests' <c>E2EOptions</c> do.
+    ///     The browser tests' Playwright artifact directory, where the test project's <c>NoBufferSpaceRetry</c> writes
+    ///     the page loads it retried after Chromium's <c>net::ERR_NO_BUFFER_SPACE</c>. It reads the overrides the way
+    ///     the tests' <c>E2EOptions</c> do, resolved against Atom's working directory.
     /// </summary>
-    private string GetNoBufferSpaceRetryLogPath()
+    private string GetPlaywrightArtifactsDirectory()
     {
         var artifactsRoot = ReadE2EVariable("CLEANARR_E2E_ARTIFACTS_ROOT") ??
                             RootedFileSystem.Path.Combine(RootedFileSystem.AtomRootDirectory, "artifacts");
 
         var playwrightDirectory = ReadE2EVariable("CLEANARR_E2E_PLAYWRIGHT_DIRECTORY") ?? "playwright";
 
-        var path = RootedFileSystem.Path.Combine(artifactsRoot, playwrightDirectory, "no-buffer-space-retries.txt");
-
-        return RootedFileSystem.Path.GetFullPath(path);
+        return RootedFileSystem.Path.GetFullPath(RootedFileSystem.Path.Combine(artifactsRoot, playwrightDirectory));
     }
 
     /// <summary>Reads an E2E setting as the tests' <c>E2EOptions</c> do: blank counts as unset.</summary>
