@@ -410,7 +410,8 @@ public sealed class SeerrClearIsolatedTests(IsolatedHostFixture fixture) : E2ETe
 
                 Assert.Contains("ranks 1 through 1 (Silent Foundry (2020))", withClear.Message);
                 Assert.EndsWith(
-                    "The movies will not be added to Radarr's import exclusion list. Each movie's Seerr record will also be cleared.",
+                    "The movies will not be added to Radarr's import exclusion list. " +
+                    "Each movie's Seerr record will also be cleared.",
                     withClear.Message);
 
                 await Expect(page.GetByTestId("ranking-snapshot-table"))
@@ -455,7 +456,8 @@ public sealed class SeerrClearIsolatedTests(IsolatedHostFixture fixture) : E2ETe
 
                 Assert.Equal(DialogType.Confirm, withoutClear.Type);
                 Assert.Contains("ranks 1 through 1 (Moss Archive (2018))", withoutClear.Message);
-                Assert.EndsWith("The series will not be added to Sonarr's import-list exclusion list.", withoutClear.Message);
+                Assert.EndsWith("The series will not be added to Sonarr's import-list exclusion list.",
+                    withoutClear.Message);
                 Assert.DoesNotContain("Seerr", withoutClear.Message);
                 Assert.Empty(sonarr.DeletedSeriesIds);
                 Assert.Empty(seerr.MediaDeletes);
@@ -476,7 +478,8 @@ public sealed class SeerrClearIsolatedTests(IsolatedHostFixture fixture) : E2ETe
 
                 Assert.Contains("ranks 1 through 1 (Moss Archive (2018))", withClear.Message);
                 Assert.EndsWith(
-                    "The series will not be added to Sonarr's import-list exclusion list. Each series' Seerr record will also be cleared.",
+                    "The series will not be added to Sonarr's import-list exclusion list. " +
+                    "Each series' Seerr record will also be cleared.",
                     withClear.Message);
 
                 await Expect(SeriesRow(page, MossArchiveSonarrId))
@@ -509,7 +512,10 @@ public sealed class SeerrClearIsolatedTests(IsolatedHostFixture fixture) : E2ETe
             .ClickAsync();
     }
 
-    /// <summary>Opens the bulk series confirmation at its default rank, 1.</summary>
+    /// <summary>
+    ///     Opens the bulk series confirmation at its default rank, 1. The season preview has a field with the same
+    ///     "Delete through rank" label, so the default is used rather than filling an ambiguous field.
+    /// </summary>
     private static Task DeleteTvRecommendationsAsync(IPage page) =>
         Ui
             .Button(page, "Delete recommendations")
@@ -624,9 +630,9 @@ public sealed class SeerrClearIsolatedTests(IsolatedHostFixture fixture) : E2ETe
 
         await run.ClickAsync();
 
-        // The seeded run used the previous policy version, so this text appears only for the new run.
+        // The seeded run used the previous policy version, so this version appears only for the new run.
         await Expect(latestRun)
-            .ToContainTextAsync($"v{policyVersion}");
+            .ToContainTextAsync(new Regex($@"\bv{policyVersion}\b"));
 
         await Expect(run)
             .ToBeEnabledAsync();
