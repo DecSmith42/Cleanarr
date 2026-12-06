@@ -117,8 +117,9 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   (no counts, dates, IDs or names). With one requester, the stored value beside the stored requester ID says whether
   that Seerr user played the item in the window; nothing else about requesters or their plays is persisted. The
   requester rule's contribution is never copied into a deletion audit row: both `ToAuditRanking` methods drop it from
-  the breakdown and subtract its weighted value from the audited `TotalScore`, so the audited total and breakdown
-  leave the requester rule out, add up, and `/deletions` shows no requester-watch content. Requester display names live only in the in-memory `ISeerrRequesterDirectory`,
+  the breakdown and store the sum of the retained contributions as the audited `TotalScore` (null when unscored),
+  never the ranked total minus the requester contribution, which rounding breaks for a large weight. So the audited
+  total and breakdown leave the requester rule out, add up, and `/deletions` shows no requester-watch content. Requester display names live only in the in-memory `ISeerrRequesterDirectory`,
   replaced when a run completes and empty after a restart. They appear only in the ranking details: never in the table
   columns, the delete confirmation, `/deletions`, findings or refusal reasons. A blank or email-shaped name shows as
   "Seerr user #id", and with no directory entry for the shown run the details say the requester is shown after the next
