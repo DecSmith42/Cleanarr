@@ -7,8 +7,9 @@ namespace Cleanarr.Application.Television;
 ///     Default <see cref="ISonarrSeasonManagementService" /> (design 06 sections 11.1 to 11.10). Every series-level check
 ///     comes from the shared <see cref="SeriesDeletionRevalidator" /> (README X1), through
 ///     <see cref="ISeriesDeletionRevalidator.RevalidateForSeasonAsync" />; this service adds only the season checks on top:
-///     the season policy switch, the season ranking row, the season-only findings, the races with Sonarr, and the two
-///     media-management settings. The attempt then runs in steps through
+///     the season policy switch, the season ranking row, the season-only findings, the races with Sonarr, the two
+///     media-management settings, and a live Tautulli recheck for plays of the season since the ranking
+///     (<see cref="SeasonWatchRecheck" />). The attempt then runs in steps through
 ///     <see cref="DeletionAuditor.ExecuteStepsAsync" />: an optional unmonitor step, then one file DELETE per owned file,
 ///     each preceded by a cheap recheck.
 /// </summary>
@@ -22,7 +23,8 @@ public sealed class SonarrSeasonManagementService(
     ISeerrRequestHistoryProvider requests,
     IDeletionAuditHistory history,
     IClock clock,
-    DeletionAuditor auditor
+    DeletionAuditor auditor,
+    ITautulliClient tautulli
 ) : ISonarrSeasonManagementService
 {
     private const string WatchFindingPrefix = "watch-";
@@ -37,6 +39,8 @@ public sealed class SonarrSeasonManagementService(
 
     private readonly ISeriesDeletionRevalidator _revalidator =
         new SeriesDeletionRevalidator(inventory, metadata, policies, protections, rankings, requests, clock);
+
+    private readonly SeasonWatchRecheck _watchRecheck = new(tautulli);
 
     public async Task<SeasonDeletionPreflight> GetDeletionPreflightAsync(
         int sonarrId,
@@ -291,6 +295,13 @@ public sealed class SonarrSeasonManagementService(
         var reasons = SeasonVetoes(season, series, now);
 
         reasons.AddRange(SeasonRaces(season, series.Input, ranked, request.ConfirmedFileIds));
+
+        // Design 06 O5: plays of the season since the ranking, read live, before the Sonarr reads that should stay
+        // closest to the first send. Without ranked season watch data, season-watch-stale has already refused.
+        if (season.Watch is { } rankedWatch)
+            reasons.AddRange(await _watchRecheck
+                .CheckAsync(series.Input, request.SeasonNumber, rankedWatch.AsOfUtc, now, cancellationToken)
+                .ConfigureAwait(false));
 
         reasons.AddRange(await QueueVetoesAsync(season, cancellationToken)
             .ConfigureAwait(false));

@@ -186,6 +186,92 @@ public sealed class TautulliSeasonSourceTests
         Assert.DoesNotContain(Uri.EscapeDataString("synthetic + secret"), exception.ToString());
     }
 
+    [Fact]
+    public async Task Activity_MapsEverySessionFromOneRequest()
+    {
+        // Shaped as Tautulli documents it: strings for keys, indexes and the stream count, a number for the user.
+        const string episode =
+            """{"session_key":"27","media_type":"episode","state":"paused","user_id":133788,"rating_key":"153037","parent_rating_key":"153036","grandparent_rating_key":"1219","parent_media_index":"6","media_index":"1","grandparent_title":"Synthetic show","guid":"com.plexapp.agents.thetvdb://121361/6/1?lang=en","type":""}""";
+
+        const string movie =
+            """{"session_key":"28","media_type":"movie","state":"playing","user_id":"2","rating_key":"77","parent_rating_key":"","grandparent_rating_key":"","parent_media_index":"","media_index":"","grandparent_title":""}""";
+
+        var handler = SnapshotHttpMessageHandler.Returning(Activity("\"2\"", episode, movie));
+        await using var provider = CreateProvider(handler);
+
+        var sessions = await provider
+            .GetRequiredService<ITautulliClient>()
+            .GetActivityAsync();
+
+        Assert.Equal(2, sessions.Count);
+        Assert.Equal(("episode", 133788, 153037, 1219, 6, 1),
+            (sessions[0].MediaType, sessions[0].UserId, sessions[0].RatingKey, sessions[0].GrandparentRatingKey,
+                sessions[0].ParentMediaIndex, sessions[0].MediaIndex));
+        Assert.Equal("Synthetic show", sessions[0].GrandparentTitle);
+        Assert.Equal("com.plexapp.agents.thetvdb://121361/6/1?lang=en", sessions[0].Guid);
+        Assert.Equal(("movie", 2, (int?)null, (int?)null, (int?)null),
+            (sessions[1].MediaType, sessions[1].UserId, sessions[1].GrandparentRatingKey, sessions[1].ParentMediaIndex,
+                sessions[1].MediaIndex));
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal("https://tautulli.example/proxy/tautulli/api/v2", request.Uri.GetLeftPart(UriPartial.Path));
+        Assert.Equal("get_activity", request.Query()["cmd"]);
+        Assert.Equal("synthetic + secret", request.Query()["apikey"]);
+    }
+
+    [Theory]
+    [InlineData("\"0\"")]
+    [InlineData("0")]
+    public async Task Activity_WithNoSessions_IsEmpty(string streamCount)
+    {
+        await using var provider = CreateProvider(SnapshotHttpMessageHandler.Returning(Activity(streamCount)));
+
+        Assert.Empty(await provider
+            .GetRequiredService<ITautulliClient>()
+            .GetActivityAsync());
+    }
+
+    public static TheoryData<string> InvalidActivity() =>
+    [
+        Activity("\"2\"", """{"media_type":"episode"}"""),
+        Activity("\"0\"", """{"media_type":"episode"}"""),
+        Activity("\"1\"", """{"media_type":""}"""),
+        Activity("\"1\"", """{"rating_key":"5"}"""),
+        Activity("\"1\"", "null"),
+        Activity("\"many\"", """{"media_type":"episode"}"""),
+        Envelope("""{"stream_count":"0"}"""),
+        Envelope("""{"sessions":[]}"""),
+        Envelope("null"),
+    ];
+
+    [Theory]
+    [MemberData(nameof(InvalidActivity))]
+    public async Task Activity_RejectsMissingMismatchedOrUntypedSessions(string json)
+    {
+        await using var provider = CreateProvider(SnapshotHttpMessageHandler.Returning(json));
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => provider
+            .GetRequiredService<ITautulliClient>()
+            .GetActivityAsync());
+    }
+
+    [Fact]
+    public async Task Activity_FailureDoesNotExposeTheKey()
+    {
+        await using var provider = CreateProvider(SnapshotHttpMessageHandler.Returning(HttpStatusCode.BadGateway));
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => provider
+            .GetRequiredService<ITautulliClient>()
+            .GetActivityAsync());
+
+        Assert.DoesNotContain("synthetic + secret", exception.ToString());
+        Assert.DoesNotContain(Uri.EscapeDataString("synthetic + secret"), exception.ToString());
+    }
+
+    private static string Activity(string streamCount, params string[] sessions) =>
+        Envelope($$"""{"stream_count":{{streamCount}},"sessions":[{{string.Join(",", sessions)}}],"lan_bandwidth":0}""");
+
     private const string AllEpisodes =
         """{"rating_key":"","parent_rating_key":"17","media_index":"","parent_media_index":"","media_type":"","title":"All episodes"}""";
 

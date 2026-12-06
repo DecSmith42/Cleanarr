@@ -24,6 +24,17 @@ public interface ITautulliClient
         TautulliChildrenParent parent,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    ///     Lists every current Plex session, in any state and of any media type, from one <c>get_activity</c> read.
+    /// </summary>
+    /// <exception cref="HttpRequestException">The request failed or timed out.</exception>
+    /// <exception cref="InvalidOperationException">Tautulli reported that the request failed.</exception>
+    /// <exception cref="InvalidDataException">
+    ///     Tautulli returned no data, a session list whose length differs from the reported stream count, or a session
+    ///     with no media type.
+    /// </exception>
+    Task<IReadOnlyList<TautulliActivitySession>> GetActivityAsync(CancellationToken cancellationToken = default);
+
     Task<TautulliShowMetadata> GetShowMetadataAsync(int ratingKey, CancellationToken cancellationToken = default);
 
     Task<TautulliInfo> GetTautulliInfoAsync(CancellationToken cancellationToken = default);

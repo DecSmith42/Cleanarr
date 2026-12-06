@@ -65,7 +65,8 @@ documents it as a limitation of the storage previews (design 07 open decision 6,
 
 **Today:** seasons can be ranked, previewed, protected, and deleted from their rows or through a rank of the season
 preview, one season per attempt, including seasons of continuing or recently aired series when that setting is on (see
-the README). Episodes are never candidates.
+the README). Each season attempt rechecks Tautulli for plays of that season since the ranking, and for one in progress,
+first. Episodes are never candidates.
 
 **Not yet decided:** episode-level candidates, only if seasons prove insufficient. The TV run records aggregate season
 diagnostics to decide it. Reconsider if, over at least two monthly reviews, a large share of otherwise eligible TV bytes
