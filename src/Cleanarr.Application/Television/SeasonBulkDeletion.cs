@@ -23,7 +23,9 @@ public static class SeasonBulkDeletion
     public const string SettingsDisagreeReason =
         "Sonarr's media-management settings changed while the deletion was being prepared, so nothing was deleted.";
 
-    /// <summary>Why nothing is sent: a preflight read another series, or another season, than the selected target.</summary>
+    /// <summary>
+    ///     Why nothing is sent: a preflight read another series, or another season, than the selected target.
+    /// </summary>
     public const string IdentityChangedReason =
         "A selected season's series changed while the deletion was being prepared, so nothing was deleted.";
 

@@ -126,7 +126,8 @@ public sealed class SeasonBulkDeletionTests
 
         var requests = SeasonBulkDeletion.CreateRequests(preflights, DeletionMonitoringChoice.LeaveUnchanged);
 
-        Assert.Equal(targets.Select(target => target.SeriesTvdbId), requests.Select(request => (int?)request.SeriesTvdbId));
+        Assert.Equal(targets.Select(target => target.SeriesTvdbId),
+            requests.Select(request => (int?)request.SeriesTvdbId));
     }
 
     [Fact]
@@ -148,7 +149,8 @@ public sealed class SeasonBulkDeletionTests
     public void PreflightsMatchTargets_RefusesAnotherSeasonSonarrIdOrCount()
     {
         Assert.False(SeasonBulkDeletion.PreflightsMatchTargets([Season(1, 2)], [Preflight(1, 3, [11])]));
-        Assert.False(SeasonBulkDeletion.PreflightsMatchTargets([Season(1, 2)], [Preflight(2, 2, [11]) with { SeriesTvdbId = 1_001 }]));
+        Assert.False(SeasonBulkDeletion.PreflightsMatchTargets([Season(1, 2)],
+            [Preflight(2, 2, [11]) with { SeriesTvdbId = 1_001 }]));
         Assert.False(SeasonBulkDeletion.PreflightsMatchTargets([Season(1, 2), Season(3, 1)], [Preflight(1, 2, [11])]));
     }
 
