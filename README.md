@@ -550,7 +550,8 @@ The application reads these configuration sections:
 |---|---|
 | `Radarr`, `Sonarr`, `Plex`, `Tautulli`, `Tmdb` | Integration base URLs and service-specific credentials |
 | `Seerr:BaseUrl`, `Seerr:ApiKey` | Optional Seerr address and API key; leave both empty to leave Seerr unconfigured |
-| `Seerr:PageSize`, `Seerr:MaxRequests` | Requests or users per page (1-500, default 100) and a safety cap per fetch (default 50,000) |
+| `Seerr:PageSize` | Items per page for both the request history and the user list (1-500, default 100) |
+| `Seerr:MaxRequests` | Safety cap on the request history only (1-1,000,000, default 50,000) |
 | `Seerr:MaxUsers` | Safety cap on the Seerr user list (1-1,000,000, default 10,000), for the planned requester watch signal; more users fails the read |
 | `Seerr:MaxRateLimitRetries`, `Seerr:Timeout` | Retries after HTTP 429 (0-5, default 2) and the request timeout (default 30 seconds) |
 | `Ranking:ScheduleInterval` | Scheduled recalculation interval; defaults to six hours |
