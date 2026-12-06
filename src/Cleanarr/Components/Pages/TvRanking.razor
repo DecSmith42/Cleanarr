@@ -1227,6 +1227,13 @@
 
         var preflights = targets.Select(target => target.Preflight).ToList();
 
+        if (!SeasonBulkDeletion.PreflightsMatchTargets(selection.Targets, preflights))
+        {
+            Snackbar.Add(SeasonBulkDeletion.IdentityChangedReason, Severity.Warning);
+
+            return;
+        }
+
         if (!SeasonBulkDeletion.SettingsAgree(preflights))
         {
             Snackbar.Add(SeasonBulkDeletion.SettingsDisagreeReason, Severity.Warning);

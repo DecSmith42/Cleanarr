@@ -401,7 +401,8 @@ through the rank you choose. It keeps every series in Sonarr.
    the season preview is no longer available. It is never offered while storage volumes are configured, because the
    season preview is withheld then.
 2. It reads each selected season's files and Sonarr's settings, as the single-season dialog does, and sends nothing if
-   any of them cannot be read.
+   any of them cannot be read, or if a selected season's series has changed since the reload (for example because a
+   ranking run finished meanwhile).
 3. The dialog lists every selected season with its rank and its file count and size now, says whether Sonarr has a
    recycle bin, and asks one monitoring question that applies to every season; nothing is preselected. Cancel or closing
    the dialog sends nothing.
