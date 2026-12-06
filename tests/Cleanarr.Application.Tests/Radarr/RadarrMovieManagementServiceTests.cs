@@ -903,6 +903,10 @@ public sealed class RadarrMovieManagementServiceTests
                     .ToArray())
                 : Task.FromException<RadarrImportListMovie[]>(ImportListFailure);
 
+        public Task<RadarrMediaManagementSettings> GetMediaManagementSettingsAsync(
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public async Task DeleteMovieAsync(int movieId, CancellationToken cancellationToken = default)
         {
             if (DeleteFailure is not null)

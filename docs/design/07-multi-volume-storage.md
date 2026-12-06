@@ -1,7 +1,7 @@
 # Design: Free-space planning across several volumes (roadmap item 7)
 
-Status: shipped (PRs 1-6), kept as an architecture record. Optional PRs 7 and 8 are not built. Where the code differs
-from this design, the "As shipped" notes under PRs 5 and 6 in section 15 say so, and the code wins. It planned the work
+Status: shipped (PRs 1-6 and optional PR 7), kept as an architecture record. Optional PR 8 is not built. Where the
+code differs from this design, the "As shipped" notes under PRs 5, 6 and 7 in section 15 say so, and the code wins. It planned the work
 for
 [`ROADMAP.md`](../../ROADMAP.md) item 7, "Free-space planning across several volumes", and must be read with the safety
 rules in [`AGENTS.md`](../../AGENTS.md). It interacts with the Compose design in
@@ -1032,7 +1032,7 @@ These apply in legacy mode too. Volume mode does not make them worse.
 - **Recycle bin.** When Radarr's or Sonarr's recycle bin is set, a deletion moves files into it. If the bin is on the
   same volume, nothing is freed until the bin is cleaned. An optional follow-up (open decision 7) reads
   `api/v3/config/mediamanagement` `recycleBin` from each client and shows a warning on the ranking page when it is set.
-  This is cheap, read-only, and needs no file access.
+  This is cheap, read-only, and needs no file access. Shipped as optional PR 7 (section 15), on `/storage` too.
 - **Filesystem snapshots** (ZFS, btrfs, or NAS snapshot schedules) keep the blocks until the snapshot expires. This is
   documented only.
 - **Extras.** `movieFile.size` excludes subtitles and metadata files in the folder. This is today's behavior, and the
@@ -1362,18 +1362,36 @@ As shipped in PR 6:
   and "Not combined" on `disk_b`, which only Radarr maps. A Populated (legacy) test checks that legacy mode shows no
   table and no combined figure.
 - **`/storage` link from the TV page.** Not added (section 12.2): a parallel PR was changing `TvRanking.razor`. It is a
-  follow-up.
+  follow-up, since added by optional PR 7.
 - **Compose sample.** `compose.yaml` gains section 5.2's commented volumes, and `cleanarr.env.example` commented path
   mappings and the timeout. `ComposeSampleTests` checks the template's storage keys with
   `CleanarrStorageConfiguration.Read`, because they are indexed and owner-named.
 - **LVM thin volumes.** Section 6.6 lists them as pooled, but each thin volume is its own filesystem with its own
   free space, and Cleanarr never measures a thin pool's capacity. The README advises one volume per thin volume.
 - **Open decisions 6 and 7** stay deferred: the README documents hardlinks and the recycle bin as limitations, and
-  `ROADMAP.md` has a "Not yet decided" note.
+  `ROADMAP.md` has a "Not yet decided" note. Decision 7 was later approved and shipped as optional PR 7.
 
 ### Optional PR 7: `feature/arr-recycle-bin-warning` (open decision 7)
 
 Read-only media-management configuration reads, and a page warning.
+
+As shipped in PR 7 (the owner approved the warning on 2026-12-05):
+
+- **Radarr read.** `IRadarrClient.GetMediaManagementSettingsAsync` reads `api/v3/config/mediamanagement` and returns
+  `RadarrMediaManagementSettings(bool RecycleBinConfigured)`. As in `SonarrClient`, the path is reduced to a
+  `string.IsNullOrWhiteSpace` test inside the client, the test Radarr's `RecycleBinProvider` uses, and the type has no
+  string member, which a test enforces. `autoUnmonitorPreviouslyDownloadedMovies` is required only to recognise the
+  resource. Failures carry fixed text; a 3xx is a failure, as for every read. Sonarr's existing read is reused.
+- **State.** `IRecycleBinStatusService` (`Cleanarr.Application.Storage`, scoped) reads each manager live on every call
+  and returns `RecycleBinState`: `NotConfigured`, `Configured`, or `Unknown` for any failed read, never
+  `NotConfigured`. It logs the exception type only, and caches and persists nothing.
+- **Pages.** `RecycleBinNotice` shows `RecycleBinText`'s fixed warning, naming the manager only: on `/ranking/movies`
+  inside the storage recommendation card, on `/ranking/tv` above the Whole series / Seasons toggle so it covers both
+  previews, and on `/storage` one per manager. Nothing shows when no recycle bin is set.
+- **No behaviour change.** Selection, the previews' figures, deletion, revalidation and automation never read it. The
+  warning says the space "may not" be freed, because Cleanarr cannot tell which volume the bin is on.
+- **`/storage` link.** PR 6's follow-up is done: in volume mode the TV per-volume text links to `/storage`, and the
+  movie per-volume text gained the same sentence and link, which it never had.
 
 ### Optional PR 8: `feature/hardlink-detection` (open decision 6)
 

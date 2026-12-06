@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Cleanarr.Radarr;
 
 public sealed class RadarrClient(HttpClient httpClient) : IRadarrClient
@@ -69,6 +71,64 @@ public sealed class RadarrClient(HttpClient httpClient) : IRadarrClient
             .ConfigureAwait(false);
 
         return movies ?? throw new InvalidDataException("Radarr returned an empty import-list movies response.");
+    }
+
+    public async Task<RadarrMediaManagementSettings> GetMediaManagementSettingsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        RadarrMediaManagementConfigResponse? config;
+
+        try
+        {
+            // ResponseContentRead, so the client timeout covers the body as well as the headers: a Radarr that sends
+            // headers and then stalls times out instead of holding the read open. The answer is small.
+            using var response = await httpClient
+                .GetAsync("api/v3/config/mediamanagement", HttpCompletionOption.ResponseContentRead, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException(
+                    $"Radarr media-management settings request failed with HTTP status {(int)response.StatusCode} " +
+                    $"({response.StatusCode}).",
+                    null,
+                    response.StatusCode);
+
+            config = await response
+                .Content
+                .ReadFromJsonAsync<RadarrMediaManagementConfigResponse>(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (HttpRequestException exception)
+        {
+            // Rethrown with fixed text, so no transport message can carry the address.
+            throw new HttpRequestException("The Radarr media-management settings request failed.",
+                null,
+                exception.StatusCode);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            throw new HttpRequestException("The Radarr media-management settings request timed out.");
+        }
+        catch (Exception exception) when (exception is JsonException or NotSupportedException)
+        {
+            // NotSupportedException: the answer is not JSON (no or another content type), such as an HTML page.
+            throw new InvalidDataException("Radarr returned an invalid media-management settings response.");
+        }
+        catch (IOException)
+        {
+            throw new InvalidDataException("Radarr returned an incomplete media-management settings response.");
+        }
+
+        if (config is null)
+            throw new InvalidDataException("Radarr returned an empty media-management settings response.");
+
+        // Radarr deletes permanently when the recycle bin is null, empty, or whitespace. Reduce the path to that test
+        // here so it never leaves the client.
+        return new(!string.IsNullOrWhiteSpace(config.RecycleBin));
     }
 
     public async Task DeleteMovieAsync(int movieId, CancellationToken cancellationToken = default)

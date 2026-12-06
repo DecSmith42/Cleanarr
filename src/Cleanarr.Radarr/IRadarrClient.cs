@@ -9,6 +9,17 @@ public interface IRadarrClient
     Task<RadarrImportListMovie[]> GetImportListMoviesAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
+    ///     Reads <c>api/v3/config/mediamanagement</c>, read only. The recycle-bin path is reduced to a flag inside the
+    ///     client and never returned.
+    /// </summary>
+    /// <exception cref="HttpRequestException">
+    ///     The request failed or timed out, or Radarr answered with an unsuccessful status, a redirect included, which
+    ///     <see cref="HttpRequestException.StatusCode" /> carries.
+    /// </exception>
+    /// <exception cref="InvalidDataException">Radarr returned an invalid or incomplete response.</exception>
+    Task<RadarrMediaManagementSettings> GetMediaManagementSettingsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
     ///     Sends one <c>DELETE api/v3/movie/{id}</c> that deletes the movie and its files, with no import exclusion.
     /// </summary>
     /// <exception cref="HttpRequestException">

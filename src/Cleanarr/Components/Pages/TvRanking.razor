@@ -11,6 +11,7 @@
 @inject IDialogService DialogService
 @inject IJSRuntime JavaScript
 @inject ISnackbar Snackbar
+@inject IRecycleBinStatusService RecycleBinStatus
 @inject Cleanarr.Domain.Storage.StorageLayout StorageLayout
 
 <PageTitle>TV ranking</PageTitle>
@@ -139,6 +140,8 @@
                 </MudAlert>
             }
         </MudPaper>
+
+        <RecycleBinNotice Manager="Sonarr" State="@_recycleBin" TestId="tv-recycle-bin-warning"/>
 
         <MudToggleGroup T="PreviewMode" @bind-Value="_previewMode" SelectionMode="SelectionMode.SingleSelection"
                         Color="Color.Primary" Outlined="true" Size="Size.Small" Style="max-width: 24rem"
@@ -272,8 +275,9 @@
                 {
                     <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
                         Each volume group has its own preview against the TV free-space buffer. Each is a separate preview,
-                        not additional savings to add to a movie preview on the same volume. A bulk delete affects only
-                        the volume group it belongs to.
+                        not additional savings to add to a movie preview on the same volume; <MudLink Href="/storage"
+                        data-testid="tv-storage-link">/storage</MudLink> shows both previews for each volume. A bulk
+                        delete affects only the volume group it belongs to.
                     </MudText>
 
                     @if (_overview.Recommendations.Volumes.Count == 0)
@@ -758,6 +762,8 @@
 @code
 {
     private readonly CancellationTokenSource _lifetime = new();
+    private RecycleBinState? _recycleBin;
+    private int _recycleBinVersion;
     private readonly HashSet<int> _expanded = [];
     // The whole-series ranks, keyed by Sonarr series ID: the group is null in the single preview, and names the volume
     // group whose preview ranks the series in volume mode.
@@ -808,6 +814,8 @@
         _loading = true;
         _error = null;
 
+        _ = RefreshRecycleBinAsync();
+
         try
         {
             await LoadOverviewAsync();
@@ -821,6 +829,32 @@
         {
             _loading = false;
         }
+    }
+
+    /// <summary>
+    ///     Reads the Sonarr recycle-bin setting live, apart from the overview, so a slow or unreachable Sonarr never
+    ///     holds the page in its loading state. The service throws only on cancellation; a failed read is Unknown. A
+    ///     newer read supersedes an older one that finishes later.
+    /// </summary>
+    private async Task RefreshRecycleBinAsync()
+    {
+        var version = ++_recycleBinVersion;
+        RecycleBinState state;
+
+        try
+        {
+            state = await RecycleBinStatus.GetSonarrAsync(_lifetime.Token);
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or ObjectDisposedException)
+        {
+            return;
+        }
+
+        if (_lifetime.IsCancellationRequested || version != _recycleBinVersion)
+            return;
+
+        _recycleBin = state;
+        await InvokeAsync(StateHasChanged);
     }
 
     /// <summary>
