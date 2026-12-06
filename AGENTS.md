@@ -15,16 +15,18 @@ Every route except a short anonymous allowlist requires one configured admin, th
 other users, roles, or stores of users.
 
 TV runs can also rank every season of every series for review (design 06 PR 2), off by default, and preview seasons
-as an alternative to the whole-series preview (design 06 PR 3). The season preview is preview only. Season protection
+as an alternative to the whole-series preview (design 06 PR 3). Season protection
 rules protect one season and block whole-series deletion of its series. A season's files can be deleted from its row in
 the series details, one season at a time, after explicit confirmation in a dialog (design 06 PR 5), through Sonarr's
-file-level writes and the stepped audit model. A TV policy setting, off by default, lets seasons of continuing or
-recently aired series be candidates (design 06 PR 6b). Bulk season deletion, per-episode deletion, Sonarr import-list protection, the Seerr requester watch signal, clearing
-Seerr records after a deletion, and automated cleanup of seasons or in volume mode are not implemented. Automated cleanup
-(design 08) runs on schedule within each library's versioned automation policy: Off, DryRun (records what automation
-would delete within its limits and sends nothing) or Execute, which deletes recommended movies and whole series through
-the same revalidators and `DeletionAuditor` as a confirmed deletion, and only while the pinned configuration master
-switch `Automation:AllowExecution` is on (off by default).
+file-level writes and the stepped audit model. The season preview offers a delete-through-rank bulk action (design 06
+PR 6a) that runs one single-season attempt per season, in rank order, and stops at the first that may need review. A TV
+policy setting, off by default, lets seasons of continuing or recently aired series be candidates (design 06 PR 6b).
+Per-episode deletion, Sonarr import-list protection, the Seerr requester watch signal, clearing Seerr records after a
+deletion, and automated cleanup of seasons or in volume mode are not implemented. Automated cleanup (design 08) runs on
+schedule within each library's versioned automation policy: Off, DryRun (records what automation would delete within its
+limits and sends nothing) or Execute, which deletes recommended movies and whole series through the same revalidators
+and `DeletionAuditor` as a confirmed deletion, and only while the pinned configuration master switch
+`Automation:AllowExecution` is on (off by default).
 Storage can be measured on one path per library or, in volume mode (design 07), on several configured volumes, with
 items allocated to volumes at ranking time, per-volume-group previews on the ranking pages, and the read-only
 `/storage` overview.
@@ -77,7 +79,7 @@ deletion are not implemented.
 | `/status` | Independent Radarr, Sonarr, Plex, and Tautulli checks, plus an optional Seerr check |
 | `/radarr` | Radarr movies with display-only Tautulli watch statistics matched by title/year |
 | `/ranking/movies` | Movie ranking, credits/protection actions, preview recommendations, the Radarr recycle-bin warning, and confirmed Radarr deletion |
-| `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations with a Whole series / Seasons toggle (the season preview has no delete action), the Sonarr recycle-bin warning, confirmed Sonarr deletion, and season tables with Protect season and a confirmed season delete action in the details |
+| `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations with a Whole series / Seasons toggle, the Sonarr recycle-bin warning, confirmed Sonarr deletion (whole series, or the season preview through a rank), and season tables with Protect season and a confirmed season delete action in the details |
 | `/deletions` | Deletion audit trail (most recent attempts first), with a Needs review section and review dialog; season attempts show their target season, a step summary, the post-check and an expandable step list |
 | `/storage` | Read-only per-volume storage overview and same-volume movie plus TV projection; in legacy mode, each library's single preview side by side; both recycle-bin warnings |
 | `/automation` | Automation overview: per-library status and blockers (latched runs with Acknowledge), Pause all / Resume, Run dry-run now, run history |
@@ -341,10 +343,30 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   files Sonarr still lists. `GetDeletionPreflightAsync` is read only and throws `SeasonDeletionPreflightException`
   with fixed text. `GetLatestAttemptsAsync` reads `IDeletionAuditHistory.GetLatestSeasonAttemptsAsync` (the latest
   entry per series and season); an Incomplete or Pending latest entry makes the row offer "Delete remaining files". A
-  single-row season delete is the same in volume mode, where only the season preview is withheld. The session gate runs
+  single-row season delete is the same in volume mode, where only the season preview (and so the bulk season action)
+  is withheld. The session gate runs
   once per attempt (design 06 O4), so a session that ends while a season's steps run does not stop the rest of that
   season, which the admin confirmed while signed in. Never round-trip a partial Sonarr DTO through a PUT: the season's
   own monitored flag is not changed (design 06 O3).
+- Bulk season deletion (design 06 PR 6a) is `SeasonBulkDeletion` (`Cleanarr.Application.Television`, static) and the
+  season preview's "Delete season recommendations" on `/ranking/tv`. It has no deletion path of its own: each season is
+  one `ISonarrSeasonManagementService.DeleteSeasonAsync` attempt with `DeletionTrigger.Bulk`, so it gets the full
+  revalidation, the target lock, its own session gate check and the step audit; the season service and the revalidators
+  are unchanged. The page reloads the overview first (the page session's deleted series and the D17 exclusions left
+  out), and `SelectTargets` refuses with nothing sent in volume mode or unless the reloaded season preview is
+  available, then takes its seasons ranked 1 through the chosen rank. The page runs the read-only preflight for every
+  target, one at a time, and sends nothing if any fails or they read different Sonarr settings
+  (`SettingsAgree`). `SeasonBulkDeleteDialog` names each reloaded target with its current files and bytes and takes one
+  required monitoring choice for all of them; `CreateRequests` builds each request from that season's own preflight
+  (`ConfirmedFileIds` and the expected settings), as the single-row dialog does. `RunAsync` sends the attempts one at
+  a time with `CancellationToken.None`, checks the page token only between attempts (where the page also shows
+  progress), and applies the stop rule of
+  design 06 section 11.8 in `StopsBulk`: it stops after an attempt that is Incomplete, Pending, Failed with a file
+  DELETE sent (`FileDeleteSent`: a file step counted as deleted, unknown or failed, which is exactly when the entry's
+  `DeleteRequestSent` is set), or whose outcome was not recorded. Deleted, Refused, Failed with only the unmonitor step
+  sent, and every thrown attempt (all of which stop before the write-ahead: refused, busy, identity changed, audit
+  unavailable, a source failure) go on. The rest are reported as not attempted. The page lists each season's result in
+  the season preview panel, removes nothing locally and reloads, so D17 marks every changed series.
 - `DeletionAuditor` calls `IDeletionSessionGate` after revalidation and before the pending audit write, inside the same
   try, because a bulk delete is one event handler that the circuit guard never sees again. A refusal is audited as
   Refused with `DeleteRequestSent=false`, per item. Never call the gate inside the DELETE try: the pending row already
@@ -850,8 +872,8 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   withheld, and it is a projection, not a selection or a recommendation. TV deletion is whole-series, through
   `SonarrSeriesManagementService`, or one season's files, through `SonarrSeasonManagementService`.
 - The season preview (`RecommendSeasonsAsync`, design 06 section 9) is an alternative to the whole-series preview,
-  never added to it, and preview only: the page shows one at a time and the preview offers no season delete (each
-  season row has its own). It runs the same
+  never added to it: the page shows one at a time. Its only delete is the bulk season action described under
+  `SeasonBulkDeletion`; each season row also has its own. It runs the same
   withholding checks (storage, policy version, source freshness from the series row with the watch timestamp gated on
   the season watch rules, protections changed after the run, Season rules included), never selects a season whose
   series row is not shown, and selects with `SeasonRecommendationSelector` (score descending, then Sonarr ID and

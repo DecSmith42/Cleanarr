@@ -194,9 +194,10 @@ and 06 both follow this.
     `Incomplete` and `Season`, and the `/deletions` display of season attempts); 06 PR 5, single-row season deletion
     (`SonarrSeasonManagementService` on the shared series revalidator's new season entry point, the read-only preflight,
     `SeasonDeleteDialog`, the season row delete and "Delete remaining files"; differences from the design are listed
-    under PR 5 in design 06); 06 PR 6b, `SeasonCandidatesInActiveSeries` (D14: the continuing veto and series-wide
-    graces stop reaching seasons, replaced by the season graces, `season-latest` and `season-has-unaired`; details
-    under PR 6 in design 06). 6a and 6c remain.
+    under PR 5 in design 06); 06 PR 6a, bulk season deletion through rank in the season preview (`SeasonBulkDeletion`
+    and `SeasonBulkDeleteDialog`, one season service attempt per season with the 11.8 stop rule); 06 PR 6b,
+    `SeasonCandidatesInActiveSeries` (D14: the continuing veto and series-wide graces stop reaching seasons, replaced by
+    the season graces, `season-latest` and `season-has-unaired`; details under PR 6 in design 06). 6c remains.
 11. 07 PRs 1-6, after 01 PR 3. Done: 07 PRs 1-6 (ships item 7). 07 PR 1, volume identity and the shared `StorageVolumeMeasurer`; 07 PR 2,
     storage layout configuration and startup validation, with volume mode withholding every preview; 07 PR 3, Radarr
     and Sonarr paths, allocation during movie and TV runs, and the `AddMultiVolumeStorage` migration (fingerprints,
