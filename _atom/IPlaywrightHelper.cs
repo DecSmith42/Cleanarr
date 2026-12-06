@@ -81,20 +81,21 @@ internal interface IPlaywrightHelper : IBuildAccessor
     /// </summary>
     private string GetNoBufferSpaceRetryLogPath()
     {
-        var artifactsRoot =
-            System.Environment.GetEnvironmentVariable("CLEANARR_E2E_ARTIFACTS_ROOT") is { Length: > 0 } root
-                ? root.Trim()
-                : RootedFileSystem.Path.Combine(RootedFileSystem.AtomRootDirectory, "artifacts");
+        var artifactsRoot = ReadE2EVariable("CLEANARR_E2E_ARTIFACTS_ROOT") ??
+                            RootedFileSystem.Path.Combine(RootedFileSystem.AtomRootDirectory, "artifacts");
 
-        var playwrightDirectory =
-            System.Environment.GetEnvironmentVariable("CLEANARR_E2E_PLAYWRIGHT_DIRECTORY") is { Length: > 0 } directory
-                ? directory.Trim()
-                : "playwright";
+        var playwrightDirectory = ReadE2EVariable("CLEANARR_E2E_PLAYWRIGHT_DIRECTORY") ?? "playwright";
 
         var path = RootedFileSystem.Path.Combine(artifactsRoot, playwrightDirectory, "no-buffer-space-retries.txt");
 
         return RootedFileSystem.Path.GetFullPath(path);
     }
+
+    /// <summary>Reads an E2E setting as the tests' <c>E2EOptions</c> do: blank counts as unset.</summary>
+    private static string? ReadE2EVariable(string variable) =>
+        System.Environment.GetEnvironmentVariable(variable) is { } value && !string.IsNullOrWhiteSpace(value)
+            ? value.Trim()
+            : null;
 
     /// <summary>
     ///     Prints every retried page load as a warning. The tests' own output is not shown for a passing test, so a
