@@ -38,7 +38,7 @@ public sealed class RadarrMovieManagementService(
     IClock clock,
     DeletionAuditor auditor,
     ISeerrClient seerr
-): IRadarrMovieManagementService
+) : IRadarrMovieManagementService
 {
     private readonly IMovieDeletionRevalidator _revalidator = new MovieDeletionRevalidator(client,
         snapshotStore,

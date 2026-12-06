@@ -38,7 +38,7 @@ public sealed class SonarrSeriesManagementService(
     IClock clock,
     DeletionAuditor auditor,
     ISeerrClient seerr
-): ISonarrSeriesManagementService
+) : ISonarrSeriesManagementService
 {
     private readonly ISeriesDeletionRevalidator _revalidator =
         new SeriesDeletionRevalidator(inventory, metadata, policies, protections, rankings, requests, clock);

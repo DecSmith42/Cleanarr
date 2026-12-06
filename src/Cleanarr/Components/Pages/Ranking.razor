@@ -1055,7 +1055,6 @@
     private Task ConfirmDeleteThroughRankAsync(VolumeGroupRecommendation group) =>
         RunExclusiveDeleteAsync(() => DeleteThroughRankAsync(group.GroupName, group.Members));
 
-
     /// <summary>
     ///     The confirmation's extra sentence while the library's clear flag is on and Seerr is configured (design 09
     ///     section 10), with a leading space, or empty. A policy that cannot be read adds the sentence, so a
