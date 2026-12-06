@@ -494,7 +494,7 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   `IAutomationExecutor`s (`MovieAutomationExecutor`, `TvAutomationExecutor`) call those; the management services are
   registered as their concrete types for them. The lease is never registered in DI and never implements
   `IDeletionSessionGate`; only the runner constructs it (internal constructor).
-- Automation persistence (design 08 PR 2, no runner yet): `Cleanarr.Domain.Automation` holds `AutomationMode`,
+- Automation persistence (design 08 PR 2): `Cleanarr.Domain.Automation` holds `AutomationMode`,
   `AutomationLimits`, `AutomationPlanner` (a strict prefix of the preview, never skipping ahead) and
   `AutomationStopRules`. `Cleanarr.Application.Automation` holds the stores: separate insert-only
   `MovieAutomationPolicies` and `TvAutomationPolicies` (a missing row reads as the default Off version), the append-only

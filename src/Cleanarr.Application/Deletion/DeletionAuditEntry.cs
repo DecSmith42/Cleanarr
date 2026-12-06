@@ -22,9 +22,12 @@ public enum DeletionTrigger
     Bulk,
 
     /// <summary>
-    ///     A scheduled automation run under an Execute-mode automation policy. The public delete methods and
-    ///     <c>DeletionAuditor.ExecuteAsync</c> refuse it: only the automation runner may record it, and no
-    ///     version of Cleanarr has that runner yet.
+    ///     A scheduled automation run under an Execute-mode automation policy, while the pinned
+    ///     <c>Automation:AllowExecution</c> switch is on. Only the automation runner records it: its
+    ///     <c>MovieAutomationExecutor</c> and <c>TvAutomationExecutor</c> send a run's movies and whole series through
+    ///     their management services' internal automated entry points to <c>DeletionAuditor.ExecuteAutomatedAsync</c>.
+    ///     The public <c>DeletionAuditContext</c> constructor, the public delete methods,
+    ///     <c>DeletionAuditor.ExecuteAsync</c> and <c>DeletionAuditor.ExecuteStepsAsync</c> refuse it.
     /// </summary>
     Automated,
 }
