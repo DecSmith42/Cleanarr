@@ -3,6 +3,7 @@
     <Project Path="src/Cleanarr.Application/Cleanarr.Application.csproj" />
     <Project Path="src/Cleanarr.Domain/Cleanarr.Domain.csproj" />
     <Project Path="src/Cleanarr.E2EHost/Cleanarr.E2EHost.csproj" />
+    <Project Path="src/Cleanarr.Notifications/Cleanarr.Notifications.csproj" />
     <Project Path="src/Cleanarr.Persistence/Cleanarr.Persistence.csproj" />
     <Project Path="src/Cleanarr.Plex/Cleanarr.Plex.csproj" />
     <Project Path="src/Cleanarr.Radarr/Cleanarr.Radarr.csproj" />

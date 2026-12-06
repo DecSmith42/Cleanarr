@@ -21,7 +21,7 @@ public static class CleanarrTelemetryServiceCollectionExtensions
             ?.InformationalVersion;
 
         var exportEnabled = IsExportEnabled(configuration);
-        var tautulliHost = GetConfiguredHost(configuration["Tautulli:BaseUrl"]);
+        var tracingFilter = CreateHttpClientTraceFilter(configuration);
 
         services
             .AddOpenTelemetry()
@@ -29,14 +29,17 @@ public static class CleanarrTelemetryServiceCollectionExtensions
                 .AddService(serviceName, serviceVersion)
                 .AddEnvironmentVariableDetector()
                 .AddAttributes([new("deployment.environment.name", environment.EnvironmentName)]))
-            .WithTracing(tracing => ConfigureTracing(tracing, exportEnabled, tautulliHost))
+            .WithTracing(tracing => ConfigureTracing(tracing, exportEnabled, tracingFilter))
             .WithMetrics(metrics => ConfigureMetrics(metrics, exportEnabled))
             .WithLogging(logging => ConfigureLogging(logging, exportEnabled));
 
         return services;
     }
 
-    private static void ConfigureTracing(TracerProviderBuilder tracing, bool exportEnabled, string? tautulliHost)
+    private static void ConfigureTracing(
+        TracerProviderBuilder tracing,
+        bool exportEnabled,
+        Func<HttpRequestMessage, bool> tracingFilter)
     {
         tracing
             .AddSource(CleanarrTelemetry.ActivitySourceName)
@@ -45,15 +48,35 @@ public static class CleanarrTelemetryServiceCollectionExtensions
             {
                 options.RecordException = false;
 
-                options.FilterHttpRequestMessage = request =>
-                    tautulliHost is null ||
-                    !string.Equals(request.RequestUri?.Host, tautulliHost, StringComparison.OrdinalIgnoreCase);
+                options.FilterHttpRequestMessage = tracingFilter;
             })
             .AddEntityFrameworkCoreInstrumentation()
             .AddProcessor<PrivacyActivityProcessor>();
 
         if (exportEnabled)
             tracing.AddOtlpExporter();
+    }
+
+    /// <summary>
+    ///     Decides which outbound requests get an HTTP client span: none to the Tautulli host, whose key is in the query
+    ///     string, none to the fixed Telegram host, whose requests carry the bot token in the path, and none to the
+    ///     configured webhook host, whose whole URL is secret (design 10 section 12). The span's URL tags would hold
+    ///     those secrets; <see cref="PrivacyActivityProcessor" /> clears them on any span that does exist, as a second
+    ///     layer.
+    /// </summary>
+    internal static Func<HttpRequestMessage, bool> CreateHttpClientTraceFilter(IConfiguration configuration)
+    {
+        var excludedHosts = new[]
+            {
+                GetConfiguredHost(configuration["Tautulli:BaseUrl"]),
+                TelegramNotificationChannel.ApiHost,
+                GetConfiguredHost(configuration[CleanarrNotificationConfiguration.WebhookUrlKey]),
+            }
+            .OfType<string>()
+            .Where(static host => host.Length > 0)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        return request => request.RequestUri is not { IsAbsoluteUri: true } uri || !excludedHosts.Contains(uri.Host);
     }
 
     private static void ConfigureMetrics(MeterProviderBuilder metrics, bool exportEnabled)

@@ -887,6 +887,34 @@ distinctive values that cannot appear by chance, for example a token `987654321:
 - No README or AGENTS.md change yet: a configured channel sends nothing until PR 2, and the docs land with PR 3.
 - Can land at any time. Done when the clients pass their tests and a configured channel only validates and registers.
 
+**As built (PR 1).** Where the code differs from the text above, this is what shipped:
+
+- **The Telegram facts marked assumed are not confirmed against a live bot.** No bot and no recorded answers were
+  available, so PR 1 ships section 9's fallback (owner decision O11, section 17) instead of relying on them: a 2xx answer counts as `Sent` only when
+  its body (read up to 64 KiB, with nothing but the top-level `ok` parsed, logged or kept) has `"ok": true`; any
+  other 2xx is `Failed` with `Unknown` and is never retried. Non-2xx answers are classified by status as section 6.4
+  says, so the 429 and 4xx facts only decide which final category a failure gets. Plain text without `parse_mode`
+  and the unit of the 4,096 limit stay assumed; the 3,500-unit cap covers either unit.
+- **The clients return a result instead of throwing** (section 8.3 said "throws its own"). `SendAsync` returns a
+  `NotificationSendResult` carrying the category, the HTTP status and the exception's type name only. No exception,
+  inner exception or message leaves the client, which is stricter than a fixed-text exception.
+- **`SendAsync` takes no cancellation token**, so the rule in section 9 (the send is bounded by the client timeout,
+  never cancelled midway) holds by construction. The dispatcher checks the stopping token before calling.
+- **The message model and formatter live in `Cleanarr.Notifications`**, with `NotificationLibrary` and
+  `NotificationRunStatus` mirroring the application's enums by name, because PR 2's dispatcher in the application
+  layer references this project and the reverse would be a cycle. The stop reason and mode use the domain enums
+  directly.
+- **Classification of transport failures:** `HttpRequestError.NameResolutionError` and `ConnectionError` are
+  `Unreachable`, `SecureConnectionError` or an inner `AuthenticationException` is `Tls`; everything else, a timeout
+  included, is `Unknown`. Tests on real loopback sockets confirm that a closed port is `ConnectionError` and that a
+  connection closed after the request was read is not.
+- **Bounds:** the webhook's structured `runs[].titles` carry the same bounded titles as the text (at most 10, each
+  cut to 100 UTF-16 code units). A link that cannot fit under the 3,500 cap with the first line is never cut, which
+  would point it somewhere else; the page name replaces it.
+- **Telemetry:** the HTTP client trace filter excludes the Tautulli host, the fixed `api.telegram.org` and the
+  configured webhook host; a test through the real OpenTelemetry pipeline confirms no span is recorded for either
+  notification host while an ordinary request still is.
+
 ### PR 2: Events, dispatcher and persistence
 
 - `NotificationSettings`, `NotificationChannels`, `NotificationSends`, `NotificationEvents` and the migration; the new store reads
@@ -940,7 +968,7 @@ distinctive values that cannot appear by chance, for example a token `987654321:
 
 ## 17. Owner decisions
 
-The owner answered every decision on 2026-12-06. Each took the recommendation except O2.
+The owner answered every decision on 2026-12-06. Each took the recommendation except O2. O11 was raised and answered during PR 1.
 
 | # | Question | Answer (2026-12-06) |
 |---|---|---|
@@ -954,6 +982,7 @@ The owner answered every decision on 2026-12-06. Each took the recommendation ex
 | O8 | Allow plain `http` endpoints? | Yes, with a startup warning and a settings-tab warning, as recommended. This now applies only to the webhook, because Telegram is HTTPS only (section 8.2). |
 | O9 | Sign webhook bodies (HMAC) in v1? | No, as recommended. The optional `Authorization` header is enough on a LAN. |
 | O10 | `Notifications:LinkBaseUrl` must be in `AllowedHosts`? | Yes, as recommended, so a link can only point at an address Cleanarr answers on. |
+| O11 | PR 1 could not confirm the Telegram facts marked assumed (no bot, no recorded answers). How does the client decide a 2xx is a success? | Answered 2026-12-06 during PR 1: section 9's fallback. A 2xx is `Sent` only when the body, read capped at 64 KiB with nothing else parsed or kept, has `"ok": true`; otherwise it is `Failed` with `Unknown`, never retried. Non-2xx answers are classified by status as designed. The assumed facts stay recorded as unconfirmed against a live bot. |
 
 ## 18. Out of scope and interactions
 
