@@ -924,6 +924,37 @@ distinctive values that cannot appear by chance, for example a token `987654321:
 - After 08 PR 4 (shipped), so the execute events are tested against real execute runs. Done when every section 13.2
   test passes and the runner tests are unchanged.
 
+**As built (PR 2).** Where the code differs from the text above, or the text left a choice open, this is what shipped:
+
+- **Time filters run in memory.** `AutomationRuns.CompletedUtc` and `AutomationControlEvents.ChangedUtc` are stored as
+  text, which SQLite cannot compare as a time, and this PR does not convert populated columns. `GetFinishedSinceAsync`
+  filters the status in SQL (no Running or Skipped row leaves the database) and the completion time in memory, then
+  counts items only for the runs that remain. `GetEventsSinceAsync` reads newest first, a page of 100 at a time, until it
+  reaches the event before the window, which it keeps only as the predecessor of the oldest event returned. Every
+  timestamp in the four new tables uses the UTC-ticks conversion.
+- **A retry rebuilds its message** from the event rows its send carried, because no message text is stored: runs are
+  read again from the run store, kill-switch events by sequence, and unresolved attempts from the current set. An
+  attempt reviewed in between drops out; a send left with nothing to describe is closed with its first failure category
+  and no next attempt. A retry starts only while the hour has room, and is not counted as a new send. An
+  unresolved-attempt retry waits for a tick that could read the unresolved set.
+- **A held latched run is named in the digest's `Runs`** (an allowlist field) as well as in its kind line, so the digest
+  opens with the latched line and is never silent.
+- **A new-event send whose keys all fail the unique insert** (another tick or process took them) is marked `Failed` with
+  `Unknown` and sends nothing, as an empty digest claim does.
+- **Disabled events get no row**, as the status set has no value for them, so they are seen again each tick inside the
+  lookback. Each is counted in `.suppressed` once per process.
+- **Retention runs after the detection reads**, not before them, because its unresolved rule needs the current set.
+  When that set cannot be read, run and kill-switch events are still sent, the unresolved rule is skipped, and the
+  sightings are kept. "Two consecutive ticks" counts only ticks that read the set: a tick skipped for an active run
+  neither confirms nor resets a sighting.
+- **`RunDeleted` matches `Completed`, `Stopped` or `Failed`** as the table says; an interrupted run's deleted count rides
+  in its `RunInterrupted` message.
+- **Metrics** are tagged `channel`, `kind` and `category`: the failure category for `.failed`, `none` for `.sent`, and
+  `expired`, `held` or `disabled` for `.suppressed`.
+- **Registration and timing.** The host's `AddCleanarrNotifications` registers the dispatcher when a channel is
+  configured, capturing the process start time then, before the host is built. The first tick runs one interval (60
+  seconds) after start. Until PR 3's tab saves a version, the defaults of section 5.1 apply.
+
 ### PR 3: Settings tab, test send, history, and docs
 
 - The `/settings/notifications` tab, test send, delivery history, the `/automation` informational line, the E2E sink
