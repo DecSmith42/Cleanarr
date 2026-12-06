@@ -103,15 +103,15 @@ internal sealed class MovieDeletionRevalidator(
         {
             RunId = snapshot.RunId,
             PolicyVersion = snapshot.PolicyVersion,
-            // The audited total leaves the requester rule out too, so the stored breakdown adds up to it and the
-            // requester rule's value cannot be derived from the difference.
-            TotalScore = snapshot.Score is { } score
-                ? score.TotalScore -
-                  score
-                      .Contributions
-                      .Where(contribution => contribution.RuleId == ScoringRuleIds.RequesterUnwatched)
-                      .Sum(contribution => contribution.WeightedContribution)
-                : null,
+            // The audited total leaves the requester rule out too: it is the sum of the retained contributions, so the
+            // stored breakdown adds up to it and the requester rule's value cannot be derived from the difference.
+            // Summing, rather than subtracting from the ranked total, keeps the other contributions exact whatever the
+            // requester rule's weight.
+            TotalScore = snapshot
+                .Score
+                ?.Contributions
+                .Where(contribution => contribution.RuleId != ScoringRuleIds.RequesterUnwatched)
+                .Sum(contribution => contribution.WeightedContribution),
             // The requester rule's value is per-user activity data, so it never reaches an audit row (design 09 §5.5).
             Contributions = snapshot
                 .Score

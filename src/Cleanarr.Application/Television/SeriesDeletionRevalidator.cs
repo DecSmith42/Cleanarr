@@ -191,13 +191,16 @@ internal sealed class SeriesDeletionRevalidator(
         {
             RunId = runId,
             PolicyVersion = item.PolicyVersion,
-            // The audited total leaves the requester rule out too, so the stored breakdown adds up to it and the
-            // requester rule's value cannot be derived from the difference.
-            TotalScore = item.TotalScore -
-                         item
-                             .Contributions
-                             .Where(contribution => contribution.RuleId == SeriesRuleIds.RequesterUnwatched)
-                             .Sum(contribution => contribution.WeightedValue),
+            // The audited total leaves the requester rule out too: it is the sum of the retained contributions (null
+            // when the series was not scored), so the stored breakdown adds up to it and the requester rule's value
+            // cannot be derived from the difference. Summing, rather than subtracting from the ranked total, keeps the
+            // other contributions exact whatever the requester rule's weight.
+            TotalScore = item.TotalScore is null
+                ? null
+                : item
+                    .Contributions
+                    .Where(contribution => contribution.RuleId != SeriesRuleIds.RequesterUnwatched)
+                    .Sum(contribution => contribution.WeightedValue),
             // The requester rule's value is per-user activity data, so it never reaches an audit row (design 09 §5.5).
             Contributions = item
                 .Contributions

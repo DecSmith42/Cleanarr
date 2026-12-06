@@ -483,6 +483,42 @@ public sealed class RadarrMovieManagementServiceTests
     }
 
     [Fact]
+    public async Task DeleteMovieAsync_AuditsTheRetainedTotalExactly_WhateverTheRequesterWeight()
+    {
+        var harness = new Harness();
+        var ranked = RankedSnapshot();
+
+        // Subtracting a weight this large from the ranked total would lose the other contributions to rounding.
+        var snapshot = ranked with
+        {
+            Score = ranked.Score! with
+            {
+                Contributions =
+                [
+                    .. ranked.Score.Contributions,
+                    new()
+                    {
+                        RuleId = ScoringRuleIds.RequesterUnwatched,
+                        DisplayName = "Requester has not watched",
+                        NormalizedValue = 1,
+                        Weight = 1e17,
+                        Explanation = RequesterWatchText.NoneWatched,
+                    },
+                ],
+            },
+        };
+
+        harness.Snapshots[603] = snapshot;
+
+        await harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
+
+        var ranking = Assert.IsType<DeletionAuditRanking>(harness.Audit.Single().Ranking);
+        Assert.Equal(1.25, ranking.TotalScore!.Value, 10);
+    }
+
+    [Fact]
     public async Task DeleteMovieAsync_WhenTheRadarrIdNowBelongsToAnotherMovie_AuditsTheRankedTitle()
     {
         var harness = new Harness();
