@@ -25,6 +25,14 @@ internal static class TvScenarioFixture
                 new HttpRequestException("Synthetic E2E failure: TV episode history unavailable.");
 
             tmdb.TvException = new HttpRequestException("Synthetic E2E failure: TV metadata unavailable.");
+
+            sonarr.MediaManagementException =
+                new HttpRequestException("Synthetic E2E failure: Sonarr media-management settings unavailable.");
+        }
+        else if (definition.Scenario == E2EScenario.Empty)
+        {
+            // No recycle bin, so neither ranking page nor /storage shows a recycle-bin warning.
+            sonarr.MediaManagementSettings = new(false, false);
         }
         else if (definition.Scenario == E2EScenario.ProtectedIncomplete)
         {
