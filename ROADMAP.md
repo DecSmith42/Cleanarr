@@ -26,13 +26,17 @@ Every roadmap item must keep these existing guarantees:
 whole series, and the requester and request date in ranking details are described in [`README.md`](README.md) and
 [`AGENTS.md`](AGENTS.md).
 
-**Planned (later):** a requester watch signal, a scored signal for items the requester never watched. It needs per-user
-matching of Seerr and Tautulli through the Plex account, adds per-user activity data, and waits until request
-protection has been in use for a while.
+**Planned (design 09, approved 2026-12-05):** both remaining parts, designed in
+[`docs/design/09-seerr-stage-2.md`](docs/design/09-seerr-stage-2.md):
 
-**Not yet decided:** clearing the Seerr media record after a deletion, so that the item can be requested again. It is
-a second write to an external service and would have to be audited through `DeletionAuditor`. Season-level request
-data could later feed Season protections, now that seasons can be deleted one at a time.
+- A requester watch signal: a scored rule, off by default, for movies and whole series, which adds cleanup pressure
+  when the people who requested an item in Seerr have not played it. Seerr and Tautulli users are matched through
+  their Plex account, and per-user data stays in memory for one ranking run.
+- Clearing the Seerr media record after a confirmed movie or whole-series deletion, opt-in per library and audited
+  through `DeletionAuditor` as a follow-up step. Season deletions never clear.
+
+**Not yet decided:** season-level request data could later feed Season protections, now that seasons can be deleted
+one at a time.
 
 ## Medium term: richer TV signals
 
@@ -49,8 +53,11 @@ unresolved list must never be treated as having no members.
 
 ### Not yet decided: deletions that may free no space
 
-Detect hardlinked or recycle-bin deletions that may free no space. Today the README documents both as limitations of
-the storage previews.
+**Done:** the recycle-bin half. The ranking pages and `/storage` warn when Radarr's or Sonarr's recycle bin is set, or
+when the setting cannot be read (design 07 optional PR 7). The warning changes no preview.
+
+**Not yet decided:** detecting hardlinked files, which still free no space while another link remains. The README
+documents it as a limitation of the storage previews (design 07 open decision 6, optional PR 8).
 
 ## Longer term: wider cleanup scope
 

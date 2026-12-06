@@ -482,6 +482,10 @@ public sealed class DeletionReviewServiceTests
         public Task<RadarrImportListMovie[]> GetImportListMoviesAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException("Review hints never read import lists.");
 
+        public Task<RadarrMediaManagementSettings> GetMediaManagementSettingsAsync(
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task DeleteMovieAsync(int movieId, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException("Review hints never delete.");
     }

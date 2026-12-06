@@ -62,6 +62,10 @@ public sealed class RadarrImportListProviderTests
         public Task<RadarrImportListMovie[]> GetImportListMoviesAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(importListMovies.ToArray());
 
+        public Task<RadarrMediaManagementSettings> GetMediaManagementSettingsAsync(
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task DeleteMovieAsync(int movieId, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
