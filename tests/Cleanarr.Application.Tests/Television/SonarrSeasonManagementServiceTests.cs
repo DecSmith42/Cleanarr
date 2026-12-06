@@ -1390,6 +1390,10 @@ public sealed class SonarrSeasonManagementServiceTests
         Assert.Equal(unmonitorState, entry.Steps[0].State);
 
         Assert.All(entry.Steps.Skip(1), step => Assert.Equal(DeletionStepState.NotAttempted, step.State));
+
+        // Design 06 PR 6a: only the unmonitor step was sent, so a bulk action goes on.
+        Assert.Equal(entry.DeleteRequestSent, SeasonBulkDeletion.FileDeleteSent(result.Files));
+        Assert.False(SeasonBulkDeletion.StopsBulk(result));
     }
 
     // ---- Step faults (section 11.5) ----
@@ -1475,6 +1479,10 @@ public sealed class SonarrSeasonManagementServiceTests
 
         Assert.Equal(category, files[k - 1].FailureCategory);
         Assert.Equal(3 - (k - 1), entry.PostCheckRemainingFileCount);
+
+        // Design 06 PR 6a: a file DELETE was sent, so Incomplete and Failed both stop a bulk action.
+        Assert.Equal(entry.DeleteRequestSent, SeasonBulkDeletion.FileDeleteSent(result.Files));
+        Assert.True(SeasonBulkDeletion.StopsBulk(result));
     }
 
     [Fact]
@@ -1695,6 +1703,10 @@ public sealed class SonarrSeasonManagementServiceTests
         Assert.False(entry.DeleteRequestSent);
         Assert.Empty(entry.RefusalReasons);
         Assert.All(entry.Steps, step => Assert.Equal(DeletionStepState.NotAttempted, step.State));
+
+        // Design 06 PR 6a: Failed with no file DELETE sent does not stop a bulk action.
+        Assert.Equal(entry.DeleteRequestSent, SeasonBulkDeletion.FileDeleteSent(result.Files));
+        Assert.False(SeasonBulkDeletion.StopsBulk(result));
     }
 
     [Fact]
