@@ -25,6 +25,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Cleanarr.Notifications\Cleanarr.Notifications.csproj" />
     <ProjectReference Include="..\..\src\Cleanarr.Radarr\Cleanarr.Radarr.csproj" />
     <ProjectReference Include="..\..\src\Cleanarr.Seerr\Cleanarr.Seerr.csproj" />
     <ProjectReference Include="..\..\src\Cleanarr.Sonarr\Cleanarr.Sonarr.csproj" />

@@ -49,10 +49,10 @@ internal static class NotificationHttp
         {
             var status = (int)response.StatusCode;
 
-            // A handler that follows redirects answered another request than the one sent.
-            if (response.RequestMessage is not { } answered ||
-                answered.Method != sentMethod ||
-                answered.RequestUri != sentUri)
+            // A handler that follows redirects attaches the final request; one other than the request sent means the
+            // answer is to another request. With none attached (a test handler), nothing was redirected.
+            if (response.RequestMessage is { } answered &&
+                (answered.Method != sentMethod || answered.RequestUri != sentUri))
                 return NotificationSendResult.Failure(NotificationFailureCategory.Redirected, status);
 
             return status switch

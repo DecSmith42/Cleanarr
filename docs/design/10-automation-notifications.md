@@ -887,6 +887,31 @@ distinctive values that cannot appear by chance, for example a token `987654321:
 - No README or AGENTS.md change yet: a configured channel sends nothing until PR 2, and the docs land with PR 3.
 - Can land at any time. Done when the clients pass their tests and a configured channel only validates and registers.
 
+**As built (PR 1).** Where the code differs from the text above, this is what shipped:
+
+- **The Telegram facts marked assumed are not confirmed against a live bot.** No bot and no recorded answers were
+  available, so PR 1 ships section 9's fallback instead of relying on them: a 2xx answer counts as `Sent` only when
+  its body (read up to 64 KiB, with nothing but the top-level `ok` parsed, logged or kept) has `"ok": true`; any
+  other 2xx is `Failed` with `Unknown` and is never retried. Non-2xx answers are classified by status as section 6.4
+  says, so the 429 and 4xx facts only decide which final category a failure gets. Plain text without `parse_mode`
+  and the unit of the 4,096 limit stay assumed; the 3,500-unit cap covers either unit.
+- **The clients return a result instead of throwing** (section 8.3 said "throws its own"). `SendAsync` returns a
+  `NotificationSendResult` carrying the category, the HTTP status and the exception's type name only. No exception,
+  inner exception or message leaves the client, which is stricter than a fixed-text exception.
+- **`SendAsync` takes no cancellation token**, so the rule in section 9 (the send is bounded by the client timeout,
+  never cancelled midway) holds by construction. The dispatcher checks the stopping token before calling.
+- **The message model and formatter live in `Cleanarr.Notifications`**, with `NotificationLibrary` and
+  `NotificationRunStatus` mirroring the application's enums by name, because PR 2's dispatcher in the application
+  layer references this project and the reverse would be a cycle. The stop reason and mode use the domain enums
+  directly.
+- **Classification of transport failures:** `HttpRequestError.NameResolutionError` and `ConnectionError` are
+  `Unreachable`, `SecureConnectionError` or an inner `AuthenticationException` is `Tls`; everything else, a timeout
+  included, is `Unknown`. Tests on real loopback sockets confirm that a closed port is `ConnectionError` and that a
+  connection closed after the request was read is not.
+- **Telemetry:** the HTTP client trace filter excludes the Tautulli host, the fixed `api.telegram.org` and the
+  configured webhook host; a test through the real OpenTelemetry pipeline confirms no span is recorded for either
+  notification host while an ordinary request still is.
+
 ### PR 2: Events, dispatcher and persistence
 
 - `NotificationSettings`, `NotificationChannels`, `NotificationSends`, `NotificationEvents` and the migration; the new store reads

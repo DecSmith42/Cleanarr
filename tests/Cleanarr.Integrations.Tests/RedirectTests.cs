@@ -81,6 +81,52 @@ public sealed class RedirectTests
             StringComparison.Ordinal);
     }
 
+    public static TheoryData<string, HttpStatusCode> NotificationSends()
+    {
+        var data = new TheoryData<string, HttpStatusCode>();
+
+        foreach (var channel in new[] { "telegram", "webhook" })
+        foreach (var status in RedirectStatuses)
+            data.Add(channel, status);
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(NotificationSends))]
+    public async Task ARedirectedNotificationIsRedirectedAndSentOnce(string channel, HttpStatusCode status)
+    {
+        await using var server = new LoopbackRedirectServer(status);
+
+        var configuration = new NotificationConfiguration(
+            new("987654321:" + Secret.Replace('-', '_'), -100123),
+            new(new(server.BaseUri, "hook?key=" + Secret), "Bearer " + Secret),
+            NotificationConfigurationRules.DefaultTimeout,
+            null,
+            false);
+
+        await using var provider = NotificationTestValues.BuildReal(configuration, server.BaseUri);
+
+        var result = channel == "telegram"
+            ? await provider.GetRequiredService<ITelegramNotificationClient>()
+                .SendAsync(NotificationTestValues.Message())
+            : await provider.GetRequiredService<IWebhookNotificationClient>()
+                .SendAsync(NotificationTestValues.Message());
+
+        Assert.False(result.Sent);
+        Assert.Equal(NotificationFailureCategory.Redirected, result.FailureCategory);
+        Assert.Equal((int)status, result.HttpStatus);
+        Assert.False(result.Retryable);
+
+        var text = result.ToString();
+        Assert.DoesNotContain("redirect-target", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(server.BaseUri.Authority, text, StringComparison.Ordinal);
+
+        var request = Assert.Single(server.RequestLines);
+        Assert.StartsWith(channel == "telegram" ? "POST /base/bot987654321:" : "POST /base/hook?key=", request,
+            StringComparison.Ordinal);
+    }
+
     private static void AssertNothingLeaked(Exception exception, LoopbackRedirectServer server)
     {
         var text = exception.ToString();
@@ -275,7 +321,8 @@ public sealed class RedirectTests
             try
             {
                 var stream = connection.GetStream();
-                var head = await ReadHeadAsync(stream);
+                // Reads the whole request, a POST body included, so closing never resets a connection with unread data.
+                var head = await LoopbackHttp.ReadRequestAsync(stream, _stop.Token);
 
                 if (head is null)
                     return;
@@ -300,29 +347,6 @@ public sealed class RedirectTests
                                                   or OperationCanceledException)
             {
             }
-        }
-
-        private async Task<string?> ReadHeadAsync(NetworkStream stream)
-        {
-            var buffer = new byte[8192];
-            var length = 0;
-
-            while (length < buffer.Length)
-            {
-                var read = await stream.ReadAsync(buffer.AsMemory(length), _stop.Token);
-
-                if (read == 0)
-                    return null;
-
-                length += read;
-
-                var text = Encoding.ASCII.GetString(buffer, 0, length);
-
-                if (text.Contains("\r\n\r\n", StringComparison.Ordinal))
-                    return text;
-            }
-
-            return null;
         }
     }
 }
