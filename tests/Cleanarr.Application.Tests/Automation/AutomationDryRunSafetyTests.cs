@@ -1,3 +1,4 @@
+using Cleanarr.Seerr;
 using System.Reflection;
 using Cleanarr.Application.Automation;
 using Cleanarr.Application.Deletion;
@@ -547,7 +548,8 @@ public sealed class AutomationDryRunSafetyTests
                     Locks,
                     new LiveDeletionAttempts(),
                     new FrozenClock(Now),
-                    NullLogger<DeletionAuditor>.Instance));
+                    NullLogger<DeletionAuditor>.Instance),
+                new UnconfiguredSeerrClient());
 
         /// <summary>
         ///     Runs movie automation. With <paramref name="execute" /> the master switch is on and the executor is the real
@@ -743,7 +745,8 @@ public sealed class AutomationDryRunSafetyTests
                     locks,
                     new LiveDeletionAttempts(),
                     new FrozenClock(TvNow),
-                    NullLogger<DeletionAuditor>.Instance));
+                    NullLogger<DeletionAuditor>.Instance),
+                new UnconfiguredSeerrClient());
     }
 
     /// <summary>One store for both libraries' automation policies: a 1,500-byte dry-run target, approved against v1.</summary>

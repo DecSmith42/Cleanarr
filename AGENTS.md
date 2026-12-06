@@ -23,8 +23,9 @@ the ranking, including one in progress (design 06 PR 6c). The season preview off
 (design 06 PR 6a) that runs one single-season attempt per season, in rank order, and stops at the first that may need
 review. A TV policy setting, off by default, lets seasons of continuing or recently aired series be candidates (design
 06 PR 6b). Movies and whole series can be scored by the Seerr requester watch signal (design 09 PR 2), a rule off by
-default. Per-episode deletion, Sonarr import-list protection, clearing Seerr records after a deletion (its foundation,
-design 09 PR 3, exists but nothing turns it on), a season requester rule, and automated cleanup of seasons or in volume mode are not implemented. Automated cleanup (design 08)
+default. A per-library policy switch, off by default, clears a deleted movie's or whole series' Seerr media record as
+an audited follow-up step (design 09 PR 4); season deletions never clear. Per-episode deletion, Sonarr import-list
+protection, a season requester rule, and automated cleanup of seasons or in volume mode are not implemented. Automated cleanup (design 08)
 runs on schedule within each library's versioned automation policy: Off, DryRun (records what automation would delete
 within its limits and sends nothing) or Execute, which deletes recommended movies and whole series through the same
 revalidators and `DeletionAuditor` as a confirmed deletion, and only while the pinned configuration master switch
@@ -65,7 +66,7 @@ items allocated to volumes at ranking time, per-volume-group previews on the ran
 - `GitVersion.yml` - version and branch conventions
 
 `Cleanarr.Seerr` is a client for Seerr's status, request history and user list, with one write,
-`DeleteMediaRecordAsync` (design 09 PR 3), which no delete path calls yet. It is optional. Request protection is
+`DeleteMediaRecordAsync` (design 09), which only the Seerr clear calls. It is optional. Request protection is
 implemented: each library's versioned policy carries a flag (off by default) and a window (90 days by default), both
 editable on the settings page, and ranking and deletion revalidation read Seerr through
 `ISeerrRequestHistoryProvider`. The ranking details show each item's request date, count and requester through the
@@ -73,19 +74,21 @@ shared `SeerrRequestDetails` component, whose text comes from `SeerrRequestDescr
 look requesters up in `ISeerrRequesterDirectory` for the snapshot run only, and show the block only when Seerr is
 configured or that run read or tried to read it. The requester watch signal (design 09 PR 2) is implemented as one
 scoring rule per library, off by default (see "Scoring, eligibility, and protection rules"); it reads the Seerr user
-list and Tautulli's user list through `IRequesterAccountSource`. Clearing Seerr records after a deletion is not
-implemented yet: the client write, the audited follow-up step, its table and the policy flag exist (design 09 PR 3),
-but no management service passes the step and both settings services refuse the flag, until design 09 PR 4.
+list and Tautulli's user list through `IRequesterAccountSource`. Clearing the Seerr record after a deletion (design
+09 PRs 3 and 4) is implemented: each library's versioned policy carries `ClearSeerrRecordAfterDeletion` (off by
+default, a switch on the settings tab), both management services hand every movie and whole-series attempt, manual and
+automated, `SeerrClearFollowUp.For(ISeerrClient)`, and `DeletionAuditor` runs it as a follow-up step (see "The
+Seerr clear" under "Architecture and runtime behavior").
 
 ## Implemented application surfaces
 
 | Route | Behavior |
 |---|---|
 | `/` | Static product overview |
-| `/status` | Independent Radarr, Sonarr, Plex, and Tautulli checks, plus an optional Seerr check, which says whether the key can read users' Plex accounts while either library's requester rule is on |
+| `/status` | Independent Radarr, Sonarr, Plex, and Tautulli checks, plus an optional Seerr check, which says whether the key can read users' Plex accounts while either library's requester rule is on, and whether it can manage requests while either library clears Seerr records |
 | `/ranking/movies` | Movie ranking, credits/protection actions, preview recommendations, the Radarr recycle-bin warning, and confirmed Radarr deletion |
 | `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations with a Whole series / Seasons toggle, the Sonarr recycle-bin warning, confirmed Sonarr deletion (whole series, or the season preview through a rank), and season tables with Protect season and a confirmed season delete action in the details |
-| `/deletions` | Deletion audit trail (most recent attempts first), with a Needs review section and review dialog; season attempts show their target season, a step summary, the post-check and an expandable step list |
+| `/deletions` | Deletion audit trail (most recent attempts first), with a Needs review section and review dialog; season attempts show their target season, a step summary, the post-check and an expandable step list; a movie or series attempt with a Seerr clear shows a "Seerr record" line (`SeerrClearDisplay`), never in Needs review and with no retry |
 | `/storage` | Read-only per-volume storage overview and same-volume movie plus TV projection; in legacy mode, each library's single preview side by side; both recycle-bin warnings |
 | `/automation` | Automation overview: per-library status and blockers (latched runs with Acknowledge), Pause all / Resume, Run dry-run now, run history |
 | `/automation/runs/{id}` | One automation run: pinned versions, limits, start measurement, stop reason, and its items; Acknowledge dry-run |
@@ -407,7 +410,7 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   says the DELETE was sent, and nothing clears that. `Cleanarr.Application` has no default implementation, so a host
   without one fails at dependency resolution. Accepted residual risk: a session that ends while the pending write waits
   for SQLite does not stop that one DELETE, which the admin confirmed while signed in; the next bulk item is refused.
-- The Seerr clear (design 09 section 9, foundation only in PR 3) is an audited follow-up step owned by
+- The Seerr clear (design 09 section 9) is an audited follow-up step owned by
   `DeletionAuditor`. A movie or whole-series attempt may carry a `SeerrClearFollowUp` (`ExecuteAsync` overload, or
   `ExecuteAutomatedAsync`'s optional parameter; `ExecuteStepsAsync` has no slot, so a season never clears). It runs
   only when the attempt's `Deleted` write succeeded (`TryCompleteAsync` reports it), Seerr is configured, and the
@@ -426,8 +429,17 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   integer codes fixed by `DeletionFollowUpCodes` (none 0; an unreadable state, or a Skipped row with an unreadable
   reason, reads as Unknown) and Seerr's media ID: never a title, requester, request ID, URL or exception text. Each
   transition is one conditional write (`MarkFollowUpSentAsync`, `CompleteFollowUpAsync`, whose legal pairs
-  `SeerrClearResult.IsValidFrom` states). `DeletionAuditEntry.SeerrClear` is the read model for `/deletions`, which
-  does not show it yet. `SeerrClearFollowUp.For(ISeerrClient)` is the production step; in PR 3 nothing calls it.
+  `SeerrClearResult.IsValidFrom` states). `DeletionAuditEntry.SeerrClear` is the read model for `/deletions`, whose
+  "Seerr record" line comes from `SeerrClearDisplay` (a row left Planned reads "Not sent", one left Sent "Unknown:
+  check Seerr"). `SeerrClearFollowUp.For(ISeerrClient)` is the production step, and the only application code that
+  calls `DeleteMediaRecordAsync`: `RadarrMovieManagementService` and `SonarrSeriesManagementService` pass it to
+  `ExecuteAutomatedAsync` for every automated attempt, and to `ExecuteAsync` only when the caller passes
+  `seerrClearConfirmed` (the confirmation the admin accepted said the record will be cleared), built per attempt
+  because it reads `ISeerrClient.IsConfigured` when built; the auditor's conditions decide whether it runs. Never hand it to a season
+  attempt or write a second send delegate. The movie and TV delete confirmations add one sentence while the library's
+  flag is on and Seerr is configured (or the policy cannot be read), and pass that same answer as
+  `seerrClearConfirmed` to every deletion the confirmation covers, so a flag turned on while a confirmation is open
+  never clears unannounced; `SeasonDeleteDialog` is unchanged.
 - While a library's request rule is on, its revalidator reads Seerr request history live for the request window
   (`since = now - window`), never carried forward from the snapshot, and before the final Radarr or Sonarr read, so a
   request made after the ranking refuses the deletion. Any Seerr failure, including an unconfigured Seerr, refuses it.
@@ -1034,6 +1046,8 @@ Media deletion is the highest-risk behavior.
   URIs, or keys.
 - Never convert an integration, correlation, scoring, persistence, audit, or validation failure into permission to
   delete.
+- A follow-up step after a deletion, such as the Seerr clear, runs only once the `Deleted` outcome is recorded, never
+  changes that outcome, the unresolved set or an automation run's result, and is never retried.
 
 ## Documentation
 

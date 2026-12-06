@@ -76,7 +76,8 @@ public sealed record ScoringPolicyUpdate
 
     /// <summary>
     ///     Whether a confirmed movie deletion also clears the movie's Seerr record (design 09). Null keeps the current
-    ///     version's value. Saving it on is refused until the clear step is wired (<see cref="SeerrClearSetting" />).
+    ///     version's value. The flag is read from the policy version revalidation loads, so it applies to deletions
+    ///     confirmed after the save.
     /// </summary>
     public bool? ClearSeerrRecordAfterDeletion { get; init; }
 

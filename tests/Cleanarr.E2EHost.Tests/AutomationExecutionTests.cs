@@ -1,10 +1,13 @@
 using Cleanarr.Application.Automation;
 using Cleanarr.Application.Deletion;
+using Cleanarr.Application.Settings;
 using Cleanarr.Domain.Automation;
 using Cleanarr.Domain.Time;
 using Cleanarr.E2EHost.Fakes;
 using Cleanarr.E2EHost.Scenarios;
 using Cleanarr.Radarr;
+using Cleanarr.Seerr;
+using Cleanarr.Seerr.Models;
 
 namespace Cleanarr.E2EHost.Tests;
 
@@ -114,6 +117,155 @@ public sealed class AutomationExecutionTests
             Assert.Equal(run.RankingRunId, audit.Ranking.RunId);
             Assert.Equal(run.RankingPolicyVersion, audit.Ranking.PolicyVersion);
         }
+
+        // Nothing is left for review, and the run latches nothing.
+        var library = Assert.Single(overview.Libraries, status => status.Library == AutomationLibrary.Movies);
+        Assert.Equal(0, library.UnresolvedAttempts);
+        Assert.NotNull(library.LatchedRuns);
+        Assert.Empty(library.LatchedRuns);
+    }
+
+    public static TheoryData<FakeSeerrMediaDeleteFault, SeerrClearState> SeerrClearOutcomes =>
+        new()
+        {
+            { FakeSeerrMediaDeleteFault.None, SeerrClearState.Cleared },
+
+            // A timed-out DELETE may have removed the record, so it is Unknown; it is not a failed deletion.
+            { FakeSeerrMediaDeleteFault.TimeOut, SeerrClearState.Unknown },
+        };
+
+    /// <summary>
+    ///     Design 09 section 9.7: with the movie clear flag on, each movie an Execute run deletes has its Seerr record
+    ///     cleared once, after its Deleted outcome. A clear's result is not a stop input, so a timed-out clear neither
+    ///     stops nor latches the run, leaves nothing to review, and the run goes on to its next item.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(SeerrClearOutcomes))]
+    public async Task ScheduledExecuteRun_WithTheMovieClearOn_ClearsEachDeletedMoviesSeerrRecord(
+        FakeSeerrMediaDeleteFault fault,
+        SeerrClearState expectedState)
+    {
+        await using var host = await CleanarrE2EHostFactory.StartAsync(E2EScenario.Automation,
+            new E2EHostOptions
+            {
+                AllowAutomationExecution = true,
+            });
+
+        var radarr = Assert.IsType<FakeRadarrClient>(host.Services.GetRequiredService<IRadarrClient>());
+        var seerr = Assert.IsType<FakeSeerrClient>(host.Services.GetRequiredService<ISeerrClient>());
+        var clock = Assert.IsType<ScenarioClock>(host.Services.GetRequiredService<IClock>());
+
+        // One old request per movie, each on its own media record, so whichever movies the plan picks have a record to
+        // clear. A movie's media ID is its TMDb ID plus 1,000.
+        var tmdbIds = (await radarr.GetMoviesAsync())
+            .Select(movie => movie.TmdbId)
+            .ToList();
+
+        foreach (var (tmdbId, index) in tmdbIds.Select((id, index) => (id, index)))
+            seerr.AddRequest(SeerrFixture.OnRecord(SeerrFixture.MovieRequest(500 + index,
+                    tmdbId,
+                    clock.UtcNow.AddDays(-30),
+                    SeerrFixture.RequesterAId,
+                    SeerrFixture.RequesterAName),
+                tmdbId + 1_000));
+
+        // The flag is a new ranking policy version: rank again under it before the dry-run, so the dry-run, its
+        // acknowledgement and the Execute policy are all approved against that version.
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var settings = scope.ServiceProvider.GetRequiredService<IRankingSettingsService>();
+            var current = await settings.GetScoringPolicyAsync();
+
+            var saved = await settings.SaveScoringPolicyAsync(new()
+            {
+                PostReleaseGracePeriod = current.Policy.PostReleaseGracePeriod,
+                WatchLookbackWindow = current.Policy.WatchLookbackWindow,
+                DataFreshnessThreshold = current.Policy.DataFreshnessThreshold,
+                RecentlyAddedGracePeriod = current.Policy.RecentlyAddedGracePeriod,
+                FreeSpaceBufferBytes = current.Policy.FreeSpaceBufferBytes,
+                ProtectRadarrListMovies = current.Policy.ProtectRadarrListMovies,
+                ClearSeerrRecordAfterDeletion = true,
+                RuleSettings = current.RuleSettings,
+            });
+
+            Assert.True(saved.Policy.ClearSeerrRecordAfterDeletion);
+        }
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        await using (var scope = host.Services.CreateAsyncScope())
+            await scope
+                .ServiceProvider
+                .GetRequiredService<IRankingWorkflow>()
+                .RunAsync();
+
+        await PrepareExecuteAsync(host, Policy(AutomationMode.DryRun, 2, 100 * Gibibyte));
+
+        // The dry-run deleted and cleared nothing.
+        Assert.Empty(radarr.DeletedMovieIds);
+        Assert.Empty(seerr.MediaDeletes);
+
+        seerr.SetMediaDeleteFault(fault);
+
+        await RunScheduledCycleAsync(host);
+
+        await using var queryScope = host.Services.CreateAsyncScope();
+        var query = queryScope.ServiceProvider.GetRequiredService<IAutomationQueryService>();
+
+        var overview = await query.GetOverviewAsync();
+        var record = Assert.Single(overview.RecentRuns, candidate => candidate.Mode == AutomationMode.Execute);
+        var detail = await query.GetRunAsync(record.Id);
+        Assert.NotNull(detail);
+        var run = detail.Run;
+
+        // The run reached its item limit with both items deleted, whatever the clears answered.
+        Assert.Equal(AutomationRunStatus.Stopped, run.Status);
+        Assert.Equal(AutomationStopReason.MaxItemsReached, run.StopReason);
+        Assert.Equal(2, run.ItemsPlanned);
+        Assert.Equal(2, run.ItemsDeleted);
+
+        var planned = detail
+            .Items
+            .Where(item => item.Position < run.ItemsPlanned)
+            .OrderBy(item => item.Position)
+            .ToList();
+
+        Assert.All(planned, item => Assert.Equal(AutomationItemOutcome.Deleted, item.Outcome));
+        Assert.Equal(planned.Select(item => item.ManagerId), radarr.DeletedMovieIds);
+
+        // Exactly one Seerr DELETE per deleted movie, for its own record, in plan order; nothing for the rest.
+        Assert.Equal(planned.Select(item => item.TmdbId!.Value + 1_000), seerr.MediaDeletes);
+
+        var audits = await queryScope
+            .ServiceProvider
+            .GetRequiredService<IDeletionAuditHistory>()
+            .GetRecentAsync(50);
+
+        Assert.Equal(planned.Count, audits.Count);
+
+        foreach (var item in planned)
+        {
+            var audit = Assert.Single(audits, entry => entry.Id == item.DeletionAuditId);
+
+            Assert.Equal(DeletionTrigger.Automated, audit.Trigger);
+            Assert.Equal(DeletionAuditOutcome.Deleted, audit.Outcome);
+            Assert.NotNull(audit.SeerrClear);
+            Assert.Equal(expectedState, audit.SeerrClear.State);
+            Assert.Equal(item.TmdbId!.Value + 1_000, audit.SeerrClear.SeerrMediaId);
+            Assert.Equal(run.RankingPolicyVersion, audit.SeerrClear.PolicyVersion);
+
+            if (expectedState == SeerrClearState.Unknown)
+                Assert.Equal(SeerrClearFailureCategory.Timeout, audit.SeerrClear.FailureCategory);
+        }
+
+        // A cleared record's requests are gone from Seerr; a timed-out clear changed nothing there.
+        var remaining = seerr
+            .Requests
+            .Select(request => request.MediaId)
+            .ToList();
+
+        foreach (var item in planned)
+            Assert.Equal(expectedState != SeerrClearState.Cleared, remaining.Contains(item.TmdbId!.Value + 1_000));
 
         // Nothing is left for review, and the run latches nothing.
         var library = Assert.Single(overview.Libraries, status => status.Library == AutomationLibrary.Movies);

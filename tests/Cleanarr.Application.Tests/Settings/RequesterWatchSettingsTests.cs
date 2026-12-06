@@ -133,21 +133,25 @@ public sealed class RequesterWatchSettingsTests
         ]));
     }
 
-    // Design 09 PR 3: the clear flag is stored but cannot be turned on until PR 4.
+    // Design 09: the clear flag is a versioned policy field, off by default.
 
     [Fact]
-    public async Task MovieSave_RefusesToTurnTheSeerrClearOn_AndSavesNothing()
+    public async Task MovieSave_TurnsTheSeerrClearOn_AndAnUnsetUpdateKeepsIt()
     {
         var store = new MemoryPolicyStore();
+        var service = Service(store);
 
-        var exception = await Assert.ThrowsAsync<ArgumentException>(() => Service(store)
-            .SaveScoringPolicyAsync(Update(null) with
-            {
-                ClearSeerrRecordAfterDeletion = true,
-            }));
+        var saved = await service.SaveScoringPolicyAsync(Update(null) with
+        {
+            ClearSeerrRecordAfterDeletion = true,
+        });
 
-        Assert.StartsWith(SeerrClearSetting.NotAvailableMessage, exception.Message, StringComparison.Ordinal);
-        Assert.Equal(0, store.Saves);
+        Assert.True(saved.Policy.ClearSeerrRecordAfterDeletion);
+        Assert.Equal(1, store.Saves);
+
+        // Null keeps the current version's value.
+        Assert.True((await service.SaveScoringPolicyAsync(Update(null))).Policy.ClearSeerrRecordAfterDeletion);
+        Assert.True((await service.GetScoringPolicyAsync()).Policy.ClearSeerrRecordAfterDeletion);
     }
 
     [Fact]
@@ -167,18 +171,18 @@ public sealed class RequesterWatchSettingsTests
     }
 
     [Fact]
-    public async Task TvSave_RefusesToTurnTheSeerrClearOn()
+    public async Task TvSave_TurnsTheSeerrClearOn()
     {
         var stores = new TvMemoryStores();
         var service = new TvRankingSettingsService(stores, stores, new FakeSeerrRequestHistoryProvider());
 
-        var exception = await Assert.ThrowsAsync<ArgumentException>(() => service.SavePolicyAsync(new()
+        var saved = await service.SavePolicyAsync(new()
         {
             ClearSeerrRecordAfterDeletion = true,
-        }));
+        });
 
-        Assert.StartsWith(SeerrClearSetting.NotAvailableMessage, exception.Message, StringComparison.Ordinal);
-        Assert.False((await service.GetPolicyAsync()).ClearSeerrRecordAfterDeletion);
+        Assert.True(saved.ClearSeerrRecordAfterDeletion);
+        Assert.True((await service.GetPolicyAsync()).ClearSeerrRecordAfterDeletion);
     }
 
     [Fact]

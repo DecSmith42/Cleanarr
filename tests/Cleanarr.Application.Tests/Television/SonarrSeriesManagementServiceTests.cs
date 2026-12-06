@@ -518,7 +518,7 @@ public sealed class SonarrSeriesManagementServiceTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => harness
             .CreateService()
-            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow, cancellation.Token));
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow, cancellationToken: cancellation.Token));
 
         Assert.Null(harness.Sonarr.DeletedSeriesId);
         var audit = harness.Audit.Single();
@@ -639,8 +639,103 @@ public sealed class SonarrSeriesManagementServiceTests
         Assert.Contains(audit.SeriesCatalog!, series => series is { SonarrId: 8, TvdbId: 102, TmdbId: 202 });
     }
 
+    // Design 09 PR 4: the whole-series delete path carries the Seerr clear.
+
     [Fact]
-    public async Task DeleteSeriesAsync_WithTheClearFlagOn_StillClearsNothing_UntilTheClearIsWired()
+    public async Task DeleteSeriesAsync_WithTheClearFlagOn_ClearsTheSeriesSeerrRecordOnce_AfterTheDeletion()
+    {
+        var harness = ClearHarness();
+
+        await harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow, seerrClearConfirmed: true);
+
+        var entry = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.Deleted, entry.Outcome);
+        Assert.Equal(7, harness.Sonarr.DeletedSeriesId);
+
+        Assert.Equal(["status", "history", "delete"], harness.SeerrClient.Calls);
+        Assert.Equal([8_001], harness.SeerrClient.Deleted);
+        Assert.False(harness.SeerrClient.DeleteTokens.Single().CanBeCanceled);
+
+        var row = harness.Audit.FollowUps[entry.Id];
+        Assert.Equal(SeerrClearState.Cleared, row.State);
+        Assert.Equal(8_001, row.SeerrMediaId);
+    }
+
+    [Fact]
+    public async Task DeleteSeriesAsync_WithTheClearFlagOff_NeverCallsSeerrForTheClear()
+    {
+        var harness = ClearHarness();
+        harness.Stores.Policy = harness.Stores.Policy with
+        {
+            ClearSeerrRecordAfterDeletion = false,
+        };
+
+        await harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow, seerrClearConfirmed: true);
+
+        Assert.Equal(DeletionAuditOutcome.Deleted, harness.Audit.Single().Outcome);
+        Assert.Empty(harness.Audit.FollowUps);
+        Assert.Empty(harness.SeerrClient.Calls);
+    }
+
+    [Fact]
+    public async Task DeleteSeriesAsync_AnUnknownClear_LeavesTheDeletionRecordedAsDeleted()
+    {
+        var harness = ClearHarness();
+        harness.SeerrClient.DeleteFailure = FakeSeerrClearClient.TimedOut();
+
+        await harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow, seerrClearConfirmed: true);
+
+        var entry = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.Deleted, entry.Outcome);
+        Assert.True(entry.DeleteRequestSent);
+
+        var row = harness.Audit.FollowUps[entry.Id];
+        Assert.Equal(SeerrClearState.Unknown, row.State);
+        Assert.Equal(SeerrClearFailureCategory.Timeout, row.FailureCategory);
+    }
+
+    [Fact]
+    public async Task DeleteSeriesAsync_AChangedIdentity_NeverCallsSeerrForTheClear()
+    {
+        var harness = ClearHarness();
+
+        await Assert.ThrowsAsync<DeletionIdentityChangedException>(() => harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 999, 999, DeletionTrigger.SingleRow, seerrClearConfirmed: true));
+
+        Assert.Null(harness.Sonarr.DeletedSeriesId);
+        Assert.Empty(harness.Audit.FollowUps);
+        Assert.Empty(harness.SeerrClient.Calls);
+    }
+
+    [Theory]
+    [InlineData(DeletionTrigger.SingleRow)]
+    [InlineData(DeletionTrigger.Bulk)]
+    public async Task DeleteSeriesAsync_WithTheClearFlagOnButAConfirmationThatDidNotSayIt_NeverCallsSeerrForTheClear(
+        DeletionTrigger trigger)
+    {
+        // The flag was turned on after the confirmation opened without the Seerr sentence: the deletion goes ahead,
+        // and nothing is cleared.
+        var harness = ClearHarness();
+
+        await harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 101, 201, trigger, seerrClearConfirmed: false);
+
+        Assert.Equal(DeletionAuditOutcome.Deleted, harness.Audit.Single().Outcome);
+        Assert.Equal(7, harness.Sonarr.DeletedSeriesId);
+        Assert.Empty(harness.Audit.FollowUps);
+        Assert.Empty(harness.SeerrClient.Calls);
+    }
+
+    /// <summary>The clear flag on, and one old request for the series on Seerr media record 8001.</summary>
+    private static Harness ClearHarness()
     {
         var harness = new Harness();
         harness.Stores.Policy = harness.Stores.Policy with
@@ -648,13 +743,9 @@ public sealed class SonarrSeriesManagementServiceTests
             ClearSeerrRecordAfterDeletion = true,
         };
 
-        await harness
-            .CreateService()
-            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow);
+        harness.SeerrClient.Requests.Add(FakeSeerrClearClient.Tv(1, 201, 101, Now.AddDays(-200), 8_001));
 
-        Assert.Equal(DeletionAuditOutcome.Deleted, harness.Audit.Single().Outcome);
-        Assert.Empty(harness.Audit.FollowUps);
-        Assert.Empty(harness.Seerr.Calls);
+        return harness;
     }
 
     private static Harness SeerrHarness()
@@ -772,6 +863,9 @@ public sealed class SonarrSeriesManagementServiceTests
 
         public FakeSeerrRequestHistoryProvider Seerr { get; } = new();
 
+        /// <summary>The client the Seerr clear reads and writes through; request protection reads <see cref="Seerr" />.</summary>
+        public FakeSeerrClearClient SeerrClient { get; } = new();
+
         public SonarrSeriesManagementService CreateService() =>
             new(Sonarr,
                 new SonarrInventoryProvider(Sonarr),
@@ -786,6 +880,7 @@ public sealed class SonarrSeriesManagementServiceTests
                     new DeletionTargetLocks(),
                     new LiveDeletionAttempts(),
                     new FrozenClock(Now),
-                    NullLogger<DeletionAuditor>.Instance));
+                    NullLogger<DeletionAuditor>.Instance),
+                SeerrClient);
     }
 }

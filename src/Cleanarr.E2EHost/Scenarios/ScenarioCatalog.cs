@@ -394,6 +394,9 @@ internal static class ScenarioCatalog
             TautulliClient =
                 new FakeTautulliClient(SyntheticServices.HealthyTautulliInfo(), history, metadataByRatingKey),
             TmdbClient = new FakeTmdbClient(credits, details),
+            // Configured with no requests, so a test of automated execution can add requests and clear a deleted movie's
+            // Seerr record (design 09). Both request rules stay off, so it changes no ranked or recommended row.
+            SeerrClient = new FakeSeerrClient(utcNow, SyntheticServices.HealthySeerrStatus()),
             // Fresh at the frozen scenario instant and well below the buffer, so the preview recommends every
             // rankable movie and agrees with the dry-run's own reading of the same provider. Free space rises by the size
             // of each movie the fake Radarr deletes, at once, so an execute run sees its space reclaimed without waiting.

@@ -125,7 +125,6 @@ public sealed class RankingSettingsService : IRankingSettingsService
         };
 
         RecentlyRequestedWindowLimits.Validate(updatedPolicy.RecentlyRequestedGracePeriod, nameof(update));
-        SeerrClearSetting.Validate(updatedPolicy.ClearSeerrRecordAfterDeletion, nameof(update));
 
         var saved = await _policyStore
             .SaveNewVersionAsync(updatedPolicy, update.RuleSettings, cancellationToken)

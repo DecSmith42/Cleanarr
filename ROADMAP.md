@@ -20,25 +20,12 @@ Every roadmap item must keep these existing guarantees:
 
 ## Near term: data
 
-### 3. Seerr request history: what remains
+### Not yet decided: season-level Seerr request data
 
-**Today:** stage 1 has shipped. The read-only Seerr client, its `/status` card, request protection for movies and
-whole series, and the requester and request date in ranking details are described in [`README.md`](README.md) and
-[`AGENTS.md`](AGENTS.md). The requester watch signal from design 09 has shipped too: a scored rule, off by default,
-for movies and whole series, which adds cleanup pressure when the people who requested an item in Seerr have not
-played it. Seerr and Tautulli users are matched through their Plex account, and per-user data stays in memory for one
-ranking run.
-
-**In progress (design 09, approved 2026-12-05):** the remaining part, designed in
-[`docs/design/09-seerr-stage-2.md`](docs/design/09-seerr-stage-2.md):
-
-- Clearing the Seerr media record after a confirmed movie or whole-series deletion, opt-in per library and audited
-  through `DeletionAuditor` as a follow-up step. Season deletions never clear. The foundation (design 09 PR 3) is in
-  place: the Seerr client's one write, the audited follow-up step and its table, and the policy flag, which cannot be
-  turned on yet. The settings switch, the wiring in the delete paths and the `/deletions` display follow in PR 4.
-
-**Not yet decided:** season-level request data could later feed Season protections, now that seasons can be deleted
-one at a time.
+Item 3, Seerr request history, has shipped: request protection, the requester in ranking details, the requester watch
+signal, and clearing the Seerr record after a deletion are described in [`README.md`](README.md) and
+[`AGENTS.md`](AGENTS.md). Season-level request data could later feed Season protections, now that seasons can be
+deleted one at a time. Season candidates have no requester rule, and season deletions never clear a Seerr record.
 
 ## Medium term: richer TV signals
 

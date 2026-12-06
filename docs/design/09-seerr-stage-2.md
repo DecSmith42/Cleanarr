@@ -1,7 +1,7 @@
 # Design: Seerr stage 2, the requester watch signal and clearing Seerr records
 
-Status: accepted on 2026-12-06, with every open decision taking its recommendation; being implemented (PRs 1 and 2
-merged, PR 3 in progress). This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 3's two remaining parts. The
+Status: accepted on 2026-12-06, with every open decision taking its recommendation, and O11 decided by the owner;
+implemented (PRs 1 to 3 merged, PR 4 completes it). This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 3's two remaining parts. The
 owner approved building both on 2026-12-05:
 
 - **A. Requester watch signal.** A scored rule, off by default, for movies and whole series. It adds cleanup pressure
@@ -658,10 +658,30 @@ run `atom UiTestHeadless`. Each updates AGENTS.md, README and ROADMAP item 3 for
 | 1 | `feature/seerr-user-matching-sources` | `ISeerrClient.GetUsersAsync` and `ITautulliClient.GetUsersAsync` with DTOs, checks and tests (§4.3, §4.4, §12.1 reads), both E2E fakes, `Seerr:MaxUsers`. Nothing reads them yet. | This design |
 | 2 | `feature/requester-watch-signal` | The matcher, account sets, summary, both rules, policy fields, migration, X7 normalisation, gathering, severity, failure texts, `EntitySafetyTests`, the settings controls, the score-breakdown text, `/status` permission line, and docs. The rule can be enabled only from this PR on, so it is never editable before it is computed. | PR 1 |
 | 3 | `feature/seerr-clear-foundation` | `DeleteMediaRecordAsync`, the media `status4k` DTO field, `auth/me` `MANAGE_REQUESTS`, the follow-up table and store, the auditor step in both the manual and automated paths, and the policy flag fields and migration, with **no** way to turn the flag on (no UI, and the settings service refuses `true`). Application and persistence tests. | PR 2 (shared Seerr client files) and design 08 PR 4 merged |
-| 4 | `feature/seerr-clear-after-deletion` | The management services pass the resolve and send delegates, the settings switch, the dialog lines, the `/deletions` display, the `/status` line, E2E tests and docs. | PR 3 |
+| 4 | `feature/seerr-clear-wiring` | The management services pass the resolve and send delegates, the settings switch, the dialog lines, the `/deletions` display, the `/status` line, E2E tests and docs. | PR 3 |
 
 PRs 1-2 (A) and 3-4 (B) can be reviewed apart. PR 3 builds on design 08 PR 4 (now merged) because both change
 `DeletionAuditor` and the automated path.
+
+**As shipped in PR 4.** Where the code differs from, or settles, the sections above:
+
+- Both management services build `SeerrClearFollowUp.For(ISeerrClient)` per attempt and pass it on the automated
+  path, and on the manual path only when the caller passes `seerrClearConfirmed`. They do not check the flag or Seerr
+  themselves; the auditor's §9.1 conditions decide.
+- A manual deletion clears only if its confirmation said so. The pages work out once whether the confirmation shows
+  the sentence and pass that answer with every deletion it covers, single or bulk; the revalidated policy must also
+  ask for the clear. A flag turned on in another tab while a confirmation without the sentence is open clears
+  nothing, which settles the race between §10's confirmation and §9.1's execution-time policy read.
+- The delete confirmations add their sentence while the flag is on **and Seerr is configured**, because with Seerr
+  unconfigured nothing is cleared (§9.1 condition 3). A policy that cannot be read when the dialog opens adds the
+  sentence rather than leaving it out. The settings switch warns when Seerr is not configured, as §10 says.
+- `/status` shows "Can manage requests" as a second line under the Seerr card, so it can show with the requester
+  rule's line. A library whose policy cannot be read counts as having both on.
+- `/deletions` shows a row left `Planned` as "Not sent" and one left `Sent` as "Unknown: check Seerr", and gives
+  each skip reason and failure category a fixed text (`SeerrClearDisplay`).
+- O11 (owner decision, 2026-12-06): a record whose only requests are declined is still cleared, and declined requests
+  take part in matching and count towards the `RequestedSinceRanking`, `Ambiguous` and `Shared4k` checks. PR 3
+  implemented it (§9.7); PR 4 documents it in the README.
 
 ## 14. Documentation updates
 

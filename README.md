@@ -54,6 +54,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
   request date, requester and request count in the ranking details.
 - Optionally add cleanup pressure to movies and whole series that the people who requested them in Seerr have not
   played, matched to Tautulli through their Plex accounts.
+- Optionally clear a movie's or whole series' Seerr media record after Cleanarr deletes it, so it can be requested again.
 - Preview TV storage recommendations against a separately configured storage volume.
 - Optionally spread the libraries over several storage volumes: each movie and series is assigned to a volume at
   ranking time, each volume gets its own preview, and the storage page shows every volume with both libraries' previews.
@@ -73,7 +74,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 | `/ranking/movies` | Movie ranking, credits, protection actions, preview recommendations, a Radarr recycle-bin warning, and confirmed Radarr deletion |
 | `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, whole-series or season preview recommendations, a Sonarr recycle-bin warning, confirmed Sonarr deletion (whole series, or seasons through a rank of the season preview), and season rows with Protect season and a confirmed season delete action |
 | `/storage` | Read-only storage overview: each library's free space and preview, or, with several volumes, every volume with its movie and TV previews and their combined projection on the same volume, with both recycle-bin warnings |
-| `/deletions` | Audit trail of the most recent movie, series and season deletion attempts, and a Needs review section for attempts whose outcome is unknown |
+| `/deletions` | Audit trail of the most recent movie, series and season deletion attempts, with what happened to the item's Seerr record when it was cleared, and a Needs review section for attempts whose outcome is unknown |
 | `/automation` | Automation status and blockers per library, Pause all automation / Resume, Run dry-run now, Acknowledge for runs that stopped execution, and run history |
 | `/automation/runs/{id}` | One automation run: what it was pinned to, why it stopped, and what each item did or would have done; a dry run can be acknowledged here |
 | `/settings` | Settings, one tab per policy. Each tab has its own route, so a link or a reload opens the same tab: `/settings/movies` (movie scoring weights, grace periods, storage policy, and protection rules; `/settings` opens this tab), `/settings/tv` (independent TV scoring policy, normalization caps, season candidates, and protection rules), and `/settings/automation/movies` and `/settings/automation/tv` (each library's automation policy: mode, Off, Dry run or Execute, limits, target, and version history) |
@@ -176,6 +177,25 @@ a phone a **Settings section** select replaces the tab bar.
   were deleted and some were not, or an outcome is unknown; Incomplete entries, pending ones, and failed ones after a
   file deletion was sent appear in Needs review. A failed or refused season attempt that sent no file deletion needs no
   review, even if it unmonitored episodes.
+- **Clearing the Seerr record** is off by default. Each library's ranking settings have a switch, "Clear the Seerr
+  record after a confirmed deletion", saved with the policy version. While it is on and Seerr is configured, a movie or
+  whole-series deletion, single, bulk or automated, is followed by removing the item's Seerr media record, but only
+  once the deletion is recorded as Deleted: a refused, failed or pending attempt never clears, and a season deletion
+  never clears, because the record covers the whole series. The clear reads Seerr's full request history and sends
+  nothing when no request names the item ("Nothing to clear"), when the item's requests are on more than one record or
+  a TV request's identities conflict or could belong to another series, when any request was made after the ranking
+  the deletion acted on (with a 10-minute margin for clock differences), or when the record holds 4K data. Declined
+  requests count in these checks, and a record whose only requests are declined is still cleared. Otherwise it sends
+  one `DELETE` for that record, at most once and never retried. Seerr then also deletes the record's requests, its issues
+  and their comments, and users' watchlist entries for the title, so turn it on only if you want that. Clearing makes
+  the item requestable straight away instead of after Seerr's daily availability sync, and unblocks a movie whose first
+  request never completed. Each delete action reads the request history again, so bulk deletes are slower while it is
+  on. `/deletions` shows a "Seerr record" line for each attempt that had a clear: "Cleared", "Nothing to clear",
+  "Skipped: <reason>", "Not sent", "Failed: check Seerr (<reason>)" or "Unknown: check Seerr". The clear never changes
+  the deletion's outcome, never appears under Needs review, and never stops or counts against an automation run; check
+  Seerr yourself after a failed or unknown clear. The delete confirmations say when the record will also be cleared,
+  and a single or bulk deletion clears only if its confirmation said so: turning the switch on while a confirmation is
+  open does not make that deletion clear.
 - Protecting a movie, or a person in a role, removes affected movies from the current recommendations immediately.
   Movie recommendations are withheld until ranking runs again when the scoring policy changed, the ranking is older
   than the data-freshness threshold or future-dated, or a company or Radarr-tag rule was added or updated after the
@@ -458,11 +478,12 @@ a list very recently may not be protected yet. Check by hand that every enabled 
 | TMDb | Movie and TV details, credits, creators, production companies, and stable IDs |
 | Plex | Public server-identity probe |
 | Sonarr | Authenticated status, series/episode/file inventory, whole-series and season ranking, media-management settings and the download queue for season deletion (read only), and explicit series and season deletion |
-| Seerr | Optional. Authenticated status, paginated request history and the user list's Plex account links (read only), used by request protection and the requester rule |
+| Seerr | Optional. Authenticated status, paginated request history and the user list's Plex account links, used by request protection and the requester rule; one write, removing a deleted item's media record, only while a library's clear switch is on |
 
 The `/status` page currently checks Radarr, Sonarr, Plex, and Tautulli. It also checks Seerr, which reads "Not
 configured" when the `Seerr` section is unset, and "Unavailable" when the API key cannot view every request. While
-either library's requester rule is on, the Seerr card also says whether the key can read users' Plex accounts. TMDb is used by the ranking workflow but does not
+either library's requester rule is on, the Seerr card also says whether the key can read users' Plex accounts, and
+while either library clears Seerr records, whether it can manage requests. TMDb is used by the ranking workflow but does not
 have a status card. Plex identity confirms reachability, not credential validity.
 
 Integration clients use typed options and typed `HttpClient` registrations. Each implemented client validates its base
@@ -630,6 +651,10 @@ read users' Plex accounts while either rule is on. Tautulli's per-user "keep his
 whose history Tautulli does not keep counts as unmatched. A library-level "keep history" setting cannot be seen per
 user, so if a Plex library's history is off in Tautulli, its requesters look as if they never played anything, which
 adds pressure; the other watch rules have the same gap.
+
+Clearing Seerr records after a deletion needs the Seerr key to have the Admin or Manage Requests permission; without
+either, each clear is recorded as failed and nothing is removed. The `/status` Seerr card shows whether the key can
+manage requests while either library's switch is on.
 
 To protect requested media without connecting Seerr, turn on "Tag Requests" in Seerr's Radarr and Sonarr settings. Seerr
 then tags each requested item with its requester, and a Radarr-tag or Sonarr-tag protection rule for that tag protects
@@ -1071,8 +1096,7 @@ pixel-perfect baselines; never commit them.
 Cleanarr is not ready to manage a production library automatically. Movie and whole-series TV ranking, preview
 recommendations, explicitly confirmed deletion through Radarr or Sonarr, an audit trail of deletion attempts, and
 automated cleanup (a dry run, or deletion behind a per-library policy and a configuration master switch) are implemented. Seasons can be ranked, previewed, protected, and deleted, singly
-or through a rank of the season preview. Per-episode ranking, per-episode deletion, Sonarr import-list protection, automated cleanup of seasons or across several volumes,
-and clearing Seerr records after a deletion remain unimplemented. Access control is a single admin login by design; additional users,
+or through a rank of the season preview. Per-episode ranking, per-episode deletion, Sonarr import-list protection, and automated cleanup of seasons or across several volumes remain unimplemented. Access control is a single admin login by design; additional users,
 roles, or viewer accounts are not planned.
 
 See [`ROADMAP.md`](ROADMAP.md) for planned work and what is deliberately out of scope.

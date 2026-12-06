@@ -1601,6 +1601,35 @@
     private Task ConfirmDeleteThroughRankAsync(TvVolumeGroupRecommendation group) =>
         RunExclusiveDeleteAsync(() => DeleteThroughRankAsync(group.GroupName, group.Members));
 
+
+    /// <summary>
+    ///     Whether the confirmation about to open says the Seerr record will also be cleared: the library's clear flag
+    ///     is on and Seerr is configured (design 09 section 10). A policy that cannot be read counts as on, so a
+    ///     confirmation never leaves out something the deletion may do. The answer is passed with every deletion the
+    ///     confirmation covers, and only those may clear; the revalidated policy must still ask for it too.
+    /// </summary>
+    private async Task<bool> SeerrClearShownAsync()
+    {
+        try
+        {
+            return SettingsService.IsSeerrConfigured &&
+                   (await SettingsService.GetPolicyAsync(_lifetime.Token)).ClearSeerrRecordAfterDeletion;
+        }
+        catch (Exception)
+        {
+            // Any failed read, a cancelled one included, shows the sentence rather than leaving it out.
+            return true;
+        }
+    }
+
+    /// <summary>The confirmation's extra sentence for <see cref="SeerrClearShownAsync" />, with a leading space, or empty.</summary>
+    private static string SeerrClearSentence(bool clears, bool plural) =>
+        clears
+            ? plural
+                ? " Each series' Seerr record will also be cleared."
+                : " The series' Seerr record will also be cleared."
+            : string.Empty;
+
     // A confirmation that cannot be shown or answered (JS error, disconnected circuit) is not a confirmation.
     private async Task<bool> ConfirmInBrowserAsync(string message)
     {
@@ -1617,14 +1646,15 @@
     private async Task DeleteSeriesAsync(TvRankingItem item)
     {
         var label = SeriesLabel(item);
-        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {label}? This removes the Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list.");
+        var clears = await SeerrClearShownAsync();
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {label}? This removes the Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list." + SeerrClearSentence(clears, false));
 
         if (!confirmed)
             return;
 
         try
         {
-            await SonarrSeriesManagement.DeleteSeriesAsync(item.SonarrId, item.TvdbId, item.TmdbId, DeletionTrigger.SingleRow, CancellationToken.None);
+            await SonarrSeriesManagement.DeleteSeriesAsync(item.SonarrId, item.TvdbId, item.TmdbId, DeletionTrigger.SingleRow, clears, CancellationToken.None);
             RemoveSeries(item.SonarrId);
             Snackbar.Add($"{label} and its files were deleted from Sonarr.", Severity.Success);
         }
@@ -1702,12 +1732,13 @@
         }
 
         var highestRank = _ranks[targets[^1].SonarrId].Rank;
-        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended series, ranks 1 through {highestRank} ({FormatTargetLabels(targets)})? " + "This removes every selected Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list.");
+        var clears = await SeerrClearShownAsync();
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended series, ranks 1 through {highestRank} ({FormatTargetLabels(targets)})? " + "This removes every selected Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list." + SeerrClearSentence(clears, true));
 
         if (!confirmed)
             return;
 
-        await DeleteTargetsAsync(targets);
+        await DeleteTargetsAsync(targets, clears);
     }
 
     /// <summary>
@@ -1773,19 +1804,20 @@
             .Items
             .Take(highestRank)
             .Aggregate(0L, (sum, item) => sum + item.StoredBytes);
-        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended series on volume {groupName}, ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to {FormatBytes(reclaimedBytes)} on that volume? " + "This removes every selected Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list.");
+        var clears = await SeerrClearShownAsync();
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended series on volume {groupName}, ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to {FormatBytes(reclaimedBytes)} on that volume? " + "This removes every selected Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list." + SeerrClearSentence(clears, true));
 
         if (!confirmed)
             return;
 
-        await DeleteTargetsAsync(targets);
+        await DeleteTargetsAsync(targets, clears);
     }
 
     /// <summary>
     ///     Deletes the confirmed bulk targets one at a time, in rank order, reports the outcome, and reloads after any
     ///     attempt.
     /// </summary>
-    private async Task DeleteTargetsAsync(IReadOnlyList<TvRankingItem> targets)
+    private async Task DeleteTargetsAsync(IReadOnlyList<TvRankingItem> targets, bool seerrClearConfirmed)
     {
         var deleted = new List<int>();
         var failures = new List<string>();
@@ -1794,7 +1826,7 @@
         {
             try
             {
-                await SonarrSeriesManagement.DeleteSeriesAsync(target.SonarrId, target.TvdbId, target.TmdbId, DeletionTrigger.Bulk, CancellationToken.None);
+                await SonarrSeriesManagement.DeleteSeriesAsync(target.SonarrId, target.TvdbId, target.TmdbId, DeletionTrigger.Bulk, seerrClearConfirmed, CancellationToken.None);
                 deleted.Add(target.SonarrId);
 
                 // Excluded at once, so a reload during the rest of the loop never ranks it again.

@@ -222,9 +222,10 @@ and 06 both follow this.
     `IVolumeModeIndicator` wired to the registered `StorageLayout`).
 13. Done: 08 PR 4 (execution behind the per-library Execute policy and the `Automation:AllowExecution` master switch,
     with X3-X6 in place; ships item 8). Differences from the design are listed under PR 4 in design 08.
-14. 09 PRs 1-4 (Seerr stage 2). In progress: PR 1 (the Seerr and Tautulli user reads). PR 2 follows PR 1. PR 3
-    (the clearing foundation) builds on 08 PR 4, because both change `DeletionAuditor` and the automated path. PR 4
-    follows PR 3.
+14. Done: 09 PRs 1-4 (Seerr stage 2): PR 1, the Seerr and Tautulli user reads; PR 2, the requester watch signal;
+    PR 3, the clearing foundation, which built on 08 PR 4 because both change `DeletionAuditor` and the automated
+    path; PR 4, the clearing switch, its wiring into the delete paths, and the `/deletions` and `/status` lines
+    (ships item 3).
 15. 08 PR 5, notifications ([design 10](10-automation-notifications.md), accepted 2026-12-06). Its three PRs land in
     order: PR 1, the Telegram and webhook clients and configuration; PR 2, events, dispatcher and persistence; PR 3,
     the settings tab and documentation. 08 PR 4 has shipped, so nothing blocks PR 1.
