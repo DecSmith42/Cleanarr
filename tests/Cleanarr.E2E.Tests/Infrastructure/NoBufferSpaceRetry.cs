@@ -72,8 +72,8 @@ internal static class NoBufferSpaceRetry
 
     /// <summary>
     ///     Whether a failed page load qualifies for the retry: the session's diagnostics recorder saw
-    ///     <c>ERR_NO_BUFFER_SPACE</c> on a request, asset or WebSocket, or the load's own exception carries it. Any other
-    ///     error, such as <c>ERR_CONNECTION_REFUSED</c> or a timeout, does not.
+    ///     <c>ERR_NO_BUFFER_SPACE</c> on a request, asset or WebSocket, or the load's own exception carries it. Any
+    ///     other error, such as <c>ERR_CONNECTION_REFUSED</c> or a timeout, does not.
     /// </summary>
     public static bool ShouldRetry(bool sessionSawNoBufferSpace, Exception? loadException) =>
         sessionSawNoBufferSpace || DiagnosticsRecorder.IsNoBufferSpace(loadException?.Message);
@@ -113,16 +113,19 @@ internal static class NoBufferSpaceRetry
 
     /// <summary>
     ///     Logs a discarded attempt: to its own artifact directory, to <see cref="LogFileName" />, which the
-    ///     <c>UiTest</c> and <c>UiTestHeadless</c> targets print once the run ends, and to standard output. Never throws:
-    ///     a log that cannot be written must not fail the test.
+    ///     <c>UiTest</c> and <c>UiTestHeadless</c> targets print once the run ends, and to standard output. Never
+    ///     throws: a log that cannot be written must not fail the test.
     /// </summary>
+    /// <param name="entry">The entry from <see cref="Describe" />.</param>
+    /// <param name="attemptDirectory">The discarded attempt's artifact directory, or empty when it has none.</param>
     public static async Task RecordAsync(string entry, string attemptDirectory)
     {
         try
         {
-            await File
-                .WriteAllTextAsync(Path.Combine(attemptDirectory, AttemptFileName), entry)
-                .ConfigureAwait(false);
+            if (attemptDirectory.Length > 0)
+                await File
+                    .WriteAllTextAsync(Path.Combine(attemptDirectory, AttemptFileName), entry)
+                    .ConfigureAwait(false);
 
             var logPath = Path.Combine(E2EOptions.Current.PlaywrightArtifactsDirectory, LogFileName);
 

@@ -180,8 +180,8 @@ public sealed class PageSession
     /// <summary>
     ///     Waits, for at most five seconds, for the page's load event, which follows its stylesheets, scripts and fonts.
     ///     A static page is otherwise considered loaded at <c>DOMContentLoaded</c>, before a late font has failed or
-    ///     loaded, and only a failure seen during the load is retried. A load event that does not come in time is not a
-    ///     failure here: the test goes on as it would have.
+    ///     loaded, and only a failure seen during the load is retried. A load event that does not come in time is not
+    ///     a failure here: the test goes on as it would have.
     /// </summary>
     internal async Task WaitForSubresourcesAsync()
     {
@@ -198,6 +198,11 @@ public sealed class PageSession
         catch (TimeoutException)
         {
             // See the summary.
+        }
+        catch (PlaywrightException)
+        {
+            // The page navigated or closed meanwhile. The test goes on, and its own next step reports anything that is
+            // really wrong.
         }
     }
 

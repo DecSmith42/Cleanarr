@@ -89,7 +89,21 @@ public abstract class E2ETestBase
             (session, exception) => NoBufferSpaceRetry.ShouldRetry(session.SawNoBufferSpace, exception),
             async (session, exception) =>
             {
-                var attempt = await session.FinishAsync(true, true);
+                SessionOutcome attempt;
+
+                try
+                {
+                    attempt = await session.FinishAsync(true, true);
+                }
+                catch (Exception finishFailure)
+                {
+                    // The retry still runs: losing the discarded attempt's artifacts must not fail the test.
+                    attempt = new(true,
+                        $"Finishing the discarded attempt failed: {finishFailure.GetType().Name}: " +
+                        $"{SecretRedactor.Redact(finishFailure.Message)}{Environment.NewLine}",
+                        string.Empty);
+                }
+
                 discardedAttempt = attempt.ArtifactDirectory;
 
                 await NoBufferSpaceRetry.RecordAsync(NoBufferSpaceRetry.Describe(testName, route, attempt, exception),

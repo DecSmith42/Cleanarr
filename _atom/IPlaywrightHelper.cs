@@ -81,21 +81,24 @@ internal interface IPlaywrightHelper : IBuildAccessor
     /// </summary>
     private string GetNoBufferSpaceRetryLogPath()
     {
-        var artifactsRoot = System.Environment.GetEnvironmentVariable("CLEANARR_E2E_ARTIFACTS_ROOT") is { Length: > 0 } root
-            ? root.Trim()
-            : RootedFileSystem.Path.Combine(RootedFileSystem.AtomRootDirectory, "artifacts");
+        var artifactsRoot =
+            System.Environment.GetEnvironmentVariable("CLEANARR_E2E_ARTIFACTS_ROOT") is { Length: > 0 } root
+                ? root.Trim()
+                : RootedFileSystem.Path.Combine(RootedFileSystem.AtomRootDirectory, "artifacts");
 
         var playwrightDirectory =
             System.Environment.GetEnvironmentVariable("CLEANARR_E2E_PLAYWRIGHT_DIRECTORY") is { Length: > 0 } directory
                 ? directory.Trim()
                 : "playwright";
 
-        return RootedFileSystem.Path.GetFullPath(RootedFileSystem.Path.Combine(artifactsRoot, playwrightDirectory, "no-buffer-space-retries.txt"));
+        var path = RootedFileSystem.Path.Combine(artifactsRoot, playwrightDirectory, "no-buffer-space-retries.txt");
+
+        return RootedFileSystem.Path.GetFullPath(path);
     }
 
     /// <summary>
-    ///     Prints every retried page load as a warning. The tests' own output is not shown for a passing test, so a retry
-    ///     that saved one would otherwise leave no trace in the CI log.
+    ///     Prints every retried page load as a warning. The tests' own output is not shown for a passing test, so a
+    ///     retry that saved one would otherwise leave no trace in the CI log.
     /// </summary>
     private void ReportNoBufferSpaceRetries(string retryLogPath)
     {
@@ -107,7 +110,8 @@ internal interface IPlaywrightHelper : IBuildAccessor
         if (string.IsNullOrWhiteSpace(entries))
             return;
 
-        Logger.LogWarning("Chromium reported net::ERR_NO_BUFFER_SPACE and these page loads were retried once:{NewLine}{Entries}",
+        Logger.LogWarning(
+            "Chromium reported net::ERR_NO_BUFFER_SPACE and these page loads were retried once:{NewLine}{Entries}",
             System.Environment.NewLine,
             entries);
     }
