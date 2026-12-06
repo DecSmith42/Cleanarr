@@ -31,6 +31,9 @@ public sealed class ScoringPolicyEntity
     public long RequesterWatchMinimumRequestAgeTicks { get; set; } = TimeSpan.FromDays(30)
         .Ticks;
 
+    /// <summary>Whether a confirmed deletion clears the Seerr media record (design 09). Rows stored before it read false.</summary>
+    public bool ClearSeerrRecordAfterDeletion { get; set; }
+
     public DateTimeOffset CreatedUtc { get; set; }
 
     public List<ScoringRuleWeightEntity> RuleWeights { get; set; } = [];

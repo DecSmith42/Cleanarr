@@ -737,6 +737,60 @@ public sealed class RadarrMovieManagementServiceTests
             });
     }
 
+    [Fact]
+    public async Task Revalidation_RecordsTheSeerrClearFlagAndTheRankingStart_FromWhatItLoaded()
+    {
+        var harness = new Harness
+        {
+            Policy = Policy() with
+            {
+                ClearSeerrRecordAfterDeletion = true,
+            },
+        };
+
+        var audit = new DeletionAuditContext(DeletionMediaKind.Movie, 42, DeletionTrigger.SingleRow)
+        {
+            TmdbId = 603,
+        };
+
+        await new MovieDeletionRevalidator(harness.Client,
+                new FakeSnapshotStore(harness.Snapshots),
+                new FakePolicyStore(harness.Policy),
+                new FakeProtectionRuleStore(harness.Rules),
+                new RadarrImportListProvider(harness.Client),
+                harness.Metadata,
+                new EligibilityEvaluator(),
+                new MovieProtectionEvaluator(new ProtectionEvaluator()),
+                harness.Seerr,
+                new FrozenClock(Now))
+            .RevalidateAsync(42, 603, audit, CancellationToken.None);
+
+        Assert.True(audit.ClearSeerrRecordAfterDeletion);
+        Assert.Equal(harness.Snapshots[603].CalculatedAtUtc, audit.RankingStartedUtc);
+        Assert.Null(audit.SeriesCatalog);
+    }
+
+    [Fact]
+    public async Task DeleteMovieAsync_WithTheClearFlagOn_StillClearsNothing_UntilTheClearIsWired()
+    {
+        // Design 09 PR 3: no management service passes the clear step yet.
+        var harness = new Harness
+        {
+            Policy = Policy() with
+            {
+                ClearSeerrRecordAfterDeletion = true,
+            },
+        };
+
+        await harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
+
+        Assert.Equal(DeletionAuditOutcome.Deleted, harness.Audit.Single().Outcome);
+        Assert.Empty(harness.Audit.FollowUps);
+        Assert.Empty(harness.Seerr.Calls);
+    }
+
     private static Harness SeerrHarness()
     {
         var harness = new Harness();

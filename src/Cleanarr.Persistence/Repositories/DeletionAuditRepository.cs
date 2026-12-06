@@ -641,6 +641,138 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
             .ConfigureAwait(false);
     }
 
+    public async Task AddFollowUpAsync(DeletionAuditFollowUp followUp, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(followUp);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(followUp.PolicyVersion);
+
+        var kind = DeletionFollowUpCodes.Kind(followUp.Kind);
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        // One transaction for the check and the insert, so a row can only follow a recorded movie or series deletion.
+        await using var transaction = await db
+            .Database
+            .BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var deleted = nameof(DeletionAuditOutcome.Deleted);
+        var movie = nameof(DeletionMediaKind.Movie);
+        var series = nameof(DeletionMediaKind.Series);
+
+        var follows = await db
+            .Set<DeletionAuditEntity>()
+            .AnyAsync(a => a.Id == followUp.AuditEntryId &&
+                           a.Outcome == deleted &&
+                           (a.MediaKind == movie || a.MediaKind == series),
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!follows)
+            throw new InvalidOperationException(
+                $"Deletion audit entry '{followUp.AuditEntryId}' is not a deleted movie or series entry.");
+
+        db.Add(new DeletionAuditFollowUpEntity
+        {
+            AuditEntryId = followUp.AuditEntryId,
+            Kind = kind,
+            State = DeletionFollowUpCodes.State(SeerrClearState.Planned),
+            PolicyVersion = followUp.PolicyVersion,
+            PlannedUtc = followUp.PlannedUtc,
+        });
+
+        try
+        {
+            await db
+                .SaveChangesAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (DbUpdateException exception) when (SqliteErrors.IsConstraintViolation(exception))
+        {
+            // The primary key allows one row per entry and kind.
+            throw new InvalidOperationException(
+                $"Deletion audit entry '{followUp.AuditEntryId}' already has a follow-up of this kind.");
+        }
+
+        await transaction
+            .CommitAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task MarkFollowUpSentAsync(
+        Guid auditEntryId,
+        DeletionFollowUpKind kind,
+        int seerrMediaId,
+        DateTimeOffset sentUtc,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(seerrMediaId);
+
+        var kindCode = DeletionFollowUpCodes.Kind(kind);
+        var planned = DeletionFollowUpCodes.State(SeerrClearState.Planned);
+        var sent = DeletionFollowUpCodes.State(SeerrClearState.Sent);
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var updated = await db
+            .Set<DeletionAuditFollowUpEntity>()
+            .Where(f => f.AuditEntryId == auditEntryId && f.Kind == kindCode && f.State == planned)
+            .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(f => f.State, sent)
+                    .SetProperty(f => f.SeerrMediaId, seerrMediaId)
+                    .SetProperty(f => f.SentUtc, sentUtc),
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        if (updated != 1)
+            throw new InvalidOperationException(
+                $"The follow-up of deletion audit entry '{auditEntryId}' is not planned.");
+    }
+
+    public async Task CompleteFollowUpAsync(
+        Guid auditEntryId,
+        DeletionFollowUpKind kind,
+        SeerrClearState expectedState,
+        SeerrClearResult result,
+        DateTimeOffset completedUtc,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+
+        if (!result.IsValidFrom(expectedState))
+            throw new ArgumentException($"A follow-up cannot move from {expectedState} to {result.State}.",
+                nameof(result));
+
+        var kindCode = DeletionFollowUpCodes.Kind(kind);
+        var expected = DeletionFollowUpCodes.State(expectedState);
+        var state = DeletionFollowUpCodes.State(result.State);
+        var reason = DeletionFollowUpCodes.Reason(result.Reason);
+        var category = DeletionFollowUpCodes.Category(result.FailureCategory);
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var updated = await db
+            .Set<DeletionAuditFollowUpEntity>()
+            .Where(f => f.AuditEntryId == auditEntryId && f.Kind == kindCode && f.State == expected)
+            .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(f => f.State, state)
+                    .SetProperty(f => f.Reason, reason)
+                    .SetProperty(f => f.FailureCategory, category)
+                    .SetProperty(f => f.CompletedUtc, completedUtc),
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        if (updated != 1)
+            throw new InvalidOperationException(
+                $"The follow-up of deletion audit entry '{auditEntryId}' is not {expectedState}.");
+    }
+
     /// <summary>
     ///     The SQL form of <see cref="DeletionAttemptResolution.MayNeedReview" />: Pending, Incomplete, or Failed with
     ///     the DELETE sent. Keep the two in step.
@@ -677,6 +809,15 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
             .ToDictionaryAsync(r => r.AuditId, cancellationToken)
             .ConfigureAwait(false);
 
+        var seerrClear = DeletionFollowUpCodes.ClearSeerrMediaRecord;
+
+        var clears = await db
+            .Set<DeletionAuditFollowUpEntity>()
+            .AsNoTracking()
+            .Where(f => ids.Contains(f.AuditEntryId) && f.Kind == seerrClear)
+            .ToDictionaryAsync(f => f.AuditEntryId, cancellationToken)
+            .ConfigureAwait(false);
+
         return entities
             .Select(entity => ToEntry(entity) with
             {
@@ -684,6 +825,9 @@ public sealed class DeletionAuditRepository(IDbContextFactory<CleanarrDbContext>
                     ? new DeletionAuditReview(review.AuditId,
                         Enum.Parse<DeletionAuditResolution>(review.Resolution),
                         review.ReviewedUtc)
+                    : null,
+                SeerrClear = clears.TryGetValue(entity.Id, out var clear)
+                    ? DeletionFollowUpCodes.ToSummary(clear)
                     : null,
             })
             .ToList();

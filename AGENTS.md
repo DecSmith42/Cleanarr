@@ -23,8 +23,8 @@ the ranking, including one in progress (design 06 PR 6c). The season preview off
 (design 06 PR 6a) that runs one single-season attempt per season, in rank order, and stops at the first that may need
 review. A TV policy setting, off by default, lets seasons of continuing or recently aired series be candidates (design
 06 PR 6b). Movies and whole series can be scored by the Seerr requester watch signal (design 09 PR 2), a rule off by
-default. Per-episode deletion, Sonarr import-list protection, clearing Seerr records after a deletion, a season
-requester rule, and automated cleanup of seasons or in volume mode are not implemented. Automated cleanup (design 08)
+default. Per-episode deletion, Sonarr import-list protection, clearing Seerr records after a deletion (its foundation,
+design 09 PR 3, exists but nothing turns it on), a season requester rule, and automated cleanup of seasons or in volume mode are not implemented. Automated cleanup (design 08)
 runs on schedule within each library's versioned automation policy: Off, DryRun (records what automation would delete
 within its limits and sends nothing) or Execute, which deletes recommended movies and whole series through the same
 revalidators and `DeletionAuditor` as a confirmed deletion, and only while the pinned configuration master switch
@@ -44,7 +44,7 @@ items allocated to volumes at ranking time, per-volume-group previews on the ran
 - `src/Cleanarr.Application/` - ranking orchestration, data gathering, correlation, scheduling, and storage workflows
 - `src/Cleanarr.Persistence/` - EF Core SQLite context, repositories, entities, and migrations
 - `src/Cleanarr.Radarr/` - Radarr API client
-- `src/Cleanarr.Seerr/` - Seerr API client (optional integration, read only)
+- `src/Cleanarr.Seerr/` - Seerr API client (optional integration; reads, plus one record DELETE that nothing calls yet)
 - `src/Cleanarr.Sonarr/` - Sonarr API client
 - `src/Cleanarr.Plex/` - Plex API client
 - `src/Cleanarr.Tautulli/` - Tautulli API client
@@ -64,7 +64,8 @@ items allocated to volumes at ranking time, per-volume-group previews on the ran
 - `global.json` - .NET SDK selection
 - `GitVersion.yml` - version and branch conventions
 
-`Cleanarr.Seerr` is a read-only client for Seerr's status, request history and user list. It is optional. Request protection is
+`Cleanarr.Seerr` is a client for Seerr's status, request history and user list, with one write,
+`DeleteMediaRecordAsync` (design 09 PR 3), which no delete path calls yet. It is optional. Request protection is
 implemented: each library's versioned policy carries a flag (off by default) and a window (90 days by default), both
 editable on the settings page, and ranking and deletion revalidation read Seerr through
 `ISeerrRequestHistoryProvider`. The ranking details show each item's request date, count and requester through the
@@ -73,7 +74,8 @@ look requesters up in `ISeerrRequesterDirectory` for the snapshot run only, and 
 configured or that run read or tried to read it. The requester watch signal (design 09 PR 2) is implemented as one
 scoring rule per library, off by default (see "Scoring, eligibility, and protection rules"); it reads the Seerr user
 list and Tautulli's user list through `IRequesterAccountSource`. Clearing Seerr records after a deletion is not
-implemented.
+implemented yet: the client write, the audited follow-up step, its table and the policy flag exist (design 09 PR 3),
+but no management service passes the step and both settings services refuse the flag, until design 09 PR 4.
 
 ## Implemented application surfaces
 
@@ -109,7 +111,8 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
 - `Cleanarr.Persistence` stores immutable policy versions, ranking runs, source failures, snapshots, score contributions,
   eligibility/protection findings, source timestamps, identity mappings, and the append-only deletion audit trail in
   SQLite, with a season attempt's steps in `DeletionAuditSteps` (file IDs, sizes and an episode count; never a path,
-  title or episode ID). Snapshots may hold a Seerr request count, the latest request date, and the latest requester's opaque Seerr
+  title or episode ID) and a deletion's Seerr clear in `DeletionAuditFollowUps` (integer codes, Seerr's media ID, the
+  policy version and instants only). Snapshots may hold a Seerr request count, the latest request date, and the latest requester's opaque Seerr
   user ID (owner decision). They never hold a requester name or email, and `EntitySafetyTests` allows exactly that one
   ID property on each snapshot entity and refuses any entity property named like a Plex account or Tautulli user ID.
   While a library's requester rule is on, its snapshots also store that rule's contribution like every other (owner
@@ -404,6 +407,27 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   says the DELETE was sent, and nothing clears that. `Cleanarr.Application` has no default implementation, so a host
   without one fails at dependency resolution. Accepted residual risk: a session that ends while the pending write waits
   for SQLite does not stop that one DELETE, which the admin confirmed while signed in; the next bulk item is refused.
+- The Seerr clear (design 09 section 9, foundation only in PR 3) is an audited follow-up step owned by
+  `DeletionAuditor`. A movie or whole-series attempt may carry a `SeerrClearFollowUp` (`ExecuteAsync` overload, or
+  `ExecuteAutomatedAsync`'s optional parameter; `ExecuteStepsAsync` has no slot, so a season never clears). It runs
+  only when the attempt's `Deleted` write succeeded (`TryCompleteAsync` reports it), Seerr is configured, and the
+  policy revalidation loaded has `ClearSeerrRecordAfterDeletion` on: the revalidators copy the flag, the run start
+  (`RankingStartedUtc`) and, for a series, the identity catalog (`SeriesCatalog`) onto `DeletionAuditContext`. Inside
+  the target lock: a Planned row (`AddFollowUpAsync`), read-only resolution (`SeerrClearResolver`: `auth/me` must show
+  `ADMIN` or `MANAGE_REQUESTS`, then the full request history, matched through `MediaRequestIndex.RequestsForMovie`
+  or `RequestsForSeries`, every state counted; skips are NothingToClear, Ambiguous, RequestedSinceRanking at or after
+  the earlier of the run start and the attempt minus 10 minutes, and Shared4k), Planned to Sent with the media ID, one
+  DELETE with no token, then Sent to its result (section 9.4). Resolution gets the pre-gate token (the caller's, or the
+  lease's stop token). A failed write stops where it is: Planned means not sent, Sent means unknown. The step never
+  throws, logs only the audit ID and exception type names, and never changes the entry's outcome,
+  `DeleteRequestSent`, the X4 unresolved set, `HasDeletedIdentityAsync`, D17, or what `ExecuteAutomatedAsync`
+  returns, so a skipped, failed or unknown clear never stops, latches or counts against an automation run. There is no
+  retry. Rows live in `DeletionAuditFollowUps` (primary key audit ID and kind, so one Seerr DELETE per attempt), with
+  integer codes fixed by `DeletionFollowUpCodes` (none 0; an unreadable state, or a Skipped row with an unreadable
+  reason, reads as Unknown) and Seerr's media ID: never a title, requester, request ID, URL or exception text. Each
+  transition is one conditional write (`MarkFollowUpSentAsync`, `CompleteFollowUpAsync`, whose legal pairs
+  `SeerrClearResult.IsValidFrom` states). `DeletionAuditEntry.SeerrClear` is the read model for `/deletions`, which
+  does not show it yet. `SeerrClearFollowUp.For(ISeerrClient)` is the production step; in PR 3 nothing calls it.
 - While a library's request rule is on, its revalidator reads Seerr request history live for the request window
   (`since = now - window`), never carried forward from the snapshot, and before the final Radarr or Sonarr read, so a
   request made after the ranking refuses the deletion. Any Seerr failure, including an unconfigured Seerr, refuses it.
@@ -414,7 +438,8 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   rather than a copy.
 - `DeletionTargetLocks` is the only deletion lock: a singleton keyed by library and Radarr movie or Sonarr series ID. A
   season attempt shares its series' key, so it and a whole-series attempt of that series contend.
-  `DeletionAuditor` takes it before revalidation and holds it until the attempt's final audit write, for every trigger,
+  `DeletionAuditor` takes it before revalidation and holds it until the attempt's final audit write (and, after a
+  recorded movie or series deletion, until its Seerr clear step ends), for every trigger,
   so attempts on one target run one at a time and the later one revalidates against what the earlier one left.
   Attempts on different targets never wait for each other. A wait over 30 seconds throws
   `DeletionTargetBusyException`, a `DeletionRefusedException`, audited as Refused with `DeleteRequestSent=false` and
@@ -422,7 +447,8 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   must check for it first. An uncontended lock is taken without checking the caller's token; a contended one queues.
 - `ILiveDeletionAttempts` holds the audit IDs of attempts still running in this process. The auditor registers an
   attempt inside the lock just before the pending write (or a season attempt's write-ahead, for all of its steps) and
-  removes it after the final audit write, so a pending entry
+  removes it after the final audit write (after the Seerr clear step, when one runs; the entry is already Deleted
+  then), so a pending entry
   that is not live belongs to an attempt that ended without recording its outcome. Only `DeletionReviewService` reads
   it.
 - Unresolved attempts (design 08 X4): a Pending entry not held by a live attempt (whatever its age, with no threshold),
@@ -766,10 +792,13 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   (`UseSocketsHttpHandler`), because a followed redirect sends the credential (a header, or Tautulli's and TMDb's
   query-string key) to whatever address it names, and a 303 turns a DELETE into a GET that can answer 200. A 3xx is a
   failure: a read fails with an `HttpRequestException` carrying the status, never an empty or valid result, and the
-  Radarr movie DELETE and every Sonarr write (`DeleteSeriesAsync`, `DeleteEpisodeFileAsync`,
-  `SetEpisodesMonitoredAsync`) throw `InvalidDataException`, because the outcome is unknown: never success,
-  `NotFound` or a plain error status. `DeletionAuditor` records that as Failed with `InvalidResponse` and
-  `DeleteRequestSent=true` (a season step as Unknown), so it needs review. The writes also keep a final-request check,
+  Radarr movie DELETE, every Sonarr write (`DeleteSeriesAsync`, `DeleteEpisodeFileAsync`,
+  `SetEpisodesMonitoredAsync`) and the Seerr record DELETE (`DeleteMediaRecordAsync`) throw `InvalidDataException`,
+  because the outcome is unknown: never success, `NotFound` or a plain error status. For a Radarr or Sonarr write,
+  `DeletionAuditor` records that as Failed with `InvalidResponse` and `DeleteRequestSent=true` (a season step as
+  Unknown), so it needs review. For the Seerr DELETE it records only the follow-up row, as `Unknown` with
+  `InvalidResponse` (`SeerrClearResolver.CategorizeSendFailure`): the audit entry stays Deleted and the row never
+  enters the X4 unresolved set. The writes also keep a final-request check,
   in case a handler that follows redirects is ever wired in. No message names the address or the `Location` header.
   `RedirectTests` runs every client through its real registration against a loopback server that redirects.
 - Do not log API keys, access tokens, authorization headers, request URIs containing secrets, or sensitive activity data.
@@ -843,6 +872,16 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
     `SeerrMessages.CannotReadUserPlexAccounts`, which the gatherers recognise to choose their fixed failure text.
   - The requester's Seerr user ID is user activity data, and so is a Seerr user's Plex account ID. Never put either, a
     display name, or a title in a log, telemetry, or exception message.
+  - `DeleteMediaRecordAsync` is the client's only write: exactly one `DELETE api/v1/media/{id}`, never with a path
+    suffix (Seerr's `media/{id}/file` route deletes the media in Radarr or Sonarr and must never be called), and never
+    retried, not even after a 429. 204 is `SeerrMediaRecordDeleteResult.Deleted` and any other 2xx `UnexpectedSuccess`;
+    an error status keeps `HttpRequestException.StatusCode`; a transport failure or timeout has none, and a timeout
+    carries an inner `TimeoutException` (reads now do too); a 3xx or an answer to another request is an
+    `InvalidDataException`. `SeerrServerStatus.CanManageRequests` reports `ADMIN` or `MANAGE_REQUESTS`. Requests carry
+    the media record's ID and 4K status (`MediaId`, `MediaStatus4k`, null when missing or unknown), read leniently.
+    `FakeSeerrClient` records media DELETEs (`MediaDeletes`) and injects faults (`SetMediaDeleteFault`: 500, 403 or a
+    timeout). `SeerrWriteReachabilityTests` fails if anything in `src` but `Cleanarr.Seerr`, the E2E fake and
+    `SeerrClearFollowUp.cs` names the write, or if any source contains `media/{0}/file` or `/file"`.
 - Account explicitly for pagination, partial responses, cancellation, and rate limits. Retry only idempotent operations.
 
 ## Scoring, eligibility, and protection rules

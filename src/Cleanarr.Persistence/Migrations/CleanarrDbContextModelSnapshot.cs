@@ -15,7 +15,7 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261206052821_AddRequesterWatchSignal";
+    public override string LastMigrationId => "20261206090415_AddSeerrClearFollowUps";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -360,6 +360,43 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("Outcome", "DeleteRequestSent", "MediaKind");
 
                 b.ToTable("DeletionAudits");
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditFollowUpEntity", b =>
+            {
+                b.Property<Guid>("AuditEntryId")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("Kind")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTimeOffset?>("CompletedUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("FailureCategory")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTimeOffset>("PlannedUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("PolicyVersion")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("Reason")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("SeerrMediaId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTimeOffset?>("SentUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("State")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("AuditEntryId", "Kind");
+
+                b.ToTable("DeletionAuditFollowUps");
             });
 
         modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditReasonEntity", b =>
@@ -878,6 +915,9 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER");
 
+                b.Property<bool>("ClearSeerrRecordAfterDeletion")
+                    .HasColumnType("INTEGER");
+
                 b.Property<DateTimeOffset>("CreatedUtc")
                     .HasColumnType("TEXT");
 
@@ -1194,6 +1234,9 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
             {
                 b.Property<int>("Version")
                     .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("ClearSeerrRecordAfterDeletion")
                     .HasColumnType("INTEGER");
 
                 b.Property<DateTimeOffset>("CreatedUtc")
@@ -1963,6 +2006,16 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Cleanarr.Persistence.Entities.DeletionAuditEntity", null)
                     .WithMany("Contributions")
                     .HasForeignKey("AuditId")
+                    .HasPrincipalKey("Id")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Cleanarr.Persistence.Entities.DeletionAuditFollowUpEntity", b =>
+            {
+                b.HasOne("Cleanarr.Persistence.Entities.DeletionAuditEntity", null)
+                    .WithMany()
+                    .HasForeignKey("AuditEntryId")
                     .HasPrincipalKey("Id")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();

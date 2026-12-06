@@ -30,7 +30,7 @@ public sealed class RedirectTests
     {
         var data = new TheoryData<string, HttpStatusCode>();
 
-        foreach (var delete in new[] { "radarr-movie", "sonarr-series", "sonarr-episode-file" })
+        foreach (var delete in new[] { "radarr-movie", "sonarr-series", "sonarr-episode-file", "seerr-media" })
         foreach (var status in RedirectStatuses)
             data.Add(delete, status);
 
@@ -67,17 +67,18 @@ public sealed class RedirectTests
     {
         await using var server = new LoopbackRedirectServer(status);
 
-        await using var provider = Register(delete.StartsWith("radarr", StringComparison.Ordinal)
-                ? "radarr"
-                : "sonarr",
-            server.BaseUri);
+        await using var provider = Register(delete.Split('-')[0], server.BaseUri);
 
         // Never success, never NotFound, and never a plain error status: the outcome is unknown.
         var exception = await Assert.ThrowsAsync<InvalidDataException>(() => Delete(delete, provider));
 
         AssertNothingLeaked(exception, server);
         var request = Assert.Single(server.RequestLines);
-        Assert.StartsWith("DELETE /base/api/v3/", request, StringComparison.Ordinal);
+        Assert.StartsWith(delete.StartsWith("seerr", StringComparison.Ordinal)
+                ? "DELETE /base/api/v1/media/"
+                : "DELETE /base/api/v3/",
+            request,
+            StringComparison.Ordinal);
     }
 
     private static void AssertNothingLeaked(Exception exception, LoopbackRedirectServer server)
@@ -124,6 +125,8 @@ public sealed class RedirectTests
                 .DeleteSeriesAsync(7),
             "sonarr-episode-file" => provider.GetRequiredService<ISonarrClient>()
                 .DeleteEpisodeFileAsync(7001),
+            "seerr-media" => provider.GetRequiredService<ISeerrClient>()
+                .DeleteMediaRecordAsync(17),
             _ => throw new ArgumentOutOfRangeException(nameof(delete), delete, null),
         };
 

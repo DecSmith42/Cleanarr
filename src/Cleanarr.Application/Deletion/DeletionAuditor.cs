@@ -30,6 +30,14 @@ namespace Cleanarr.Application.Deletion;
 ///         same core: the same lock, session gate, live registration and stopped-attempt audit, with a write-ahead
 ///         that records every step as Planned and a conditional write before and after each step.
 ///     </para>
+///     <para>
+///         A movie or whole-series attempt may carry a <see cref="SeerrClearFollowUp" /> (design 09 section 9). Once its
+///         <c>Deleted</c> outcome is written, and only then, still inside the target lock, the auditor clears the item's
+///         Seerr media record as an audited follow-up step: a Planned row, read-only resolution, Planned to Sent, one
+///         DELETE with no cancellation token, then Sent to its result. The step never throws and never changes the
+///         attempt's outcome, <c>DeleteRequestSent</c>, the unresolved set, anti-churn, or what the automated path
+///         returns. A season attempt has no slot for it.
+///     </para>
 /// </summary>
 public sealed class DeletionAuditor
 {
@@ -69,10 +77,29 @@ public sealed class DeletionAuditor
     /// </param>
     /// <param name="deleteAsync">Sends the DELETE request to Radarr or Sonarr.</param>
     /// <param name="cancellationToken">The caller's cancellation token, used to recognize cancelled attempts.</param>
+    public Task ExecuteAsync(
+        DeletionAuditContext audit,
+        Func<Task> revalidateAsync,
+        Func<Task> deleteAsync,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(audit, revalidateAsync, deleteAsync, null, cancellationToken);
+
+    /// <param name="audit">The attempt's audit facts, which <paramref name="revalidateAsync" /> may fill in.</param>
+    /// <param name="revalidateAsync">
+    ///     Execution-time revalidation, as for the overload without a clear. It also records whether the loaded policy
+    ///     asks for the Seerr clear (<see cref="DeletionAuditContext.ClearSeerrRecordAfterDeletion" />).
+    /// </param>
+    /// <param name="deleteAsync">Sends the DELETE request to Radarr or Sonarr.</param>
+    /// <param name="seerrClear">
+    ///     The Seerr clear to run after a recorded deletion, or null for none. Its resolution gets
+    ///     <paramref name="cancellationToken" />; its send and its audit writes get none.
+    /// </param>
+    /// <param name="cancellationToken">The caller's cancellation token, used to recognize cancelled attempts.</param>
     public async Task ExecuteAsync(
         DeletionAuditContext audit,
         Func<Task> revalidateAsync,
         Func<Task> deleteAsync,
+        SeerrClearFollowUp? seerrClear,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(audit);
@@ -105,14 +132,16 @@ public sealed class DeletionAuditor
                     deleteAsync,
                     cancellationToken,
                     cancellationToken,
-                    null)
+                    null,
+                    seerrClear)
                 .ConfigureAwait(false);
         }
     }
 
     /// <summary>
-    ///     Runs one automated attempt (design 08 section 7.2) on the same core as <see cref="ExecuteAsync" />: the same
-    ///     target lock, revalidation, live registration and audit entries, with <paramref name="lease" /> in the slot
+    ///     Runs one automated attempt (design 08 section 7.2) on the same core as
+    ///     <see cref="ExecuteAsync(DeletionAuditContext, Func{Task}, Func{Task}, SeerrClearFollowUp, CancellationToken)" />:
+    ///     the same target lock, revalidation, live registration and audit entries, with <paramref name="lease" /> in the slot
     ///     where the manual path asks the session gate. It never calls <see cref="IDeletionSessionGate" />.
     ///     <para>
     ///         The lease's stop token bounds the lock wait, revalidation and the gate slot only. Once the gate passes,
@@ -128,11 +157,17 @@ public sealed class DeletionAuditor
     /// <param name="lease">The run's lease; its gate check runs after revalidation and before the pending entry.</param>
     /// <param name="revalidateAsync">The shared revalidator, given the lease's stop token.</param>
     /// <param name="deleteAsync">Sends the DELETE with no cancellation token.</param>
+    /// <param name="seerrClear">
+    ///     The Seerr clear to run after a recorded deletion, on the same terms as the manual path (design 09 D15), or null
+    ///     for none. Its resolution gets the lease's stop token; its send and audit writes get none. Whatever it does, the
+    ///     returned result is the one a deletion without it returns, so it never stops, latches or counts against the run.
+    /// </param>
     internal async Task<AutomatedAttemptResult> ExecuteAutomatedAsync(
         DeletionAuditContext audit,
         AutomationRunLease lease,
         Func<CancellationToken, Task> revalidateAsync,
-        Func<Task> deleteAsync)
+        Func<Task> deleteAsync,
+        SeerrClearFollowUp? seerrClear = null)
     {
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(lease);
@@ -169,7 +204,8 @@ public sealed class DeletionAuditor
                         deleteAsync,
                         stopToken,
                         CancellationToken.None,
-                        progress)
+                        progress,
+                        seerrClear)
                     .ConfigureAwait(false);
             }
 
@@ -197,7 +233,7 @@ public sealed class DeletionAuditor
     /// <param name="audit">The attempt's audit facts. The media kind must be <see cref="DeletionMediaKind.Season" />.</param>
     /// <param name="revalidateAsync">
     ///     Execution-time revalidation. It returns the plan only when the attempt may proceed, and otherwise throws, as
-    ///     for <see cref="ExecuteAsync" />. Nothing is sent when it throws.
+    ///     for <c>ExecuteAsync</c>. Nothing is sent when it throws.
     /// </param>
     /// <param name="recheckStepAsync">
     ///     The cheap recheck before each file step. It throws <see cref="DeletionRefusedException" /> when a condition
@@ -214,7 +250,7 @@ public sealed class DeletionAuditor
     /// </param>
     /// <returns>
     ///     What the attempt did once its write-ahead was saved. Stops before that are thrown, as for
-    ///     <see cref="ExecuteAsync" />: refused, identity changed, failed revalidation, and an unavailable audit.
+    ///     <c>ExecuteAsync</c>: refused, identity changed, failed revalidation, and an unavailable audit.
     /// </returns>
     public async Task<DeletionStepsResult> ExecuteStepsAsync(
         DeletionAuditContext audit,
@@ -724,7 +760,8 @@ public sealed class DeletionAuditor
         Func<Task> deleteAsync,
         CancellationToken cancellationToken,
         CancellationToken afterGateToken,
-        AttemptProgress? progress)
+        AttemptProgress? progress,
+        SeerrClearFollowUp? seerrClear)
     {
         try
         {
@@ -807,9 +844,167 @@ public sealed class DeletionAuditor
             throw;
         }
 
-        await TryCompleteAsync(id, DeletionAuditOutcome.Deleted, null)
+        var deletedRecorded = await TryCompleteAsync(id, DeletionAuditOutcome.Deleted, null)
             .ConfigureAwait(false);
+
+        // Only after the Deleted outcome is on record (design 09 section 9.1): a failed write leaves the entry Pending,
+        // and a Pending entry never clears, now or later.
+        if (deletedRecorded &&
+            seerrClear is { SeerrConfigured: true } clear &&
+            audit is { MediaKind: DeletionMediaKind.Movie or DeletionMediaKind.Series, ClearSeerrRecordAfterDeletion: true } &&
+            audit.RevalidationPolicyVersion is { } policyVersion)
+            await RunSeerrClearAsync(audit, id, attemptedUtc, policyVersion, clear, cancellationToken)
+                .ConfigureAwait(false);
     }
+
+    /// <summary>
+    ///     The Seerr clear follow-up step (design 09 section 9.2), inside the target lock. Each write is one conditional
+    ///     transition with no cancellation token; resolution gets <paramref name="cancellationToken" /> (the caller's, or
+    ///     the lease's stop token), and the send gets none. A failed write stops the step where it is: Planned means not
+    ///     sent, Sent means unknown. It never throws, logs only the audit ID and exception type names, and writes nothing
+    ///     to the audit entry itself.
+    /// </summary>
+    private async Task RunSeerrClearAsync(
+        DeletionAuditContext audit,
+        Guid id,
+        DateTimeOffset attemptedUtc,
+        int policyVersion,
+        SeerrClearFollowUp clear,
+        CancellationToken cancellationToken)
+    {
+        const DeletionFollowUpKind kind = DeletionFollowUpKind.ClearSeerrMediaRecord;
+
+        try
+        {
+            try
+            {
+                await _store
+                    .AddFollowUpAsync(new(id, kind, policyVersion, _clock.UtcNow), CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                LogSeerrClearWriteFailure(id, exception);
+
+                return;
+            }
+
+            var resolution = await ResolveSeerrClearAsync(audit, id, attemptedUtc, clear, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (resolution.MediaId is not { } mediaId)
+            {
+                await TryCompleteSeerrClearAsync(id,
+                        SeerrClearState.Planned,
+                        resolution.Result ?? SeerrClearResult.Failed(SeerrClearFailureCategory.Unexpected))
+                    .ConfigureAwait(false);
+
+                return;
+            }
+
+            try
+            {
+                await _store
+                    .MarkFollowUpSentAsync(id, kind, mediaId, _clock.UtcNow, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                // The row stays Planned, which records that nothing was sent.
+                LogSeerrClearWriteFailure(id, exception);
+
+                return;
+            }
+
+            SeerrClearResult result;
+
+            try
+            {
+                result = SeerrClearResolver.CategorizeSendResult(await clear
+                    .SendAsync(mediaId)
+                    .ConfigureAwait(false));
+            }
+            catch (Exception exception)
+            {
+                result = SeerrClearResolver.CategorizeSendFailure(exception);
+            }
+
+            // The row stays Sent if this write fails, which records the result as unknown.
+            await TryCompleteSeerrClearAsync(id, SeerrClearState.Sent, result)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            // Nothing a clear does may reach the caller: the deletion it follows is already recorded.
+            _logger.LogError("The Seerr clear after deletion attempt {AuditId} stopped ({ExceptionType}).",
+                id,
+                exception.GetType()
+                    .Name);
+        }
+    }
+
+    private async Task<SeerrClearResolution> ResolveSeerrClearAsync(
+        DeletionAuditContext audit,
+        Guid id,
+        DateTimeOffset attemptedUtc,
+        SeerrClearFollowUp clear,
+        CancellationToken cancellationToken)
+    {
+        var request = new SeerrClearRequest(audit.MediaKind,
+            audit.ManagerId,
+            audit.TmdbId,
+            audit.SeriesCatalog,
+            audit.RankingStartedUtc,
+            attemptedUtc);
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            return await clear
+                       .ResolveAsync(request, cancellationToken)
+                       .ConfigureAwait(false) ??
+                   SeerrClearResolution.Fail(SeerrClearFailureCategory.Unexpected);
+        }
+        catch (Exception exception)
+        {
+            var category = SeerrClearResolver.CategorizeRead(exception, cancellationToken);
+
+            _logger.LogWarning("The Seerr clear after deletion attempt {AuditId} could not be resolved " +
+                               "({ExceptionType}); nothing was sent.",
+                id,
+                exception.GetType()
+                    .Name);
+
+            return SeerrClearResolution.Fail(category);
+        }
+    }
+
+    private async Task TryCompleteSeerrClearAsync(Guid id, SeerrClearState expectedState, SeerrClearResult result)
+    {
+        try
+        {
+            await _store
+                .CompleteFollowUpAsync(id,
+                    DeletionFollowUpKind.ClearSeerrMediaRecord,
+                    expectedState,
+                    result,
+                    _clock.UtcNow,
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            LogSeerrClearWriteFailure(id, exception);
+        }
+    }
+
+    private void LogSeerrClearWriteFailure(Guid id, Exception exception) =>
+        _logger.LogError("The Seerr clear after deletion attempt {AuditId} could not be recorded ({ExceptionType}); " +
+                         "the step stops.",
+            id,
+            exception.GetType()
+                .Name);
 
     /// <summary>How far one automated attempt got, so its result never has to be inferred from an exception type.</summary>
     private sealed class AttemptProgress
@@ -883,13 +1078,16 @@ public sealed class DeletionAuditor
         }
     }
 
-    private async Task TryCompleteAsync(Guid id, DeletionAuditOutcome outcome, DeletionFailureCategory? category)
+    /// <summary>Records a single-request outcome; returns whether the write succeeded.</summary>
+    private async Task<bool> TryCompleteAsync(Guid id, DeletionAuditOutcome outcome, DeletionFailureCategory? category)
     {
         try
         {
             await _store
                 .CompleteAsync(id, outcome, category, _clock.UtcNow, CancellationToken.None)
                 .ConfigureAwait(false);
+
+            return true;
         }
         catch (Exception exception)
         {
@@ -900,6 +1098,8 @@ public sealed class DeletionAuditor
                 outcome,
                 exception.GetType()
                     .Name);
+
+            return false;
         }
     }
 }

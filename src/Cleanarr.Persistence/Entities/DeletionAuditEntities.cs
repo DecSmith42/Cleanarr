@@ -120,3 +120,33 @@ public sealed class DeletionAuditContributionEntity
 
     public double WeightedValue { get; set; }
 }
+
+/// <summary>
+///     One follow-up step after a Deleted movie or series entry (design 09 section 9.3): today only the Seerr clear. Its
+///     kind, state, reason and failure category are stored codes fixed by <c>DeletionFollowUpCodes</c>, none of them 0.
+///     It holds Seerr's internal media ID and the policy version only: never a title, requester, request ID, URL or
+///     exception text. A row only moves forward, by conditional update, and never changes its audit entry.
+/// </summary>
+public sealed class DeletionAuditFollowUpEntity
+{
+    public Guid AuditEntryId { get; set; }
+
+    public int Kind { get; set; }
+
+    public int State { get; set; }
+
+    public int? Reason { get; set; }
+
+    public int? FailureCategory { get; set; }
+
+    /// <summary>Set when the row reaches Sent.</summary>
+    public int? SeerrMediaId { get; set; }
+
+    public int PolicyVersion { get; set; }
+
+    public DateTimeOffset PlannedUtc { get; set; }
+
+    public DateTimeOffset? SentUtc { get; set; }
+
+    public DateTimeOffset? CompletedUtc { get; set; }
+}

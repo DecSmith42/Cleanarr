@@ -132,5 +132,22 @@ internal static class DeletionAuditEntityConfigurations
         step
             .Property(s => s.FailureCategory)
             .HasMaxLength(30);
+
+        // Design 09 section 9.3: one row per audit entry and kind, so one attempt sends at most one Seerr DELETE.
+        var followUp = model.Entity<DeletionAuditFollowUpEntity>();
+        followUp.ToTable("DeletionAuditFollowUps");
+
+        followUp.HasKey(f => new
+        {
+            f.AuditEntryId,
+            f.Kind,
+        });
+
+        followUp
+            .HasOne<DeletionAuditEntity>()
+            .WithMany()
+            .HasForeignKey(f => f.AuditEntryId)
+            .HasPrincipalKey(a => a.Id)
+            .OnDelete(DeleteBehavior.Cascade);
     }
 }

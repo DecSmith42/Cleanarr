@@ -183,16 +183,7 @@ public sealed class MediaRequestIndex
                     inWindowWithoutTvdb = true;
             }
 
-            var a = byTmdb.GetValueOrDefault(request.TmdbId) ?? [];
-
-            var b = request.TvdbId is > 0
-                ? byTvdb.GetValueOrDefault(request.TvdbId.Value) ?? []
-                : [];
-
-            var named = a
-                .Concat(b)
-                .DistinctBy(s => s.SonarrId)
-                .ToList();
+            var (named, owner) = ClassifyTvRequest(request, byTmdb, byTvdb);
 
             if (named.Count == 0)
             {
@@ -204,16 +195,7 @@ public sealed class MediaRequestIndex
                 continue;
             }
 
-            var series = named[0];
-
-            var conflict = named.Count > 1 ||
-                           (a.Count == 0 && series.TmdbId is > 0 && series.TmdbId != request.TmdbId) ||
-                           (b.Count == 0 &&
-                            request.TvdbId is > 0 &&
-                            series.TvdbId is > 0 &&
-                            series.TvdbId != request.TvdbId);
-
-            if (conflict)
+            if (owner is null)
             {
                 anyConflicts.UnionWith(named.Select(s => s.SonarrId));
 
@@ -223,8 +205,8 @@ public sealed class MediaRequestIndex
                 continue;
             }
 
-            if (!groups.TryGetValue(series.SonarrId, out var group))
-                groups[series.SonarrId] = group = new();
+            if (!groups.TryGetValue(owner.SonarrId, out var group))
+                groups[owner.SonarrId] = group = new();
 
             group.Add(request);
         }
@@ -257,6 +239,112 @@ public sealed class MediaRequestIndex
         }
 
         return result;
+    }
+
+    /// <summary>
+    ///     Every request in <paramref name="requests" /> for the movie with TMDb movie ID <paramref name="tmdbMovieId" />,
+    ///     whatever its state: no <see cref="RequestCountingOptions" /> apply. Clearing a Seerr record after a deletion
+    ///     (design 09 section 9.2) reads it, because Seerr's delete removes every request on the record, declined ones
+    ///     included.
+    /// </summary>
+    public static IReadOnlyList<SeerrMediaRequest> RequestsForMovie(
+        IEnumerable<SeerrMediaRequest> requests,
+        int tmdbMovieId)
+    {
+        ArgumentNullException.ThrowIfNull(requests);
+
+        return requests
+            .Where(request => request.Kind == SeerrMediaKind.Movie && request.TmdbId == tmdbMovieId)
+            .ToArray();
+    }
+
+    /// <summary>
+    ///     Every request in <paramref name="requests" /> that belongs to <paramref name="series" /> under the same rules as
+    ///     <see cref="MatchSeries" />, judged against <paramref name="catalog" />, whatever its state or age: no
+    ///     <see cref="RequestCountingOptions" /> and no window apply. <c>Ambiguous</c> is true when a request of any age
+    ///     conflicts for the series or could belong to it without being matched, exactly when <see cref="MatchSeries" />
+    ///     would set <see cref="TvRequestMatch.RequestersUnverifiable" />. Clearing a Seerr record after a deletion
+    ///     (design 09 section 9.2) reads it and sends nothing when it is ambiguous.
+    /// </summary>
+    /// <param name="requests">One complete Seerr history read.</param>
+    /// <param name="series">The series, as it is in <paramref name="catalog" />.</param>
+    /// <param name="catalog">Every series identity known when the series was revalidated; it must contain the series.</param>
+    public static (IReadOnlyList<SeerrMediaRequest> Requests, bool Ambiguous) RequestsForSeries(
+        IEnumerable<SeerrMediaRequest> requests,
+        SeriesIdentity series,
+        IReadOnlyList<SeriesIdentity> catalog)
+    {
+        ArgumentNullException.ThrowIfNull(requests);
+        ArgumentNullException.ThrowIfNull(series);
+        ArgumentNullException.ThrowIfNull(catalog);
+
+        if (!catalog.Any(other => other.SonarrId == series.SonarrId))
+            throw new ArgumentException("The catalog must contain the series being matched.", nameof(catalog));
+
+        var byTmdb = Lookup(catalog, s => s.TmdbId);
+        var byTvdb = Lookup(catalog, s => s.TvdbId);
+        var matched = new List<SeerrMediaRequest>();
+        var conflict = false;
+        var anyWithoutTvdb = false;
+        var anyUnmatched = false;
+
+        foreach (var request in requests.Where(request => request.Kind == SeerrMediaKind.Tv))
+        {
+            if (request.TvdbId is not > 0)
+                anyWithoutTvdb = true;
+
+            var (named, owner) = ClassifyTvRequest(request, byTmdb, byTvdb);
+
+            if (named.Count == 0)
+                anyUnmatched = true;
+            else if (owner is null)
+                conflict |= named.Any(other => other.SonarrId == series.SonarrId);
+            else if (owner.SonarrId == series.SonarrId)
+                matched.Add(request);
+        }
+
+        var unverifiable = series.TmdbId is not > 0 &&
+                           (anyWithoutTvdb || (series.TvdbId is not > 0 && anyUnmatched));
+
+        return (matched.ToArray(), conflict || unverifiable);
+    }
+
+    /// <summary>
+    ///     The one statement of the TV request rule. A is the set of series with the request's TMDb TV ID and B the set with
+    ///     its TVDb ID. <c>Named</c> is A ∪ B. <c>Owner</c> is the one series the request belongs to, or null when it names
+    ///     none or conflicts: more than one series, or one series whose other known ID differs from the request's.
+    /// </summary>
+    private static (IReadOnlyList<SeriesIdentity> Named, SeriesIdentity? Owner) ClassifyTvRequest(
+        SeerrMediaRequest request,
+        Dictionary<int, List<SeriesIdentity>> byTmdb,
+        Dictionary<int, List<SeriesIdentity>> byTvdb)
+    {
+        var a = byTmdb.GetValueOrDefault(request.TmdbId) ?? [];
+
+        var b = request.TvdbId is > 0
+            ? byTvdb.GetValueOrDefault(request.TvdbId.Value) ?? []
+            : [];
+
+        var named = a
+            .Concat(b)
+            .DistinctBy(s => s.SonarrId)
+            .ToList();
+
+        if (named.Count == 0)
+            return (named, null);
+
+        var series = named[0];
+
+        var conflict = named.Count > 1 ||
+                       (a.Count == 0 && series.TmdbId is > 0 && series.TmdbId != request.TmdbId) ||
+                       (b.Count == 0 &&
+                        request.TvdbId is > 0 &&
+                        series.TvdbId is > 0 &&
+                        series.TvdbId != request.TvdbId);
+
+        return (named, conflict
+            ? null
+            : series);
     }
 
     private static Dictionary<int, List<SeriesIdentity>> Lookup(

@@ -1,3 +1,5 @@
+using Cleanarr.Domain.Television;
+
 namespace Cleanarr.Application.Deletion;
 
 /// <summary>
@@ -63,6 +65,25 @@ public sealed class DeletionAuditContext
     public DeletionAuditRanking? Ranking { get; set; }
 
     public int? RevalidationPolicyVersion { get; set; }
+
+    /// <summary>
+    ///     Whether the policy version revalidation loaded (<see cref="RevalidationPolicyVersion" />) asks for the Seerr
+    ///     record to be cleared after a deletion (design 09 section 9.1). Set by revalidation from the same policy object;
+    ///     not part of the audit entry.
+    /// </summary>
+    public bool ClearSeerrRecordAfterDeletion { get; set; }
+
+    /// <summary>
+    ///     When the ranking run the target was revalidated against started, as revalidation read it: the input of the
+    ///     Seerr clear's cut-off (design 09 section 9.2). Not part of the audit entry.
+    /// </summary>
+    public DateTimeOffset? RankingStartedUtc { get; set; }
+
+    /// <summary>
+    ///     For a series, every series identity revalidation saw, the target under its metadata-resolved identity, so the
+    ///     Seerr clear judges TV request conflicts as request protection does. Not part of the audit entry.
+    /// </summary>
+    public IReadOnlyList<SeriesIdentity>? SeriesCatalog { get; set; }
 
     /// <summary>The Sonarr season number, for a season attempt.</summary>
     public int? SeasonNumber { get; set; }

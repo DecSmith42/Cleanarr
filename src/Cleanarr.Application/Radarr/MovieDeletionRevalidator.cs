@@ -45,6 +45,9 @@ internal sealed class MovieDeletionRevalidator(
         {
             audit.Title = snapshot.MovieTitle;
             audit.Ranking = ToAuditRanking(snapshot);
+
+            // Every snapshot of a movie run is stamped with the run's pinned instant, so this is the run's start.
+            audit.RankingStartedUtc = snapshot.CalculatedAtUtc;
         }
 
         var policy = (await policyStore
@@ -53,6 +56,7 @@ internal sealed class MovieDeletionRevalidator(
             .Policy;
 
         audit.RevalidationPolicyVersion = policy.PolicyVersion;
+        audit.ClearSeerrRecordAfterDeletion = policy.ClearSeerrRecordAfterDeletion;
 
         var unparsableRules = new List<ProtectionRuleDefinition>();
 

@@ -18,4 +18,9 @@ public sealed class UnconfiguredSeerrClient : ISeerrClient
 
     public Task<SeerrUserList> GetUsersAsync(CancellationToken cancellationToken = default) =>
         Task.FromException<SeerrUserList>(new SeerrNotConfiguredException());
+
+    public Task<SeerrMediaRecordDeleteResult> DeleteMediaRecordAsync(
+        int mediaId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromException<SeerrMediaRecordDeleteResult>(new SeerrNotConfiguredException());
 }

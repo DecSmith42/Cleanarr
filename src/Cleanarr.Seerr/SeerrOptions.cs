@@ -1,7 +1,7 @@
 namespace Cleanarr.Seerr;
 
 /// <summary>
-///     Configuration for the optional, read-only Seerr client. Seerr is configured only when
+///     Configuration for the optional Seerr client. Seerr is configured only when
 ///     <see cref="BaseUrl" /> or <see cref="ApiKey" /> is set; once either is set, both are required.
 /// </summary>
 public sealed class SeerrOptions
@@ -62,7 +62,10 @@ public sealed class SeerrOptions
     /// </summary>
     public int MaxUsers { get; set; } = 10_000;
 
-    /// <summary>Extra attempts after an HTTP 429 response. Every call is a GET, so retrying is safe.</summary>
+    /// <summary>
+    ///     Extra attempts of a read after an HTTP 429 response. Every read is a GET, so retrying is safe. The one write,
+    ///     <see cref="ISeerrClient.DeleteMediaRecordAsync" />, is never retried.
+    /// </summary>
     public int MaxRateLimitRetries { get; set; } = 2;
 
     /// <summary>The HttpClient timeout for each request.</summary>

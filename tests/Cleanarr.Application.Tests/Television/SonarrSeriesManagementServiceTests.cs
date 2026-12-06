@@ -603,6 +603,60 @@ public sealed class SonarrSeriesManagementServiceTests
             });
     }
 
+    [Fact]
+    public async Task Revalidation_RecordsTheSeerrClearFlagRankingStartAndCatalog_FromWhatItLoaded()
+    {
+        var harness = new Harness();
+        harness.Stores.Policy = harness.Stores.Policy with
+        {
+            ClearSeerrRecordAfterDeletion = true,
+        };
+
+        harness.Sonarr.Series = [Series(), Series(8, 102, 202)];
+
+        var audit = new DeletionAuditContext(DeletionMediaKind.Series, 7, DeletionTrigger.SingleRow)
+        {
+            TvdbId = 101,
+            TmdbId = 201,
+        };
+
+        await new SeriesDeletionRevalidator(new SonarrInventoryProvider(harness.Sonarr),
+                new TvMetadataProvider(harness.Tmdb, harness.Stores),
+                harness.Stores,
+                harness.Stores,
+                harness.Stores,
+                harness.Seerr,
+                new FrozenClock(Now))
+            .RevalidateAsync(7, 101, 201, audit, CancellationToken.None);
+
+        Assert.True(audit.ClearSeerrRecordAfterDeletion);
+
+        // The run started an hour before its snapshot was evaluated; the earlier instant wins.
+        Assert.Equal(Now.AddHours(-1), audit.RankingStartedUtc);
+
+        Assert.Equal([7, 8], audit.SeriesCatalog!.Select(series => series.SonarrId));
+        Assert.Contains(audit.SeriesCatalog!, series => series is { SonarrId: 7, TvdbId: 101, TmdbId: 201 });
+        Assert.Contains(audit.SeriesCatalog!, series => series is { SonarrId: 8, TvdbId: 102, TmdbId: 202 });
+    }
+
+    [Fact]
+    public async Task DeleteSeriesAsync_WithTheClearFlagOn_StillClearsNothing_UntilTheClearIsWired()
+    {
+        var harness = new Harness();
+        harness.Stores.Policy = harness.Stores.Policy with
+        {
+            ClearSeerrRecordAfterDeletion = true,
+        };
+
+        await harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow);
+
+        Assert.Equal(DeletionAuditOutcome.Deleted, harness.Audit.Single().Outcome);
+        Assert.Empty(harness.Audit.FollowUps);
+        Assert.Empty(harness.Seerr.Calls);
+    }
+
     private static Harness SeerrHarness()
     {
         var harness = new Harness();

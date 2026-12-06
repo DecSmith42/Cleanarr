@@ -77,6 +77,11 @@ internal sealed class SeerrMedia
 
     [JsonPropertyName("tvdbId")]
     public int? TvdbId { get; init; }
+
+    // Read only to decide whether clearing the record would also remove 4K data (design 09 section 9.2). Bound loosely:
+    // a missing or unknown value can only stop a clear.
+    [JsonPropertyName("status4k")]
+    public int? Status4k { get; init; }
 }
 
 internal sealed class SeerrRequestUser

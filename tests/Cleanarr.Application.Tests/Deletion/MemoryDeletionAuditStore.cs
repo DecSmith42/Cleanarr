@@ -415,6 +415,129 @@ internal sealed class MemoryDeletionAuditStore : IDeletionAuditStore
                   review.Resolution == DeletionAuditResolution.ConfirmedDeleted))));
     }
 
+    private readonly Dictionary<Guid, SeerrClearSummary> _followUps = [];
+
+    public Exception? AddFollowUpFailure { get; set; }
+
+    public Exception? MarkFollowUpSentFailure { get; set; }
+
+    public Exception? CompleteFollowUpFailure { get; set; }
+
+    /// <summary>Runs at the start of every follow-up result write.</summary>
+    public Action? OnCompleteFollowUp { get; set; }
+
+    /// <summary>Every Seerr clear row, by audit entry ID.</summary>
+    public IReadOnlyDictionary<Guid, SeerrClearSummary> FollowUps
+    {
+        get
+        {
+            lock (_entries)
+                return new Dictionary<Guid, SeerrClearSummary>(_followUps);
+        }
+    }
+
+    public Task AddFollowUpAsync(DeletionAuditFollowUp followUp, CancellationToken cancellationToken = default)
+    {
+        // The auditor writes follow-ups with no token; a cancelled token here means it passed the caller's.
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled(cancellationToken);
+
+        if (AddFollowUpFailure is not null)
+            return Task.FromException(AddFollowUpFailure);
+
+        lock (_entries)
+        {
+            if (!_entries.Any(entry => entry.Id == followUp.AuditEntryId &&
+                                       entry.Outcome == DeletionAuditOutcome.Deleted &&
+                                       entry.MediaKind is DeletionMediaKind.Movie or DeletionMediaKind.Series))
+                return Task.FromException(new InvalidOperationException("Not a deleted movie or series entry."));
+
+            if (!_followUps.TryAdd(followUp.AuditEntryId,
+                    new()
+                    {
+                        State = SeerrClearState.Planned,
+                        PolicyVersion = followUp.PolicyVersion,
+                        PlannedUtc = followUp.PlannedUtc,
+                    }))
+                return Task.FromException(new InvalidOperationException("Duplicate follow-up."));
+
+            _writes.Add("followup-add");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task MarkFollowUpSentAsync(
+        Guid auditEntryId,
+        DeletionFollowUpKind kind,
+        int seerrMediaId,
+        DateTimeOffset sentUtc,
+        CancellationToken cancellationToken = default)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled(cancellationToken);
+
+        if (MarkFollowUpSentFailure is not null)
+            return Task.FromException(MarkFollowUpSentFailure);
+
+        lock (_entries)
+        {
+            if (seerrMediaId <= 0 ||
+                !_followUps.TryGetValue(auditEntryId, out var row) ||
+                row.State != SeerrClearState.Planned)
+                return Task.FromException(new InvalidOperationException("Not a planned follow-up."));
+
+            _followUps[auditEntryId] = row with
+            {
+                State = SeerrClearState.Sent,
+                SeerrMediaId = seerrMediaId,
+                SentUtc = sentUtc,
+            };
+
+            _writes.Add("followup-sent");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task CompleteFollowUpAsync(
+        Guid auditEntryId,
+        DeletionFollowUpKind kind,
+        SeerrClearState expectedState,
+        SeerrClearResult result,
+        DateTimeOffset completedUtc,
+        CancellationToken cancellationToken = default)
+    {
+        OnCompleteFollowUp?.Invoke();
+
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled(cancellationToken);
+
+        if (CompleteFollowUpFailure is not null)
+            return Task.FromException(CompleteFollowUpFailure);
+
+        if (!result.IsValidFrom(expectedState))
+            return Task.FromException(new ArgumentException("Not a valid follow-up transition."));
+
+        lock (_entries)
+        {
+            if (!_followUps.TryGetValue(auditEntryId, out var row) || row.State != expectedState)
+                return Task.FromException(new InvalidOperationException("Not in the expected state."));
+
+            _followUps[auditEntryId] = row with
+            {
+                State = result.State,
+                Reason = result.Reason,
+                FailureCategory = result.FailureCategory,
+                CompletedUtc = completedUtc,
+            };
+
+            _writes.Add("followup-complete");
+        }
+
+        return Task.CompletedTask;
+    }
+
     public Task AddReviewAsync(DeletionAuditReview review, CancellationToken cancellationToken = default)
     {
         lock (_entries)

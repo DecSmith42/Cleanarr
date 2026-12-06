@@ -6,7 +6,7 @@ using Cleanarr.Seerr.Models;
 
 namespace Cleanarr.Integrations.Tests;
 
-public sealed class SeerrClientTests
+public sealed partial class SeerrClientTests
 {
     private const string ApiKey = "seerr-synthetic-key";
     private const string BaseUrl = "https://seerr.example/proxy/seerr";
@@ -99,7 +99,10 @@ public sealed class SeerrClientTests
                 true,
                 Now.AddDays(-1),
                 42,
-                "Synthetic A"),
+                "Synthetic A")
+            {
+                MediaId = 10_007,
+            },
             history.Requests[0]);
 
         Assert.Equal(new SeerrMediaRequest(6,
@@ -111,7 +114,10 @@ public sealed class SeerrClientTests
                 false,
                 Now.AddDays(-2),
                 10,
-                "Synthetic B"),
+                "Synthetic B")
+            {
+                MediaId = 10_006,
+            },
             history.Requests[1]);
     }
 
@@ -791,7 +797,7 @@ public sealed class SeerrClientTests
         var status = await Client(provider)
             .GetStatusAsync();
 
-        Assert.Equal(new SeerrServerStatus("2.7.3", true, true), status);
+        Assert.Equal(new SeerrServerStatus("2.7.3", true, true, true), status);
         IntegrationTestServices.AssertJsonGet(handler.Requests[0], $"{BaseUrl}/api/v1/status");
         IntegrationTestServices.AssertJsonGet(handler.Requests[1], $"{BaseUrl}/api/v1/auth/me");
     }

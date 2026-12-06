@@ -50,6 +50,12 @@ public record SeriesPolicy
     /// </summary>
     public TimeSpan RequesterWatchMinimumRequestAge { get; init; } = RequesterWatchLimits.DefaultMinimumRequestAge;
 
+    /// <summary>
+    ///     Whether a confirmed whole-series deletion is followed by clearing the series' Seerr media record (design 09
+    ///     D11). Off by default. A season deletion never clears.
+    /// </summary>
+    public bool ClearSeerrRecordAfterDeletion { get; init; }
+
     public TimeSpan LatestAiringGracePeriod { get; init; } = TimeSpan.FromDays(30);
 
     public TimeSpan RecentlyAddedGracePeriod { get; init; } = TimeSpan.FromDays(30);

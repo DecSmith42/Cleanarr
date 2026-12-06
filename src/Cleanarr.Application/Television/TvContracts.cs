@@ -22,6 +22,13 @@ public sealed record TvPolicySettings
     /// </summary>
     public TimeSpan RequesterWatchMinimumRequestAge { get; init; } = RequesterWatchLimits.DefaultMinimumRequestAge;
 
+    /// <summary>
+    ///     Whether a confirmed whole-series deletion is followed by clearing the series' Seerr media record (design 09
+    ///     D11). Off by default, and for every version stored before the field existed. <see cref="ITvRankingSettingsService" />
+    ///     refuses to save it on until the settings switch exists (design 09 PR 4).
+    /// </summary>
+    public bool ClearSeerrRecordAfterDeletion { get; init; }
+
     public TimeSpan LatestAiringGracePeriod { get; init; } = TimeSpan.FromDays(30);
 
     public TimeSpan RecentlyAddedGracePeriod { get; init; } = TimeSpan.FromDays(30);

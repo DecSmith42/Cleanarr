@@ -1,7 +1,7 @@
 # Design: Seerr stage 2, the requester watch signal and clearing Seerr records
 
-Status: accepted on 2026-12-06, with every open decision taking its recommendation; being implemented (PR 1 merged,
-PR 2 in progress). This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 3's two remaining parts. The
+Status: accepted on 2026-12-06, with every open decision taking its recommendation; being implemented (PRs 1 and 2
+merged, PR 3 in progress). This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 3's two remaining parts. The
 owner approved building both on 2026-12-05:
 
 - **A. Requester watch signal.** A scored rule, off by default, for movies and whole series. It adds cleanup pressure
@@ -490,6 +490,52 @@ unknown clear is not `DeleteFailed`, not `AuditUnavailable`, latches nothing, an
 post-deletion free-space re-measurement happens after the step, which does not change the measurement. If that branch
 changes before it merges, B's implementation PR follows the merged code and records any difference here.
 
+**Checked against `main` by PR 3.** The merged code matches the paragraph above, with these differences and choices:
+
+- `ExecuteAutomatedAsync` returns `Deleted` once the DELETE delegate returned, even when the auditor's write of the
+  `Deleted` outcome failed and the entry stayed `Pending` (the next lease check finds that entry). The clear follows the
+  write, not the returned result: a failed write means no follow-up row and no clear, on both paths.
+- The step runs inside `ExecuteLockedAsync`, which both paths share, so it is one implementation. The manual path takes
+  it through an `ExecuteAsync` overload, the automated path through an optional parameter; `ExecuteStepsAsync` has no
+  slot for it.
+- Tokens: resolution gets the pre-gate token, which is the caller's on the manual path and the lease's stop token on
+  the automated path. A stop request or a cancelled caller after the DELETE therefore records the clear as `Failed`,
+  `Cancelled`, with nothing sent. The write-ahead, the send and every follow-up write get `CancellationToken.None`.
+- The runner's settle measurements are counted from when `DeleteAsync` returns, which is after the step, so a clear
+  delays the first settle reading by its Seerr reads and send. It does not change what is measured.
+- The step never throws: every delegate and store write is caught, so it cannot turn into the automated path's
+  `catch (Exception)` (a `Failed` result with `DeleteRequestSent`, which would stop and latch the run) or into a failed
+  manual deletion.
+- The flag, the run start and, for a series, the catalog of series identities are recorded on `DeletionAuditContext`
+  by the two revalidators, next to `RevalidationPolicyVersion`, so the step reads exactly what revalidation loaded. The
+  movie run start is the snapshot's `CalculatedAtUtc` (every snapshot of a run carries the run's pinned instant); the TV
+  run start is the earlier of the run's `StartedUtc` and the snapshot's `EvaluatedUtc`. A missing run start fails the
+  clear (`Unexpected`) before any read, never a fall-back to `AttemptedUtc` alone.
+
+**Interpretations made by PR 3.**
+
+- Matching takes every request in the history that names the item, whatever its state. Declined requests take part in
+  the `Ambiguous`, `RequestedSinceRanking` and `Shared4k` checks too, because Seerr's delete removes every request on
+  the record. A record whose only requests are declined is therefore cleared, unless a check skips it. Owner decision
+  O11, 2026-12-06: this is intended, rather than deciding `NothingToClear` from counted requests only.
+- For a series, `Ambiguous` is checked with `NothingToClear`: a series that owns no request is still `Ambiguous`, not
+  `NothingToClear`, when a conflicting request names it, or when it has no TMDb TV ID and some TV request has no TVDb
+  ID. Such a request could belong to the series, so nothing is sent and the skip says why.
+- A request without a media ID, or whose media has no readable `status4k`, never yields a plan: the first is
+  `Ambiguous`, the second `Shared4k`.
+- A series is matched with stage 1's rules against the catalog revalidation saw, over the full history and with no
+  window: a conflict or an unverifiable request of any age is `Ambiguous`. This is the same test as
+  `RequestersUnverifiable` in the requester watch signal.
+- Permission comes from `SeerrServerStatus.CanManageRequests`, which the status read fills from `auth/me` (one extra
+  GET of the public `status` route). A read failure maps 401 and 403 to `PermissionDenied`, a timeout to `Timeout`, an
+  unreadable answer to `InvalidResponse`, and any other status or transport failure to `ServiceUnavailable`. The send
+  maps exactly as §9.4; a send that throws before anything leaves the process (an unconfigured client) is `Failed`,
+  `NotConfigured`.
+- With the flag on and Seerr not configured, §9.1 condition 3 fails, so no row is written. `NotConfigured` is recorded
+  only when a configured client throws `SeerrNotConfiguredException` anyway.
+- An unreadable stored state reads as `Unknown`, and so does a `Skipped` row whose reason cannot be read. An unreadable
+  failure category reads as `Unexpected`, because `SeerrClearFailureCategory` has no `Unknown` member.
+
 ### 9.8 Interactions
 
 - **Request protection** reads Seerr history live at deletion. A cleared record removes the item's requests. That item
@@ -673,3 +719,4 @@ Unless the owner comments otherwise, each recommendation is treated as decided.
 | O8 | A configuration master switch for clearing, as automation has? | No. A versioned policy flag is enough: clearing removes Seerr bookkeeping, not media |
 | O9 | Clear on automated deletions? | Yes, on the same flag, with no effect on the run |
 | O10 | Find the record from request history (records with requests only) or the full `GET /media` list? | Request history. Only records with requests block a new request, and it reuses the checked client |
+| O11 | Clear a record whose only requests were declined? Do declined requests take part in matching? | Decided by the owner on 2026-12-06: yes. Declined requests take part in matching and count towards the `Ambiguous`, `RequestedSinceRanking` and `Shared4k` checks, because Seerr's delete removes them too |
