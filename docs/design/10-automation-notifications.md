@@ -341,14 +341,20 @@ one channel is configured. Each tick, every 60 seconds:
    `Expired`, and build each payload from the allowlist (section 7).
 5. Send, per enabled channel, in this order, while the hour has room (section 5.4):
    1. **Retries:** `Failed` sends with a retryable category (section 6.4), fewer than 3 attempts and a due time,
-      oldest first.
-   2. **Held events:** one digest send carrying every `Held` event of the channel, latched ones named first.
+      oldest first. Each is claimed before it is sent, with one conditional UPDATE from `Failed` with its read
+      attempt count to `Pending` with the count plus one. Only a claim that changes the row sends; one that changes
+      nothing was taken by another tick or a test send and is skipped.
+   2. **Held events:** insert a `Pending` digest send, then claim the channel's `Held` events with one conditional
+      UPDATE from `Held` to `Carried` with that `SendId`. The digest carries only the rows that UPDATE changed,
+      latched ones named first. If it changed none, the digest is marked `Failed` with `Unknown` and nothing is
+      sent.
    3. **New events:** for each message, insert a `NotificationSends` row as `Pending`, then one `NotificationEvents`
       row per event key it carries (each single-row insert fails on the unique key if the key already exists, and a
       key that fails is dropped from the message), send, then update the send to its result. With the hour used up,
       the event rows are inserted `Held` instead, with no send.
 
-   No transaction spans a send.
+   No transaction spans a send. A send whose result write fails stays `Pending`, and the retry step reads only
+   `Failed` rows, so it is never sent again (section 6.4).
 
 The dispatcher never takes the scheduler lock, `DeletionTargetLocks`, or any automation service, and calls nothing in
 the deletion path. It reads the run store, the control store and `IDeletionReviewService.GetUnresolvedAsync` (whose
@@ -365,7 +371,8 @@ only its own four tables (section 10).
 | Test send | `test:{guid}` |
 
 An aggregated message (section 5.4) inserts the event row for every key it carries before sending, so a key carried
-once is never carried again. Event rows are the deduplication record and outlive the send history (section 10).
+once is never carried again. Event rows are the deduplication record; each is kept at least as long as
+the send that carried it, and always past the detection lookback (section 10).
 
 ### 6.3 Why nothing in automation calls it
 
@@ -399,7 +406,8 @@ The cost is up to 60 seconds of latency, which is fine for a once-a-day run.
   `NameResolutionError` or `ConnectionError` before the request was written, or an `AuthenticationException`); anything
   they cannot place is `Unknown`.
 - A `Pending` send found at startup was in flight when the process stopped. It becomes `Failed` with `Unknown` and is
-  not retried.
+  not retried. While the process runs, each tick does the same for a `Pending` send older than 5 minutes, well past
+  the 20-second timeout cap: its result write failed. `Unknown` never retries, so neither path can send it again.
 - Every write after the send uses `CancellationToken.None`, as `DeletionAuditor` does, so a result is recorded during
   an orderly shutdown. `Notifications:Timeout` is capped at 20 seconds, below the host's default 30-second shutdown
   timeout, so a send started before shutdown normally finishes and is recorded.
@@ -584,9 +592,12 @@ other integration, like the existing clients. Each is a typed `HttpClient` regis
 - Relative request paths with no leading slash, so a reverse-proxy prefix in the base URL is kept.
 - Exactly one request per send. No Polly or standard resilience handler: retries are the dispatcher's, under section
   6.4's rules.
-- The send uses the dispatcher's stopping token until the request is written, then `CancellationToken.None` with the
-  client timeout, which is shorter than the host's shutdown timeout (section 6.4). Only a process that ends without an
-  orderly shutdown leaves a row `Pending`.
+- `HttpClient.SendAsync` takes one token for the whole operation and has no point after the request is written at
+  which it could be swapped, so the stopping token is never passed to it. The dispatcher checks the stopping token
+  immediately before the send, and once shutdown has begun it starts no send. The send itself uses
+  `CancellationToken.None`, bounded by the client timeout, which is shorter than the host's shutdown timeout (section
+  6.4), and the result write after it is uncancelled too. Only a process that ends without an orderly shutdown leaves a
+  row `Pending`.
 
 Formats:
 
@@ -618,9 +629,13 @@ One migration, `AddNotifications`:
   (nullable, the send that carried it).
 - No message text, address, title or response is stored in either.
 - Retention (O7), at the start of a tick, at most 500 rows at a time:
-  - sends older than 90 days are deleted, and their events' `SendId` cleared;
-  - `run:` and `control:` event rows are deleted only once they are older than `LookbackLimit` plus a day, so
-    detection can never find their source again (section 5.4);
+  - sends older than 90 days are deleted, with the `run:`, `control:` and `test:` rows they carried; an `unresolved:`
+    row kept past its send (below) has its `SendId` cleared;
+  - a `run:` or `control:` event row is deleted with the send that carried it, so the history's event counts and run
+    links (section 11.1) and the `/automation` failed-delivery line (section 11.3) keep their association for as long
+    as the send is shown. A `Held` row is never deleted, because it still waits for a digest. An `Expired` row, which
+    has no send, is deleted once it is older than 90 days. Every one of these ages is past `LookbackLimit` plus a
+    day, so detection can never find the source of a deleted row again (section 5.4);
   - an `unresolved:` event row is deleted only once its attempt is no longer unresolved and the row is older than 90
     days, so an attempt that stays unresolved is never announced twice;
   - `test:` rows go with their send.
@@ -697,12 +712,18 @@ All tests use simulated HTTP or E2E host fakes, never a live ntfy, Apprise or we
 - `NotificationStopReasonClasses` covers every `AutomationStopReason` value.
 - Unresolved attempts: notify only on the second consecutive sighting; a live Pending entry never notifies; a reviewed
   entry sends nothing; reads go only through `IDeletionReviewService`, and `GetHintsAsync` is never called.
-- Deduplication: a second tick, a restart and two overlapping detections send each (channel, key) once.
+- Deduplication: a second tick, a restart and two overlapping detections send each (channel, key) once. Two
+  overlapping claims of one retry, or of one set of held events, send it once; a digest whose claim changes no row
+  sends nothing; a send whose result write fails stays `Pending`, is never retried, and becomes `Failed` with
+  `Unknown` on a later tick.
 - Backlog, digest and rate limits: an aggregate of many keys counts as one send; held events drain on a later tick
   with no new event; a latched held event goes first; `Expired` rows.
 - `FirstEnabledUtc`: a run interrupted by the sweep of the start that first configures a channel is announced.
 - Retention: after the cleanup, a tick finds no run or control event to announce again, and an attempt still
-  unresolved after 90 days is not announced again.
+  unresolved after 90 days is not announced again. An event row stays while its send stays, and a `Held` row is
+  never removed.
+- Shutdown: once the stopping token is cancelled, no new send starts, and a send already started finishes and records
+  its result.
 - Retry rules: only `Unreachable` and `Tls` retry, at most 3 attempts; 429, 5xx and `Unknown` never retry; a `Pending` row at
   startup becomes `Failed` with `Unknown`.
 - Kill switch: a row that repeats the previous state sends nothing; a pause and then a resume send two messages.
