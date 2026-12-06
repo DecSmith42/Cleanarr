@@ -49,7 +49,7 @@ public sealed record ArtifactManifestEntry
     /// <summary>When the session finished, in UTC ISO-8601.</summary>
     public required string CompletedUtc { get; init; }
 
-    /// <summary><c>passed</c> or <c>failed</c>.</summary>
+    /// <summary><c>passed</c>, <c>failed</c>, or <c>retried</c> for a page load discarded by <see cref="NoBufferSpaceRetry" />.</summary>
     public required string Result { get; init; }
 
     /// <summary>Number of console errors that were not expected by the test.</summary>

@@ -679,15 +679,27 @@ Review the generated screenshot, HTML, trace, console/page/request logs, and man
 are diagnostic captures rather than screenshot baselines. The harness sanitizes secrets, authorization headers, and
 cookies and removes Playwright-owned processes and temporary databases after runs.
 
-On Windows, the browser suite intermittently fails one test, about once per 1,500 tests, because Chromium gets
-`net::ERR_NO_BUFFER_SPACE` loading a page, an asset or the Blazor WebSocket. It happens headed and headless, on CI and
-locally. A Chromium NetLog of one local failure showed a single `connect()` to the loopback host failing with Winsock
-error 10055 while Chromium held two sockets; the next attempt 1 ms later, and every one after it, succeeded. A snapshot
-from the same kind of failure showed free ports and memory. So it is not exhaustion, and a plain .NET loop of 73,000
-loopback connects did not reproduce it. The cause is unknown. When Chromium reports the error, `DiagnosticsRecorder` adds
-a `Socket pressure snapshot` line to the failure message, with TCP connection counts by state, the dynamic port range,
-free memory and commit, and Chromium process and handle counts. It records counts only, never addresses or machine
-details.
+On Windows, Chromium intermittently gets `net::ERR_NO_BUFFER_SPACE` loading a page, an asset or the Blazor WebSocket,
+about once per 1,500 tests. It happens headed and headless, on CI and locally. A Chromium NetLog of one local failure
+showed a single `connect()` to the loopback host failing with Winsock error 10055 while Chromium held two sockets; the
+next attempt 1 ms later, and every one after it, succeeded. A snapshot from the same kind of failure showed free ports
+and memory. So it is not exhaustion, and a plain .NET loop of 73,000 loopback connects did not reproduce it. The cause is
+unknown. When Chromium reports the error, `DiagnosticsRecorder` takes a `Socket pressure snapshot`, with TCP connection
+counts by state, the dynamic port range, free memory and commit, and Chromium process and handle counts. It records
+counts only, never addresses or machine details.
+
+`NoBufferSpaceRetry` retries a session's first page load once when Chromium reports that error during it, and for no
+other error. The first page load is the session's navigation plus a wait of up to five seconds for the load event, so
+late fonts and stylesheets count. The failed attempt is finished like any session and discarded as a whole, because
+one failed connect also causes errors that do not carry the code, such as Blazor's "Failed to start the transport" or
+the unhandled-error banner. Its artifacts go to `<test>_no-buffer-space-attempt_<route>_<viewport>\` with `Result`
+`retried` in its manifest, and the retry runs in a fresh browser context. Each retry is logged with the snapshot to
+`no-buffer-space-retry.txt` in that folder, to `artifacts\playwright\no-buffer-space-retries.txt` and to standard
+output, and `UiTest` and `UiTestHeadless` print that list as a warning when the run ends, so a retry that saved a
+test still shows in the CI log. The retry gets no retry of its own, and a test that still fails names the discarded
+attempt's folder. The test body is never retried, because it may change host state, so the error inside a test body,
+in a sign-in that `AdminSession` caches, or in a test's own extra page still fails the test with the snapshot in its
+failure message.
 
 Browser sessions sign in through the real login form; there is no test-only way around authentication. `AdminSession`
 caches each host's `StorageState`, so existing tests stay signed in without changes. Use `RunAnonymousAsync` for a session

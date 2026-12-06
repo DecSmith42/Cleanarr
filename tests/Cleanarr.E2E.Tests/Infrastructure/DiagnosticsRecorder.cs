@@ -67,8 +67,9 @@ internal sealed class DiagnosticsRecorder
     private IPage? _page;
     private EventHandler<string>? _pageErrorHandler;
     private EventHandler<IRequest>? _requestFailedHandler;
-    private string? _socketPressure;
     private EventHandler<IResponse>? _responseHandler;
+    private int _sawNoBufferSpace;
+    private string? _socketPressure;
     private EventHandler<IWebSocket>? _webSocketHandler;
 
     /// <summary>Every console message observed, in arrival order.</summary>
@@ -85,6 +86,12 @@ internal sealed class DiagnosticsRecorder
         Volatile.Read(ref _socketPressure) is { Length: > 0 } snapshot
             ? snapshot
             : null;
+
+    /// <summary>
+    ///     Whether Chromium reported <c>net::ERR_NO_BUFFER_SPACE</c> for a request, an asset or a WebSocket. Set before
+    ///     the socket pressure snapshot is taken, so it is already true while that capture runs.
+    /// </summary>
+    public bool SawNoBufferSpace => Volatile.Read(ref _sawNoBufferSpace) != 0;
 
     /// <summary>Completes once the Blazor Server circuit's WebSocket has been created by the page.</summary>
     public Task CircuitSocketOpened => _circuitSocketOpened.Task;
@@ -258,10 +265,18 @@ internal sealed class DiagnosticsRecorder
     // Once per session.
     private void CaptureSocketPressureOnNoBufferSpace(string? text)
     {
-        if (text?.Contains(SocketPressureSnapshot.NoBufferSpace, StringComparison.Ordinal) == true &&
-            Interlocked.CompareExchange(ref _socketPressure, string.Empty, null) is null)
+        if (!IsNoBufferSpace(text))
+            return;
+
+        Volatile.Write(ref _sawNoBufferSpace, 1);
+
+        if (Interlocked.CompareExchange(ref _socketPressure, string.Empty, null) is null)
             _socketPressure = SocketPressureSnapshot.Capture();
     }
+
+    /// <summary>Whether <paramref name="text" /> carries Chromium's <c>ERR_NO_BUFFER_SPACE</c> error code.</summary>
+    internal static bool IsNoBufferSpace(string? text) =>
+        text?.Contains(SocketPressureSnapshot.NoBufferSpace, StringComparison.Ordinal) == true;
 
     private static bool IsAllowed(string value, ConcurrentBag<string> patterns) =>
         patterns.Any(pattern => value.Contains(pattern, StringComparison.OrdinalIgnoreCase));

@@ -53,6 +53,11 @@ internal interface IPlaywrightHelper : IBuildAccessor
             ? ("xvfb-run", $"--auto-servernum dotnet {arguments}")
             : ("dotnet", arguments);
 
+        var retryLogPath = GetNoBufferSpaceRetryLogPath();
+
+        if (RootedFileSystem.File.Exists(retryLogPath))
+            RootedFileSystem.File.Delete(retryLogPath);
+
         try
         {
             await ProcessRunner.RunAsync(new(fileName, processArguments)
@@ -65,7 +70,46 @@ internal interface IPlaywrightHelper : IBuildAccessor
         finally
         {
             StopStrayPlaywrightProcesses(startedAt);
+            ReportNoBufferSpaceRetries(retryLogPath);
         }
+    }
+
+    /// <summary>
+    ///     The list of page loads the suite retried after Chromium's <c>net::ERR_NO_BUFFER_SPACE</c>, written by the
+    ///     test project's <c>NoBufferSpaceRetry</c> under its Playwright artifact directory. It resolves that directory
+    ///     the same way the tests' <c>E2EOptions</c> do.
+    /// </summary>
+    private string GetNoBufferSpaceRetryLogPath()
+    {
+        var artifactsRoot = System.Environment.GetEnvironmentVariable("CLEANARR_E2E_ARTIFACTS_ROOT") is { Length: > 0 } root
+            ? root.Trim()
+            : RootedFileSystem.Path.Combine(RootedFileSystem.AtomRootDirectory, "artifacts");
+
+        var playwrightDirectory =
+            System.Environment.GetEnvironmentVariable("CLEANARR_E2E_PLAYWRIGHT_DIRECTORY") is { Length: > 0 } directory
+                ? directory.Trim()
+                : "playwright";
+
+        return RootedFileSystem.Path.GetFullPath(RootedFileSystem.Path.Combine(artifactsRoot, playwrightDirectory, "no-buffer-space-retries.txt"));
+    }
+
+    /// <summary>
+    ///     Prints every retried page load as a warning. The tests' own output is not shown for a passing test, so a retry
+    ///     that saved one would otherwise leave no trace in the CI log.
+    /// </summary>
+    private void ReportNoBufferSpaceRetries(string retryLogPath)
+    {
+        if (!RootedFileSystem.File.Exists(retryLogPath))
+            return;
+
+        var entries = RootedFileSystem.File.ReadAllText(retryLogPath);
+
+        if (string.IsNullOrWhiteSpace(entries))
+            return;
+
+        Logger.LogWarning("Chromium reported net::ERR_NO_BUFFER_SPACE and these page loads were retried once:{NewLine}{Entries}",
+            System.Environment.NewLine,
+            entries);
     }
 
     private static string BuildTestFilter(string scenario)
