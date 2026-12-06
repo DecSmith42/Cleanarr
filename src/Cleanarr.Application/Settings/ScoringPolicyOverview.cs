@@ -74,6 +74,12 @@ public sealed record ScoringPolicyUpdate
     /// </summary>
     public TimeSpan? RequesterWatchMinimumRequestAge { get; init; }
 
+    /// <summary>
+    ///     Whether a confirmed movie deletion also clears the movie's Seerr record (design 09). Null keeps the current
+    ///     version's value. Saving it on is refused until the clear step is wired (<see cref="SeerrClearSetting" />).
+    /// </summary>
+    public bool? ClearSeerrRecordAfterDeletion { get; init; }
+
     /// <summary>How long after release a movie is protected from cleanup regardless of score.</summary>
     public required TimeSpan PostReleaseGracePeriod
     {

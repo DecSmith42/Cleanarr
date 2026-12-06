@@ -1,9 +1,10 @@
 namespace Cleanarr.Seerr;
 
 /// <summary>
-///     The read-only Seerr client. Every call is a GET, so a 429 retry is always safe. No exception message contains the
-///     base URL, the API key, a query string, a response body, a requester, a user, or a title; the client has no
-///     logger.
+///     The Seerr client. Every read is a GET, so a 429 retry of a read is always safe. The one write,
+///     <see cref="DeleteMediaRecordAsync" />, is sent exactly once and never retried, not even after a 429. No exception
+///     message contains the base URL, the API key, a query string, a response body, a requester, a user, or a title; the
+///     client has no logger.
 /// </summary>
 public sealed class SeerrClient : ISeerrClient
 {
@@ -13,6 +14,11 @@ public sealed class SeerrClient : ISeerrClient
 
     // ADMIN (2) or MANAGE_USERS (8). Without one, Seerr silently leaves plexId out of every user it lists.
     private const long ReadUserPlexLinksPermissions = 2 | 8;
+
+    // ADMIN (2) or MANAGE_REQUESTS (16), which Seerr requires for DELETE media/{id}.
+    private const long ManageRequestsPermissions = 2 | 16;
+
+    private const string RedirectedWrite = "Seerr redirected the request, so its outcome is unknown.";
 
     private const string ViewAllRequestsRequired =
         "The Seerr API key cannot view every request, so request history would be incomplete.";
@@ -65,7 +71,106 @@ public sealed class SeerrClient : ISeerrClient
         var user = await GetAsync<SeerrCurrentUser>(CurrentUserPath, cancellationToken)
             .ConfigureAwait(false);
 
-        return new(status.Version.Trim(), CanViewAllRequests(user), CanReadUserPlexAccounts(user));
+        return new(status.Version.Trim(),
+            CanViewAllRequests(user),
+            CanReadUserPlexAccounts(user),
+            (user.Permissions & ManageRequestsPermissions) != 0);
+    }
+
+    public async Task<SeerrMediaRecordDeleteResult> DeleteMediaRecordAsync(
+        int mediaId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(mediaId);
+
+        // The record route only, never media/{id}/file, which deletes the media in Radarr or Sonarr.
+        var path = string.Concat("api/v1/media/", mediaId.ToString(CultureInfo.InvariantCulture));
+
+        // One request, never retried: unlike GetAsync, nothing here loops, so a 429 is a plain error status.
+        return await SendWriteAsync(async token =>
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Delete, path);
+
+                    using var response = await _httpClient
+                        .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
+                        .ConfigureAwait(false);
+
+                    // Before the status checks: a redirect says nothing about what Seerr did.
+                    ThrowIfRedirected(response, path);
+
+                    if (!response.IsSuccessStatusCode)
+                        throw new HttpRequestException(
+                            $"Seerr returned HTTP status {((int)response.StatusCode).ToString(CultureInfo.InvariantCulture)}.",
+                            null,
+                            response.StatusCode);
+
+                    return response.StatusCode == HttpStatusCode.NoContent
+                        ? SeerrMediaRecordDeleteResult.Deleted
+                        : SeerrMediaRecordDeleteResult.UnexpectedSuccess;
+                },
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    ///     Fails a write whose answer is a redirect, or came from another request than the one this client sent. The
+    ///     registered handler never follows redirects, so a 3xx arrives here; it says nothing about what Seerr did, so it
+    ///     reads as unknown, never success or a plain error. The final-request check guards a handler that does follow
+    ///     them, where a 303 turns the DELETE into a GET that can answer 200. The message names neither the address nor
+    ///     the <c>Location</c> header.
+    /// </summary>
+    private void ThrowIfRedirected(HttpResponseMessage response, string path)
+    {
+        if ((int)response.StatusCode is >= 300 and <= 399)
+            throw new InvalidDataException(RedirectedWrite);
+
+        // A handler that follows redirects attaches the final request; with none attached, nothing was redirected.
+        if (response.RequestMessage is not { } request)
+            return;
+
+        var expected = _httpClient.BaseAddress is { } baseAddress
+            ? new Uri(baseAddress, path)
+            : new Uri(path, UriKind.RelativeOrAbsolute);
+
+        if (request.Method != HttpMethod.Delete || request.RequestUri != expected)
+            throw new InvalidDataException(RedirectedWrite);
+    }
+
+    /// <summary>
+    ///     Sends one write and translates its failures without exposing the URI or response text. An unsuccessful status
+    ///     keeps its <see cref="HttpRequestException.StatusCode" />; a transport failure or timeout has none, because Seerr
+    ///     may or may not have applied the request. A timeout also carries a <see cref="TimeoutException" /> with no
+    ///     message as its inner exception, so a caller can record it as one.
+    /// </summary>
+    private static async Task<T> SendWriteAsync<T>(
+        Func<CancellationToken, Task<T>> send,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await send(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new HttpRequestException(exception.StatusCode is { } status
+                    ? $"Seerr returned HTTP status {((int)status).ToString(CultureInfo.InvariantCulture)}."
+                    : "The Seerr request failed.",
+                null,
+                exception.StatusCode);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("The Seerr request was canceled.", cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new HttpRequestException("The Seerr request timed out.", new TimeoutException());
+        }
+        catch (IOException)
+        {
+            throw new InvalidDataException("Seerr returned an incomplete response.");
+        }
     }
 
     public async Task<SeerrRequestHistory> GetRequestHistoryAsync(
@@ -309,6 +414,15 @@ public sealed class SeerrClient : ISeerrClient
             ? (SeerrRequestState)row.Status.Value
             : SeerrRequestState.Unknown;
 
+        // Lenient too: only clearing a record reads these, and a missing value there stops the clear.
+        var mediaId = row.Media.Id is > 0
+            ? row.Media.Id
+            : null;
+
+        SeerrMediaStatus? status4k = row.Media.Status4k is { } raw && Enum.IsDefined((SeerrMediaStatus)raw)
+            ? (SeerrMediaStatus)raw
+            : null;
+
         return new(row.Id.Value,
             kind,
             row.Media.TmdbId.Value,
@@ -318,7 +432,11 @@ public sealed class SeerrClient : ISeerrClient
             row.IsAutoRequest ?? false,
             createdUtc,
             requesterId,
-            displayName);
+            displayName)
+        {
+            MediaId = mediaId,
+            MediaStatus4k = status4k,
+        };
     }
 
     // Seerr falls back to the email address when a user has no other name, so anything email-shaped is dropped.
@@ -396,7 +514,8 @@ public sealed class SeerrClient : ISeerrClient
         }
         catch (OperationCanceledException)
         {
-            throw new HttpRequestException("The Seerr request timed out.");
+            // The inner exception lets a caller tell a timeout from a transport failure; it has no message.
+            throw new HttpRequestException("The Seerr request timed out.", new TimeoutException());
         }
         catch (JsonException)
         {

@@ -37,7 +37,10 @@ public interface IDeletionAuditHistory
 ///         <item>a Pending entry to its outcome, once: Deleted or Failed with no steps (<see cref="CompleteAsync" />);
 ///         Deleted, Incomplete, or Failed with steps (<see cref="CompleteStepsAsync" />); or Refused with steps while
 ///         no file DELETE was sent (<see cref="CompleteRefusedAsync" />);</item>
-///         <item>a review, once (<see cref="AddReviewAsync" />), which never changes the entry.</item>
+///         <item>a review, once (<see cref="AddReviewAsync" />), which never changes the entry;</item>
+///         <item>a follow-up row after a Deleted movie or series entry (design 09), one per entry and kind, which never
+///         changes the entry: inserted Planned (<see cref="AddFollowUpAsync" />), then Planned to Sent
+///         (<see cref="MarkFollowUpSentAsync" />), then to its result once (<see cref="CompleteFollowUpAsync" />).</item>
 ///     </list>
 /// </summary>
 public interface IDeletionAuditStore : IDeletionAuditHistory
@@ -150,6 +153,38 @@ public interface IDeletionAuditStore : IDeletionAuditHistory
     ///     outcome needs no review, or it already has one. The check and the insert are one transaction.
     /// </summary>
     Task AddReviewAsync(DeletionAuditReview review, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     The write-ahead of a follow-up step: inserts its <see cref="SeerrClearState.Planned" /> row. Throws unless the
+    ///     entry exists, is a <see cref="DeletionMediaKind.Movie" /> or <see cref="DeletionMediaKind.Series" /> entry,
+    ///     and is <see cref="DeletionAuditOutcome.Deleted" />, or when the entry already has a row of that kind. The check
+    ///     and the insert are one transaction.
+    /// </summary>
+    Task AddFollowUpAsync(DeletionAuditFollowUp followUp, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Moves a follow-up row from Planned to Sent, recording Seerr's media ID and the send time. Throws unless exactly
+    ///     that row changed.
+    /// </summary>
+    Task MarkFollowUpSentAsync(
+        Guid auditEntryId,
+        DeletionFollowUpKind kind,
+        int seerrMediaId,
+        DateTimeOffset sentUtc,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Moves a follow-up row from <paramref name="expectedState" /> to <paramref name="result" />, once: Planned to
+    ///     Skipped or Failed, or Sent to Cleared, Failed or Unknown (<see cref="SeerrClearResult.IsValidFrom" />). Throws
+    ///     for any other pair, or unless exactly that row changed.
+    /// </summary>
+    Task CompleteFollowUpAsync(
+        Guid auditEntryId,
+        DeletionFollowUpKind kind,
+        SeerrClearState expectedState,
+        SeerrClearResult result,
+        DateTimeOffset completedUtc,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>A review that cannot be recorded. The message is fixed text and names no media.</summary>

@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace Cleanarr.E2EHost.Fakes;
 
 /// <summary>
@@ -7,19 +9,23 @@ namespace Cleanarr.E2EHost.Fakes;
 ///     separately. Each history call is recorded with its <c>since</c> value. It also serves a synthetic user list,
 ///     empty until a test sets one. A test can add a request, make history
 ///     fail, or make the client unconfigured after the host has started; every mutation is thread safe and belongs to
-///     this instance only.
+///     this instance only. Media record DELETEs are recorded with their media ID; a successful one removes that
+///     record's requests, so later history reads reflect it, and <see cref="SetMediaDeleteFault" /> makes them fail,
+///     time out, or answer 403 instead (each still recorded as sent).
 /// </summary>
 public sealed class FakeSeerrClient : ISeerrClient
 {
     private readonly TimeSpan _delay;
     private readonly Lock _gate = new();
     private readonly ConcurrentQueue<DateTimeOffset?> _historyCalls = new();
+    private readonly ConcurrentQueue<int> _mediaDeletes = new();
     private readonly List<SeerrMediaRequest> _requests;
     private readonly SeerrServerStatus _status;
     private readonly Exception? _statusException;
     private readonly DateTimeOffset _utcNow;
     private bool _configured = true;
     private Exception? _historyException;
+    private FakeSeerrMediaDeleteFault _mediaDeleteFault;
     private IReadOnlyList<SeerrUser> _users = [];
     private Exception? _usersException;
 
@@ -43,6 +49,9 @@ public sealed class FakeSeerrClient : ISeerrClient
 
     /// <summary>The <c>since</c> value of every history call, in call order.</summary>
     public IReadOnlyList<DateTimeOffset?> HistoryCalls => _historyCalls.ToArray();
+
+    /// <summary>The media ID of every media record DELETE, in call order, faulted ones included.</summary>
+    public IReadOnlyList<int> MediaDeletes => _mediaDeletes.ToArray();
 
     /// <summary>Every request this client holds, unfiltered, in insertion order.</summary>
     public IReadOnlyList<SeerrMediaRequest> Requests
@@ -127,6 +136,63 @@ public sealed class FakeSeerrClient : ISeerrClient
         }
 
         return new(users, _utcNow);
+    }
+
+    /// <summary>
+    ///     Records one media record DELETE. With no fault it answers as Seerr does, 204 whether or not the record exists,
+    ///     and removes every request on that record; a fault answers 500 or 403 or times out, and changes nothing.
+    /// </summary>
+    public Task<SeerrMediaRecordDeleteResult> DeleteMediaRecordAsync(
+        int mediaId,
+        CancellationToken cancellationToken = default)
+    {
+        // Faulted tasks, never a synchronous throw, as the real client's async method returns them.
+        if (mediaId <= 0)
+            return Task.FromException<SeerrMediaRecordDeleteResult>(
+                new ArgumentOutOfRangeException(nameof(mediaId), mediaId, "A media ID must be positive."));
+
+        if (!IsConfigured)
+            return Task.FromException<SeerrMediaRecordDeleteResult>(new SeerrNotConfiguredException());
+
+        // The real client never sends with an already-cancelled token, so nothing is recorded or removed.
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled<SeerrMediaRecordDeleteResult>(cancellationToken);
+
+        _mediaDeletes.Enqueue(mediaId);
+
+        lock (_gate)
+        {
+            switch (_mediaDeleteFault)
+            {
+                case FakeSeerrMediaDeleteFault.Fail:
+                    return Task.FromException<SeerrMediaRecordDeleteResult>(new HttpRequestException(
+                        "Seerr returned HTTP status 500.",
+                        null,
+                        HttpStatusCode.InternalServerError));
+                case FakeSeerrMediaDeleteFault.Forbidden:
+                    return Task.FromException<SeerrMediaRecordDeleteResult>(new HttpRequestException(
+                        "Seerr returned HTTP status 403.",
+                        null,
+                        HttpStatusCode.Forbidden));
+                case FakeSeerrMediaDeleteFault.TimeOut:
+                    return Task.FromException<SeerrMediaRecordDeleteResult>(
+                        new HttpRequestException("The Seerr request timed out.", new TimeoutException()));
+            }
+
+            _requests.RemoveAll(request => request.MediaId == mediaId);
+        }
+
+        return Task.FromResult(SeerrMediaRecordDeleteResult.Deleted);
+    }
+
+    /// <summary>Makes every later media record DELETE fail in the given way, or succeed again with <c>None</c>.</summary>
+    public void SetMediaDeleteFault(FakeSeerrMediaDeleteFault fault)
+    {
+        if (!Enum.IsDefined(fault))
+            throw new ArgumentOutOfRangeException(nameof(fault), fault, "Unknown fault.");
+
+        lock (_gate)
+            _mediaDeleteFault = fault;
     }
 
     /// <summary>Replaces the synthetic Seerr users. There are none until a test sets them.</summary>

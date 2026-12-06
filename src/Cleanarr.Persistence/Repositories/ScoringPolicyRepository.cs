@@ -58,6 +58,7 @@ public sealed class ScoringPolicyRepository(CleanarrDbContext db, IClock clock)
             ProtectRecentlyRequestedMovies = policy.ProtectRecentlyRequestedMovies,
             RecentlyRequestedGracePeriodTicks = policy.RecentlyRequestedGracePeriod.Ticks,
             RequesterWatchMinimumRequestAgeTicks = policy.RequesterWatchMinimumRequestAge.Ticks,
+            ClearSeerrRecordAfterDeletion = policy.ClearSeerrRecordAfterDeletion,
             CreatedUtc = clock.UtcNow,
             RuleWeights = ruleSettings
                 .Select(s => new ScoringRuleWeightEntity
@@ -140,6 +141,7 @@ public sealed class ScoringPolicyRepository(CleanarrDbContext db, IClock clock)
                 ProtectRecentlyRequestedMovies = entity.ProtectRecentlyRequestedMovies,
                 RecentlyRequestedGracePeriod = TimeSpan.FromTicks(entity.RecentlyRequestedGracePeriodTicks),
                 RequesterWatchMinimumRequestAge = TimeSpan.FromTicks(entity.RequesterWatchMinimumRequestAgeTicks),
+                ClearSeerrRecordAfterDeletion = entity.ClearSeerrRecordAfterDeletion,
             },
             RuleSettings = NormalizeRuleSettings(entity.RuleWeights),
         };

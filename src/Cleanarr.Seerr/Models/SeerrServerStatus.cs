@@ -12,4 +12,12 @@ namespace Cleanarr.Seerr.Models;
 ///     Whether the key's user has <c>ADMIN</c> or <c>MANAGE_USERS</c>, which the requester watch signal needs. Without
 ///     either, Seerr leaves every user's Plex account link out and <see cref="ISeerrClient.GetUsersAsync" /> fails.
 /// </param>
-public sealed record SeerrServerStatus(string Version, bool CanViewAllRequests, bool CanReadUserPlexAccounts = false);
+/// <param name="CanManageRequests">
+///     Whether the key's user has <c>ADMIN</c> or <c>MANAGE_REQUESTS</c>, which clearing a media record after a deletion
+///     needs (design 09). Without either, Seerr refuses <see cref="ISeerrClient.DeleteMediaRecordAsync" /> with 403.
+/// </param>
+public sealed record SeerrServerStatus(
+    string Version,
+    bool CanViewAllRequests,
+    bool CanReadUserPlexAccounts = false,
+    bool CanManageRequests = false);

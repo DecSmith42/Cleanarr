@@ -120,9 +120,12 @@ public sealed class RankingSettingsService : IRankingSettingsService
             RequesterWatchMinimumRequestAge = RequesterWatchAgeLimits.Validate(
                 update.RequesterWatchMinimumRequestAge ?? current.Policy.RequesterWatchMinimumRequestAge,
                 nameof(update)),
+            ClearSeerrRecordAfterDeletion =
+                update.ClearSeerrRecordAfterDeletion ?? current.Policy.ClearSeerrRecordAfterDeletion,
         };
 
         RecentlyRequestedWindowLimits.Validate(updatedPolicy.RecentlyRequestedGracePeriod, nameof(update));
+        SeerrClearSetting.Validate(updatedPolicy.ClearSeerrRecordAfterDeletion, nameof(update));
 
         var saved = await _policyStore
             .SaveNewVersionAsync(updatedPolicy, update.RuleSettings, cancellationToken)

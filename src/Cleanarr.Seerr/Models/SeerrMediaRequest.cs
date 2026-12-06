@@ -31,4 +31,18 @@ public sealed record SeerrMediaRequest(
     DateTimeOffset RequestedUtc,
     int? RequesterId,
     string? RequesterDisplayName
-);
+)
+{
+    /// <summary>
+    ///     Seerr's ID for the media record the request belongs to, or null when Seerr did not supply a positive one. It is
+    ///     Seerr's internal row ID, not user data. Clearing a Seerr record after a deletion (design 09) deletes the record
+    ///     by this ID, so a request without it can never name the record to clear.
+    /// </summary>
+    public int? MediaId { get; init; }
+
+    /// <summary>
+    ///     The 4K status of the request's media record, or null when Seerr did not send it or sent a value this version
+    ///     does not know. Null is never read as <see cref="SeerrMediaStatus.Unknown" />.
+    /// </summary>
+    public SeerrMediaStatus? MediaStatus4k { get; init; }
+}

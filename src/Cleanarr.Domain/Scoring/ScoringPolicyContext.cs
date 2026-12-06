@@ -16,6 +16,12 @@ public sealed record ScoringPolicyContext
     /// </summary>
     public bool ProtectRecentlyRequestedMovies { get; init; }
 
+    /// <summary>
+    ///     Whether a confirmed movie deletion is followed by clearing the movie's Seerr media record (design 09 D11). Off
+    ///     by default, and no settings surface can turn it on yet: both settings services refuse it.
+    /// </summary>
+    public bool ClearSeerrRecordAfterDeletion { get; init; }
+
     /// <summary>How long after the latest counted Seerr request a movie stays protected. Defaults to 90 days.</summary>
     public TimeSpan RecentlyRequestedGracePeriod
     {

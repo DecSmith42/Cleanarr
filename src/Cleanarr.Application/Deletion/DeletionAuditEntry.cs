@@ -23,7 +23,7 @@ public enum DeletionTrigger
 
     /// <summary>
     ///     A scheduled automation run under an Execute-mode automation policy. The public delete methods and
-    ///     <see cref="DeletionAuditor.ExecuteAsync" /> refuse it: only the automation runner may record it, and no
+    ///     <c>DeletionAuditor.ExecuteAsync</c> refuse it: only the automation runner may record it, and no
     ///     version of Cleanarr has that runner yet.
     /// </summary>
     Automated,
@@ -287,4 +287,11 @@ public sealed record DeletionAuditEntry
     ///     before its write-ahead.
     /// </summary>
     public IReadOnlyList<DeletionAuditStep> Steps { get; init; } = [];
+
+    /// <summary>
+    ///     The Seerr clear that followed a <see cref="DeletionAuditOutcome.Deleted" /> movie or series entry (design 09),
+    ///     or null when there was none. It never changes <see cref="Outcome" /> or <see cref="DeleteRequestSent" />, and
+    ///     no review, D17 exclusion or automation check reads it.
+    /// </summary>
+    public SeerrClearSummary? SeerrClear { get; init; }
 }

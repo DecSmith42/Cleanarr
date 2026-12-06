@@ -133,6 +133,67 @@ public sealed class RequesterWatchSettingsTests
         ]));
     }
 
+    // Design 09 PR 3: the clear flag is stored but cannot be turned on until PR 4.
+
+    [Fact]
+    public async Task MovieSave_RefusesToTurnTheSeerrClearOn_AndSavesNothing()
+    {
+        var store = new MemoryPolicyStore();
+
+        var exception = await Assert.ThrowsAsync<ArgumentException>(() => Service(store)
+            .SaveScoringPolicyAsync(Update(null) with
+            {
+                ClearSeerrRecordAfterDeletion = true,
+            }));
+
+        Assert.StartsWith(SeerrClearSetting.NotAvailableMessage, exception.Message, StringComparison.Ordinal);
+        Assert.Equal(0, store.Saves);
+    }
+
+    [Fact]
+    public async Task MovieSave_KeepsTheSeerrClearOff()
+    {
+        var service = Service(new MemoryPolicyStore());
+
+        Assert.False((await service.GetScoringPolicyAsync()).Policy.ClearSeerrRecordAfterDeletion);
+        Assert.False((await service.SaveScoringPolicyAsync(Update(null))).Policy.ClearSeerrRecordAfterDeletion);
+
+        Assert.False((await service.SaveScoringPolicyAsync(Update(null) with
+            {
+                ClearSeerrRecordAfterDeletion = false,
+            }))
+            .Policy
+            .ClearSeerrRecordAfterDeletion);
+    }
+
+    [Fact]
+    public async Task TvSave_RefusesToTurnTheSeerrClearOn()
+    {
+        var stores = new TvMemoryStores();
+        var service = new TvRankingSettingsService(stores, stores, new FakeSeerrRequestHistoryProvider());
+
+        var exception = await Assert.ThrowsAsync<ArgumentException>(() => service.SavePolicyAsync(new()
+        {
+            ClearSeerrRecordAfterDeletion = true,
+        }));
+
+        Assert.StartsWith(SeerrClearSetting.NotAvailableMessage, exception.Message, StringComparison.Ordinal);
+        Assert.False((await service.GetPolicyAsync()).ClearSeerrRecordAfterDeletion);
+    }
+
+    [Fact]
+    public void TheSeerrClear_IsOffByDefault_AndMapsToTheDomain()
+    {
+        Assert.False(new TvPolicySettings().ClearSeerrRecordAfterDeletion);
+        Assert.False(new SeriesPolicy().ClearSeerrRecordAfterDeletion);
+
+        Assert.True(TvMapping.ToDomain(new TvPolicySettings
+            {
+                ClearSeerrRecordAfterDeletion = true,
+            })
+            .ClearSeerrRecordAfterDeletion);
+    }
+
     private static ScoringPolicyUpdate Update(TimeSpan? minimumAge) =>
         new()
         {

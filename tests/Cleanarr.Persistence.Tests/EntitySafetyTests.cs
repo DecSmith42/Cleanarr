@@ -61,6 +61,7 @@ public sealed class EntitySafetyTests
         typeof(AutomationRunItemReasonEntity),
         typeof(AutomationRunReviewEntity),
         typeof(DeletionAuditReviewEntity),
+        typeof(DeletionAuditFollowUpEntity),
     ];
 
     public static IEnumerable<object[]> EntityTypeCases() =>
@@ -100,6 +101,7 @@ public sealed class EntitySafetyTests
     [InlineData(typeof(DeletionAuditContributionEntity))]
     [InlineData(typeof(DeletionAuditReviewEntity))]
     [InlineData(typeof(DeletionAuditStepEntity))]
+    [InlineData(typeof(DeletionAuditFollowUpEntity))]
     [InlineData(typeof(MovieAutomationPolicyEntity))]
     [InlineData(typeof(TvAutomationPolicyEntity))]
     [InlineData(typeof(AutomationControlEventEntity))]
@@ -263,5 +265,37 @@ public sealed class EntitySafetyTests
             properties
                 .Where(p => p.PropertyType == typeof(string))
                 .Select(p => p.Name));
+    }
+
+    /// <summary>
+    ///     Design 09 section 9.3: a Seerr clear row holds fixed integer codes, Seerr's internal media ID, the policy
+    ///     version and instants only. No title, requester, request ID, URL or exception text, and no string at all.
+    /// </summary>
+    [Fact]
+    public void DeletionAuditFollowUpEntity_StoresCodesIdsAndInstantsOnly()
+    {
+        var properties = typeof(DeletionAuditFollowUpEntity)
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .ToList();
+
+        Assert.DoesNotContain(properties, p => p.PropertyType == typeof(string));
+
+        Assert.DoesNotContain(properties,
+            p => new[] { "title", "name", "request", "user", "url", "uri", "message", "exception", "path" }.Any(f =>
+                p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)));
+
+        Assert.Equal([
+                nameof(DeletionAuditFollowUpEntity.AuditEntryId),
+                nameof(DeletionAuditFollowUpEntity.Kind),
+                nameof(DeletionAuditFollowUpEntity.State),
+                nameof(DeletionAuditFollowUpEntity.Reason),
+                nameof(DeletionAuditFollowUpEntity.FailureCategory),
+                nameof(DeletionAuditFollowUpEntity.SeerrMediaId),
+                nameof(DeletionAuditFollowUpEntity.PolicyVersion),
+                nameof(DeletionAuditFollowUpEntity.PlannedUtc),
+                nameof(DeletionAuditFollowUpEntity.SentUtc),
+                nameof(DeletionAuditFollowUpEntity.CompletedUtc),
+            ],
+            properties.Select(p => p.Name));
     }
 }

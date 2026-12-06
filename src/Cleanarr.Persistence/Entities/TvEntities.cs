@@ -17,6 +17,9 @@ public sealed class TvPolicyEntity
     public long RequesterWatchMinimumRequestAgeTicks { get; set; } = TimeSpan.FromDays(30)
         .Ticks;
 
+    /// <summary>Whether a confirmed deletion clears the Seerr media record (design 09). Rows stored before it read false.</summary>
+    public bool ClearSeerrRecordAfterDeletion { get; set; }
+
     public long LatestAiringGracePeriodTicks { get; set; }
 
     public long RecentlyAddedGracePeriodTicks { get; set; }

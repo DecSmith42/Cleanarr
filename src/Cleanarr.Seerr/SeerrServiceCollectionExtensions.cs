@@ -3,7 +3,7 @@ namespace Cleanarr.Seerr;
 public static class SeerrServiceCollectionExtensions
 {
     /// <summary>
-    ///     Registers the typed, read-only Seerr client. Call it only when Seerr is configured; without it, the application
+    ///     Registers the typed Seerr client. Call it only when Seerr is configured; without it, the application
     ///     layer falls back to <see cref="UnconfiguredSeerrClient" />.
     /// </summary>
     public static IServiceCollection AddSeerrClient(this IServiceCollection services, Action<SeerrOptions> configure)

@@ -115,6 +115,7 @@ internal sealed class SeriesDeletionRevalidator(
             .ConfigureAwait(false);
 
         audit.RevalidationPolicyVersion = settings.PolicyVersion;
+        audit.ClearSeerrRecordAfterDeletion = settings.ClearSeerrRecordAfterDeletion;
         var policy = TvMapping.ToDomain(settings);
 
         var rules = (await protections
@@ -130,6 +131,11 @@ internal sealed class SeriesDeletionRevalidator(
         {
             audit.Title = snapshot.Item.Title;
             audit.Ranking = ToAuditRanking(snapshot.RunId, snapshot.Item);
+
+            // The earlier of the run's start and the snapshot's evaluation, so the Seerr clear's cut-off is never late.
+            audit.RankingStartedUtc = snapshot.StartedUtc < snapshot.Item.EvaluatedUtc
+                ? snapshot.StartedUtc
+                : snapshot.Item.EvaluatedUtc;
         }
 
         var requestRead = await TryGetRequestHistoryAsync(policy, cancellationToken)
@@ -163,10 +169,19 @@ internal sealed class SeriesDeletionRevalidator(
         if (vetoes.Count > 0 || current is null || ranked is not { } rankedItem)
             throw new DeletionRefusedException(vetoes);
 
+        // The catalog the Seerr clear judges TV request conflicts against, with the target as revalidation resolved it.
+        var identity = current.Value.Input.Identity;
+
+        audit.SeriesCatalog = catalog
+            .Select(other => other.Id == identity.SonarrId
+                ? identity
+                : new SeriesIdentity(other.Id, other.TvdbId, other.TmdbId, other.ImdbId))
+            .ToArray();
+
         return new(current.Value.Input, current.Value.Evaluation, policy, rules, rankedItem.RunId, rankedItem.Item);
     }
 
-    private async Task<(Guid RunId, TvRankingItem Item)?> GetLatestRankedItemAsync(
+    private async Task<(Guid RunId, DateTimeOffset StartedUtc, TvRankingItem Item)?> GetLatestRankedItemAsync(
         int sonarrId,
         CancellationToken cancellationToken)
     {
@@ -183,7 +198,7 @@ internal sealed class SeriesDeletionRevalidator(
 
         return item is null
             ? null
-            : (run.RunId, item);
+            : (run.RunId, run.StartedUtc, item);
     }
 
     private static DeletionAuditRanking ToAuditRanking(Guid runId, TvRankingItem item) =>
