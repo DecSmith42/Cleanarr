@@ -24,6 +24,12 @@ public static class SeasonBulkDeletion
         "Sonarr's media-management settings changed while the deletion was being prepared, so nothing was deleted.";
 
     /// <summary>
+    ///     Why nothing is sent: a preflight read another series, or another season, than the selected target.
+    /// </summary>
+    public const string IdentityChangedReason =
+        "A selected season's series changed while the deletion was being prepared, so nothing was deleted.";
+
+    /// <summary>
     ///     Selects the seasons ranked 1 through <paramref name="throughRank" /> in <paramref name="preview" />, which must
     ///     be the season preview just reloaded. Nothing is selected, with a fixed reason, unless that preview is
     ///     available, and never in volume mode, where the season preview is withheld.
@@ -63,6 +69,29 @@ public static class SeasonBulkDeletion
             .Select(preflight => (preflight.RecycleBinConfigured, preflight.SonarrAutoUnmonitor))
             .Distinct()
             .Count() <= 1;
+    }
+
+    /// <summary>
+    ///     Whether each preflight read the season it was asked for, in the series the selected target was ranked under:
+    ///     the same Sonarr ID, season number and series TVDb ID, in the same order. The preflight reads the latest
+    ///     completed run when it runs, so a TV run that completes while the deletion is prepared can give a Sonarr ID
+    ///     another series identity; the requests carry the preflight's identity, and the confirmation names the targets
+    ///     from the overview loaded before the preflights, so the two must agree before anything is confirmed. A target
+    ///     with no series TVDb ID never agrees.
+    /// </summary>
+    public static bool PreflightsMatchTargets(
+        IReadOnlyList<TvSeasonRankingItem> targets,
+        IReadOnlyList<SeasonDeletionPreflight> preflights)
+    {
+        ArgumentNullException.ThrowIfNull(targets);
+        ArgumentNullException.ThrowIfNull(preflights);
+
+        return targets.Count == preflights.Count
+            && targets
+                .Zip(preflights)
+                .All(pair => pair.First.SonarrId == pair.Second.SonarrId
+                    && pair.First.SeasonNumber == pair.Second.SeasonNumber
+                    && pair.First.SeriesTvdbId == pair.Second.SeriesTvdbId);
     }
 
     /// <summary>
@@ -127,7 +156,7 @@ public static class SeasonBulkDeletion
     /// <summary>
     ///     Runs the confirmed requests one at a time, in order, through <paramref name="service" />. Each attempt is sent
     ///     with <see cref="CancellationToken.None" />, as a single-row attempt is; <paramref name="stopToken" /> is checked
-    ///     only between attempts, so a closed page starts no further season. A thrown attempt stopped before its
+    ///     only between attempts, so a disposed page starts no further season. A thrown attempt stopped before its
     ///     write-ahead, so nothing was sent, and the loop goes on (a refusal, a busy target, a changed identity, an
     ///     unavailable audit or a source failure). After the attempt that the stop rule names, and after
     ///     <paramref name="stopToken" /> is cancelled, every remaining season is reported as not attempted.

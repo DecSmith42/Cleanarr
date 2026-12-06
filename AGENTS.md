@@ -367,20 +367,22 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   one `ISonarrSeasonManagementService.DeleteSeasonAsync` attempt with `DeletionTrigger.Bulk`, so it gets the full
   revalidation, the target lock, its own session gate check and the step audit; the season service and the revalidators
   are unchanged. The page reloads the overview first (the page session's deleted series and the D17 exclusions left
-  out), and `SelectTargets` refuses with nothing sent in volume mode or unless the reloaded season preview is
-  available, then takes its seasons ranked 1 through the chosen rank. The page runs the read-only preflight for every
-  target, one at a time, and sends nothing if any fails or they read different Sonarr settings
+  out), and `SelectTargets` refuses with nothing sent in volume mode or unless the reloaded season preview is available,
+  then takes its seasons ranked 1 through the chosen rank. The page runs the read-only preflight for every target, one
+  at a time, and sends nothing if any fails, if any read another Sonarr ID, season or series TVDb ID than its reloaded
+  target (`PreflightsMatchTargets`; a TV run can complete between the reload and a preflight, and the requests carry the
+  preflight's identity while the dialog labels from the reload), or if they read different Sonarr settings
   (`SettingsAgree`). `SeasonBulkDeleteDialog` names each reloaded target with its current files and bytes and takes one
   required monitoring choice for all of them; `CreateRequests` builds each request from that season's own preflight
-  (`ConfirmedFileIds` and the expected settings), as the single-row dialog does. `RunAsync` sends the attempts one at
-  a time with `CancellationToken.None`, checks the page token only between attempts (where the page also shows
-  progress), and applies the stop rule of
-  design 06 section 11.8 in `StopsBulk`: it stops after an attempt that is Incomplete, Pending, Failed with a file
-  DELETE sent (`FileDeleteSent`: a file step counted as deleted, unknown or failed, which is exactly when the entry's
-  `DeleteRequestSent` is set), or whose outcome was not recorded. Deleted, Refused, Failed with only the unmonitor step
-  sent, and every thrown attempt (all of which stop before the write-ahead: refused, busy, identity changed, audit
-  unavailable, a source failure) go on. The rest are reported as not attempted. The page lists each season's result in
-  the season preview panel, removes nothing locally and reloads, so D17 marks every changed series.
+  (`ConfirmedFileIds` and the expected settings), as the single-row dialog does. `RunAsync` sends the attempts one at a
+  time with `CancellationToken.None`, checks the page token only between attempts (where the page also shows progress),
+  and applies the stop rule of design 06 section 11.8 in `StopsBulk`: it stops after an attempt that is Incomplete,
+  Pending, Failed with a file DELETE sent (`FileDeleteSent`: a file step counted as deleted, unknown or failed, which is
+  exactly when the entry's `DeleteRequestSent` is set), or whose outcome was not recorded. Deleted, Refused, Failed with
+  only the unmonitor step sent, and every thrown attempt (all of which stop before the write-ahead: refused, busy,
+  identity changed, audit unavailable, a source failure) go on. The rest are reported as not attempted. The page lists
+  each season's result in the season preview panel, removes nothing locally and reloads, so D17 marks every changed
+  series.
 - `DeletionAuditor` calls `IDeletionSessionGate` after revalidation and before the pending audit write, inside the same
   try, because a bulk delete is one event handler that the circuit guard never sees again. A refusal is audited as
   Refused with `DeleteRequestSent=false`, per item. Never call the gate inside the DELETE try: the pending row already
