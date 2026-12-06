@@ -247,7 +247,7 @@ public sealed class NotificationRepositoryTests : IDisposable
 
         await Repository.InsertSendAsync(send);
 
-        var due = Assert.Single(await Repository.GetDueRetriesAsync(NotificationChannelKind.Webhook, Now, 3));
+        var due = Assert.Single(await Repository.GetDueRetriesAsync(NotificationChannelKind.Webhook, Now, 3, Now.AddDays(-1)));
 
         Assert.Equal(send, due);
         Assert.Equal(TimeSpan.Zero, due.NextAttemptUtc!.Value.Offset);
@@ -359,17 +359,17 @@ public sealed class NotificationRepositoryTests : IDisposable
         await Repository.InsertSendAsync(final);
         await Repository.CompleteSendAsync(final.Id, new(NotificationSendStatus.Sent, null, 200, null));
 
-        var due = await Repository.GetDueRetriesAsync(NotificationChannelKind.Telegram, Now, 3);
+        var due = await Repository.GetDueRetriesAsync(NotificationChannelKind.Telegram, Now, 3, Now.AddDays(-1));
 
         Assert.Equal([dueOlder.Id, dueExactly.Id, dueLater.Id], due.Select(s => s.Id));
         Assert.All(due, s => Assert.Equal(NotificationFailureCategory.Unreachable, s.FailureCategory));
 
         Assert.Equal([exhausted.Id, dueOlder.Id, dueExactly.Id, dueLater.Id],
-            (await Repository.GetDueRetriesAsync(NotificationChannelKind.Telegram, Now, 4)).Select(s => s.Id));
+            (await Repository.GetDueRetriesAsync(NotificationChannelKind.Telegram, Now, 4, Now.AddDays(-1))).Select(s => s.Id));
 
-        Assert.Empty(await Repository.GetDueRetriesAsync(NotificationChannelKind.Telegram, Now, 1));
+        Assert.Empty(await Repository.GetDueRetriesAsync(NotificationChannelKind.Telegram, Now, 1, Now.AddDays(-1)));
 
-        Assert.Single(await Repository.GetDueRetriesAsync(NotificationChannelKind.Webhook, Now, 3));
+        Assert.Single(await Repository.GetDueRetriesAsync(NotificationChannelKind.Webhook, Now, 3, Now.AddDays(-1)));
     }
 
     [Fact]
@@ -491,6 +491,67 @@ public sealed class NotificationRepositoryTests : IDisposable
         Assert.Equal(3, await Repository.CountSendsSinceAsync(NotificationChannelKind.Telegram, Now.AddMinutes(-60)));
         Assert.Equal(1, await Repository.CountSendsSinceAsync(NotificationChannelKind.Webhook, Now.AddMinutes(-60)));
         Assert.Equal(0, await Repository.CountSendsSinceAsync(NotificationChannelKind.Telegram, Now.AddSeconds(1)));
+    }
+
+    [Fact]
+    public async Task CountSendsSinceAsync_CountsTheRetriesOfSendsLastTriedSinceTheTime()
+    {
+        // Created before the window but retried twice inside it: two requests.
+        var retried = Send(NotificationChannelKind.Telegram, Now.AddMinutes(-61)) with
+        {
+            LastAttemptUtc = Now.AddMinutes(-1),
+            Attempts = 3,
+        };
+
+        // Created and retried inside it: three requests.
+        var recent = Send(NotificationChannelKind.Telegram, Now.AddMinutes(-5)) with
+        {
+            LastAttemptUtc = Now.AddMinutes(-3),
+            Attempts = 3,
+        };
+
+        // Last tried before it: none.
+        var old = Send(NotificationChannelKind.Telegram, Now.AddMinutes(-70)) with
+        {
+            LastAttemptUtc = Now.AddMinutes(-65),
+            Attempts = 2,
+        };
+
+        await Repository.InsertSendAsync(retried);
+        await Repository.InsertSendAsync(recent);
+        await Repository.InsertSendAsync(old);
+
+        Assert.Equal(5, await Repository.CountSendsSinceAsync(NotificationChannelKind.Telegram, Now.AddMinutes(-60)));
+        Assert.Equal(0, await Repository.CountSendsSinceAsync(NotificationChannelKind.Webhook, Now.AddMinutes(-60)));
+    }
+
+    [Fact]
+    public async Task GetDueRetriesAsync_SkipsSendsCreatedBeforeTheGivenTime()
+    {
+        await InsertRetryableAsync(NotificationChannelKind.Telegram, Now.AddDays(-3), Now.AddDays(-2));
+        var recent = await InsertRetryableAsync(NotificationChannelKind.Telegram, Now.AddHours(-1), Now);
+
+        var due = await Repository.GetDueRetriesAsync(NotificationChannelKind.Telegram, Now, 3, Now.AddDays(-1));
+
+        Assert.Equal([recent.Id], due.Select(s => s.Id));
+    }
+
+    [Fact]
+    public async Task ApplyRetentionAsync_KeepsAnOldResolvedEventThatAKeptSendStillCarries()
+    {
+        var recentSend = Send(NotificationChannelKind.Telegram, Now);
+        await Repository.InsertSendAsync(recentSend);
+
+        await Repository.TryInsertEventAsync(Event(NotificationChannelKind.Telegram,
+            "unresolved:carried",
+            NotificationEventStatus.Carried,
+            Now.AddDays(-1),
+            recentSend.Id));
+
+        var none = new HashSet<string>(StringComparer.Ordinal);
+
+        Assert.Equal(new(0, 0, 0), await Repository.ApplyRetentionAsync(Now, none, 500));
+        Assert.Equal(["unresolved:carried"], (await EventRowsAsync()).Select(e => e.EventKey));
     }
 
     [Fact]

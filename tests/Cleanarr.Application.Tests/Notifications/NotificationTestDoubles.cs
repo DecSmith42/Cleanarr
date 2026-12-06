@@ -187,13 +187,18 @@ internal sealed class MemoryNotificationStore : INotificationStore
         CancellationToken cancellationToken = default)
     {
         lock (_gate)
-            return Task.FromResult(_sends.Count(send => send.Channel == channel && send.CreatedUtc >= since));
+            return Task.FromResult(
+                _sends.Count(send => send.Channel == channel && send.CreatedUtc >= since) +
+                _sends
+                    .Where(send => send.Channel == channel && send.Attempts > 1 && send.LastAttemptUtc >= since)
+                    .Sum(send => send.Attempts - 1));
     }
 
     public Task<IReadOnlyList<NotificationSendRecord>> GetDueRetriesAsync(
         NotificationChannelKind channel,
         DateTimeOffset utc,
         int maxAttempts,
+        DateTimeOffset createdSince,
         CancellationToken cancellationToken = default)
     {
         lock (_gate)
@@ -203,7 +208,8 @@ internal sealed class MemoryNotificationStore : INotificationStore
                                    send.Status == NotificationSendStatus.Failed &&
                                    send.NextAttemptUtc is { } next &&
                                    next <= utc &&
-                                   send.Attempts < maxAttempts)
+                                   send.Attempts < maxAttempts &&
+                                   send.CreatedUtc >= createdSince)
                     .OrderBy(send => send.CreatedUtc),
             ]);
     }
@@ -362,6 +368,7 @@ internal sealed class MemoryNotificationStore : INotificationStore
                              .Where(row => row.EventKey.StartsWith(NotificationEventKeys.UnresolvedPrefix,
                                                StringComparison.Ordinal) &&
                                            row.Status != NotificationEventStatus.Held &&
+                                           row.SendId is null &&
                                            row.CreatedUtc < cutoff &&
                                            !stillUnresolvedKeys.Contains(row.EventKey))
                              .Take(batchSize)

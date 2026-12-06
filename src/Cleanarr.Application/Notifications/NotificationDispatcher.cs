@@ -332,7 +332,11 @@ public sealed class NotificationDispatcher(
         if (room > 0)
         {
             var retries = await store
-                .GetDueRetriesAsync(channel, now, NotificationLimits.MaxAttempts, stopping)
+                .GetDueRetriesAsync(channel,
+                    now,
+                    NotificationLimits.MaxAttempts,
+                    now - NotificationLimits.MaxEventAge,
+                    stopping)
                 .ConfigureAwait(false);
 
             foreach (var retry in retries)
@@ -358,7 +362,7 @@ public sealed class NotificationDispatcher(
             if (stopping.IsCancellationRequested)
                 return false;
 
-            await SendDigestAsync(services, store, channel, settings, tally)
+            await SendDigestAsync(services, store, channel, settings, tally, stopping)
                 .ConfigureAwait(false);
 
             room--;
@@ -436,7 +440,7 @@ public sealed class NotificationDispatcher(
 
             if (room > 0)
             {
-                await SendNewAsync(services, store, channel, message.Key, [.. message], settings, tally)
+                await SendNewAsync(services, store, channel, message.Key, [.. message], settings, tally, stopping)
                     .ConfigureAwait(false);
 
                 room--;
@@ -475,7 +479,8 @@ public sealed class NotificationDispatcher(
         NotificationKind kind,
         IReadOnlyList<NotificationCandidate> candidates,
         NotificationSettings settings,
-        Tally tally)
+        Tally tally,
+        CancellationToken stopping)
     {
         var now = clock.UtcNow;
         var send = NewSend(channel, kind, settings, now);
@@ -511,7 +516,7 @@ public sealed class NotificationDispatcher(
 
         var message = _composer.Compose(send.Id, kind, carried, settings, now, titles);
 
-        await DeliverAsync(services, store, send, message, tally)
+        await DeliverAsync(services, store, send, message, tally, stopping)
             .ConfigureAwait(false);
     }
 
@@ -524,7 +529,8 @@ public sealed class NotificationDispatcher(
         INotificationStore store,
         NotificationChannelKind channel,
         NotificationSettings settings,
-        Tally tally)
+        Tally tally,
+        CancellationToken stopping)
     {
         var now = clock.UtcNow;
         var send = NewSend(channel, NotificationKind.Digest, settings, now);
@@ -553,7 +559,7 @@ public sealed class NotificationDispatcher(
 
         var message = _composer.ComposeDigest(send.Id, claimed, latched, settings, now);
 
-        await DeliverAsync(services, store, send, message, tally)
+        await DeliverAsync(services, store, send, message, tally, stopping)
             .ConfigureAwait(false);
     }
 
@@ -608,7 +614,7 @@ public sealed class NotificationDispatcher(
             return false;
         }
 
-        await DeliverAsync(services, store, claimed, message, tally)
+        await DeliverAsync(services, store, claimed, message, tally, stopping)
             .ConfigureAwait(false);
 
         return true;
@@ -766,15 +772,32 @@ public sealed class NotificationDispatcher(
 
     /// <summary>
     ///     Sends one request through the channel's client and writes the result. The client takes no cancellation token
-    ///     and its timeout bounds the send; the result write is not cancelled. A client that throws counts as Unknown.
+    ///     and its timeout bounds the send; the result write is not cancelled. A client that throws counts as Unknown. Once
+    ///     shutdown has begun no new request starts: the send is recorded as failed before any byte left Cleanarr, so a
+    ///     later tick may try it again within the usual limits. A request already started is never cancelled.
     /// </summary>
     private async Task DeliverAsync(
         IServiceProvider services,
         INotificationStore store,
         NotificationSendRecord send,
         NotificationMessage message,
-        Tally tally)
+        Tally tally,
+        CancellationToken stopping)
     {
+        if (stopping.IsCancellationRequested)
+        {
+            await store
+                .CompleteSendAsync(send.Id,
+                    new(NotificationSendStatus.Failed,
+                        NotificationFailureCategory.Unknown,
+                        null,
+                        NextAttempt(send, retryable: true, clock.UtcNow)),
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+
+            return;
+        }
+
         NotificationSendResult result;
 
         try
@@ -828,13 +851,7 @@ public sealed class NotificationDispatcher(
 
         // Only a failure before any request byte left Cleanarr is sent again: at most three attempts, at least a minute
         // apart, and never past the maximum event age (section 6.4).
-        var next = now + NotificationLimits.RetryDelay;
-
-        var nextAttempt = result.Retryable &&
-                          send.Attempts < NotificationLimits.MaxAttempts &&
-                          next <= send.CreatedUtc + NotificationLimits.MaxEventAge
-            ? next
-            : (DateTimeOffset?)null;
+        var nextAttempt = NextAttempt(send, result.Retryable, now);
 
         CleanarrTelemetry.NotificationsFailed.Add(1,
             new("channel", channelName),
@@ -854,6 +871,17 @@ public sealed class NotificationDispatcher(
                 new(NotificationSendStatus.Failed, category, result.HttpStatus, nextAttempt),
                 CancellationToken.None)
             .ConfigureAwait(false);
+    }
+
+    private static DateTimeOffset? NextAttempt(NotificationSendRecord send, bool retryable, DateTimeOffset now)
+    {
+        var next = now + NotificationLimits.RetryDelay;
+
+        return retryable &&
+               send.Attempts < NotificationLimits.MaxAttempts &&
+               next <= send.CreatedUtc + NotificationLimits.MaxEventAge
+            ? next
+            : null;
     }
 
     private static NotificationSendRecord NewSend(

@@ -289,16 +289,28 @@ public sealed class NotificationRepository(IDbContextFactory<CleanarrDbContext> 
             .CreateDbContextAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        return await db
+        var sends = db
             .Set<NotificationSendEntity>()
-            .CountAsync(s => s.Channel == channelName && s.CreatedUtc >= since, cancellationToken)
+            .Where(s => s.Channel == channelName);
+
+        var created = await sends
+            .CountAsync(s => s.CreatedUtc >= since, cancellationToken)
             .ConfigureAwait(false);
+
+        // A retry updates its send in place, so retries are counted from the attempts of sends last tried since then.
+        var retries = await sends
+            .Where(s => s.Attempts > 1 && s.LastAttemptUtc >= since)
+            .SumAsync(s => s.Attempts - 1, cancellationToken)
+            .ConfigureAwait(false);
+
+        return created + retries;
     }
 
     public async Task<IReadOnlyList<NotificationSendRecord>> GetDueRetriesAsync(
         NotificationChannelKind channel,
         DateTimeOffset utc,
         int maxAttempts,
+        DateTimeOffset createdSince,
         CancellationToken cancellationToken = default)
     {
         var channelName = ChannelName(channel);
@@ -314,7 +326,8 @@ public sealed class NotificationRepository(IDbContextFactory<CleanarrDbContext> 
                         s.Status == Failed &&
                         s.NextAttemptUtc != null &&
                         s.NextAttemptUtc <= utc &&
-                        s.Attempts < maxAttempts)
+                        s.Attempts < maxAttempts &&
+                        s.CreatedUtc >= createdSince)
             .OrderBy(s => s.CreatedUtc)
             .ThenBy(s => s.Id)
             .ToListAsync(cancellationToken)
@@ -557,6 +570,7 @@ public sealed class NotificationRepository(IDbContextFactory<CleanarrDbContext> 
                 .Where(e => e.EventKey.StartsWith(unresolved) &&
                             e.CreatedUtc < cutoff &&
                             e.Status != Held &&
+                            e.SendId == null &&
                             !keep.Contains(e.EventKey))
                 .OrderBy(e => e.Sequence)
                 .Select(e => e.Sequence)
@@ -567,7 +581,7 @@ public sealed class NotificationRepository(IDbContextFactory<CleanarrDbContext> 
             if (resolvedIds.Count > 0)
                 eventsDeleted += await db
                     .Set<NotificationEventEntity>()
-                    .Where(e => resolvedIds.Contains(e.Sequence) && e.Status != Held)
+                    .Where(e => resolvedIds.Contains(e.Sequence) && e.Status != Held && e.SendId == null)
                     .ExecuteDeleteAsync(cancellationToken)
                     .ConfigureAwait(false);
         }

@@ -628,6 +628,76 @@ public sealed class NotificationDispatcherTests
     }
 
     [Fact]
+    public async Task RetriesSentOnEarlierTicks_StillTakePlacesInTheHourlyLimit()
+    {
+        // Ten sends this hour, and one more that has already been tried twice: twelve requests, so no room is left.
+        for (var index = 0; index < NotificationLimits.SendsPerHour - 2; index++)
+            _harness.Store.SeedSend(Sent(_harness.Clock.UtcNow.AddMinutes(-30)));
+
+        _harness.Store.SeedSend(Sent(_harness.Clock.UtcNow.AddMinutes(-2)) with
+        {
+            LastAttemptUtc = _harness.Clock.UtcNow.AddMinutes(-1),
+            Attempts = 2,
+            Status = NotificationSendStatus.Failed,
+            FailureCategory = NotificationFailureCategory.Unreachable,
+            HttpStatus = null,
+            NextAttemptUtc = _harness.Clock.UtcNow,
+        });
+
+        await TickAsync(_harness.CreateDispatcher());
+
+        Assert.Empty(Client.Messages);
+    }
+
+    [Fact]
+    public async Task ARetryOlderThanTheMaximumEventAge_IsNeverSent_HoweverLongTheProcessWasDown()
+    {
+        // The retry was due before the deadline, but the process was down until well after it.
+        _harness.Store.SeedSend(Sent(_harness.Clock.UtcNow - NotificationLimits.MaxEventAge - TimeSpan.FromDays(2)) with
+        {
+            Status = NotificationSendStatus.Failed,
+            FailureCategory = NotificationFailureCategory.Unreachable,
+            HttpStatus = null,
+            NextAttemptUtc = _harness.Clock.UtcNow - NotificationLimits.MaxEventAge - TimeSpan.FromDays(1),
+        });
+
+        await TickAsync(_harness.CreateDispatcher());
+
+        Assert.Empty(Client.Messages);
+    }
+
+    [Fact]
+    public async Task ShutdownDuringARetryClaim_StartsNoRequest_AndLeavesTheSendRetryable()
+    {
+        var failed = Sent(_harness.Clock.UtcNow.AddMinutes(-2)) with
+        {
+            Status = NotificationSendStatus.Failed,
+            FailureCategory = NotificationFailureCategory.Unreachable,
+            HttpStatus = null,
+            NextAttemptUtc = _harness.Clock.UtcNow.AddMinutes(-1),
+        };
+
+        _harness.Store.SeedSend(failed);
+
+        using var stopping = new CancellationTokenSource();
+
+        _harness.Store.BeforeClaim = () =>
+        {
+            stopping.Cancel();
+
+            return Task.CompletedTask;
+        };
+
+        await TickAsync(_harness.CreateDispatcher(), stopping.Token);
+
+        Assert.Empty(Client.Messages);
+
+        var send = Assert.Single(_harness.Store.Sends);
+        Assert.Equal(NotificationSendStatus.Failed, send.Status);
+        Assert.NotNull(send.NextAttemptUtc);
+    }
+
+    [Fact]
     public async Task TwoOverlappingClaimsOfOneRetry_SendItOnce()
     {
         Client.Result = call => call == 0

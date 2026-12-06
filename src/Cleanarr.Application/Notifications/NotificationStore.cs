@@ -185,20 +185,27 @@ public interface INotificationStore
         NotificationSendCompletion completion,
         CancellationToken cancellationToken = default);
 
-    /// <summary>How many sends of <paramref name="channel" /> were created at or after <paramref name="since" />.</summary>
+    /// <summary>
+    ///     How many requests <paramref name="channel" /> made at or after <paramref name="since" />: one for each send
+    ///     created since then, plus every retry of a send whose last attempt was since then. A retry adds no row, so it is
+    ///     counted from the send's attempts; a send retried across the window's edge counts all its retries, so the count
+    ///     can run a little high but never low.
+    /// </summary>
     Task<int> CountSendsSinceAsync(
         NotificationChannelKind channel,
         DateTimeOffset since,
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    ///     Failed sends of <paramref name="channel" /> with a next attempt time at or before <paramref name="utc" /> and
-    ///     fewer than <paramref name="maxAttempts" /> attempts, oldest first.
+    ///     Failed sends of <paramref name="channel" /> created at or after <paramref name="createdSince" />, with a next
+    ///     attempt time at or before <paramref name="utc" /> and fewer than <paramref name="maxAttempts" /> attempts,
+    ///     oldest first. A send older than that is never sent again, however long the process was down.
     /// </summary>
     Task<IReadOnlyList<NotificationSendRecord>> GetDueRetriesAsync(
         NotificationChannelKind channel,
         DateTimeOffset utc,
         int maxAttempts,
+        DateTimeOffset createdSince,
         CancellationToken cancellationToken = default);
 
     /// <summary>

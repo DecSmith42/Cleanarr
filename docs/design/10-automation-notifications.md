@@ -935,8 +935,15 @@ distinctive values that cannot appear by chance, for example a token `987654321:
 - **A retry rebuilds its message** from the event rows its send carried, because no message text is stored: runs are
   read again from the run store, kill-switch events by sequence, and unresolved attempts from the current set. An
   attempt reviewed in between drops out; a send left with nothing to describe is closed with its first failure category
-  and no next attempt. A retry adds no send row, but each retry sent takes a place in the tick's room, so the hour never
-  carries more than 12 requests. An unresolved-attempt retry waits for a tick that could read the unresolved set.
+  and no next attempt. A retry adds no send row, so the hourly count adds the retries of every send last tried within
+  the hour to the sends created in it, and each retry sent takes a place in the tick's room: the hour never carries
+  more than 12 requests. A send created more than 24 hours ago is never retried, however long the process was down. An
+  unresolved-attempt retry waits for a tick that could read the unresolved set.
+- **No request starts once shutdown has begun.** A send prepared when shutdown begins is recorded `Failed` with
+  `Unknown` before any byte left Cleanarr, with a next attempt inside the usual limits; a request already started
+  finishes and its result is written.
+- **Retention keeps an old unresolved event row while a kept send still carries it**; once that send goes, the row is
+  detached and may go on a later tick.
 - **A held latched run is named in the digest's `Runs`** (an allowlist field) as well as in its kind line, so the digest
   opens with the latched line and is never silent. A digest line's earliest time is when its first event was held,
   because an event row records when it was written, not when the event happened.
