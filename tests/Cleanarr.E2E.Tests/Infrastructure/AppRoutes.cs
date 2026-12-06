@@ -9,9 +9,6 @@ public static class AppRoutes
     /// <summary>The independent service-status page.</summary>
     public const string Status = "/status";
 
-    /// <summary>The Radarr movie inventory page.</summary>
-    public const string Radarr = "/radarr";
-
     /// <summary>The cleanup ranking page.</summary>
     public const string Ranking = "/ranking/movies";
 
@@ -75,7 +72,6 @@ public static class AppRoutes
     [
         Home,
         Status,
-        Radarr,
         Ranking,
         Settings,
         RankingSettings,
@@ -102,7 +98,6 @@ public static class AppRoutes
         {
             Home => "Overview",
             Status => "Service status",
-            Radarr => "Radarr",
             Ranking or LegacyRanking => "Movie ranking",
             Settings or RankingSettings or LegacyRankingSettings or LegacyMovieRankingSettings => "Movie ranking settings",
             TvRanking => "TV ranking",
@@ -123,7 +118,6 @@ public static class AppRoutes
         {
             Home => "Your media library, under control.",
             Status => "Service status",
-            Radarr => "Radarr movies",
             Ranking or LegacyRanking => "Movie ranking",
             Settings or RankingSettings or LegacyRankingSettings or LegacyMovieRankingSettings => "Movie ranking settings",
             TvRanking => "TV ranking",

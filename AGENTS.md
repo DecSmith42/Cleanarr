@@ -81,7 +81,6 @@ implemented.
 |---|---|
 | `/` | Static product overview |
 | `/status` | Independent Radarr, Sonarr, Plex, and Tautulli checks, plus an optional Seerr check, which says whether the key can read users' Plex accounts while either library's requester rule is on |
-| `/radarr` | Radarr movies with display-only Tautulli watch statistics matched by title/year |
 | `/ranking/movies` | Movie ranking, credits/protection actions, preview recommendations, the Radarr recycle-bin warning, and confirmed Radarr deletion |
 | `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations with a Whole series / Seasons toggle, the Sonarr recycle-bin warning, confirmed Sonarr deletion (whole series, or the season preview through a rank), and season tables with Protect season and a confirmed season delete action in the details |
 | `/deletions` | Deletion audit trail (most recent attempts first), with a Needs review section and review dialog; season attempts show their target season, a step summary, the post-check and an expandable step list |
@@ -97,8 +96,7 @@ implemented.
 | `POST /account/logout` | Ends every session; anonymous route that acts only for a signed-in caller with a valid token |
 | `/Error`, `/not-found` | Production error and status-code pages; `/Error` is anonymous and static, `/not-found` needs a session |
 
-TMDb participates in ranking but has no `/status` card. The ranking workflow correlates stable TMDb/IMDb identities; the
-separate `/radarr` display page uses title/year matching.
+TMDb participates in ranking but has no `/status` card. The ranking workflow correlates stable TMDb/IMDb identities.
 `/ranking` remains an alias for the movie ranking page.
 Every route not marked anonymous above requires a session. An anonymous request for one, including an unknown URL, gets
 a redirect to `/login`; anonymous `/_blazor` requests get `401`.

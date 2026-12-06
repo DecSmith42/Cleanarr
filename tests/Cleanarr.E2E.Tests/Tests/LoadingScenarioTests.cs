@@ -46,41 +46,6 @@ public sealed class LoadingScenarioTests(LoadingScenarioFixture fixture)
     [Theory]
     [InlineData(Viewport.Desktop)]
     [InlineData(Viewport.Mobile)]
-    public Task Radarr_DisablesRefreshAndShowsProgressWhileLoading(Viewport viewport) =>
-        RunAsync(viewport,
-            AppRoutes.Radarr,
-            async session =>
-            {
-                var page = session.Page;
-                var refresh = Ui.Button(page, "Refresh");
-
-                await Expect(refresh)
-                    .ToBeEnabledAsync();
-
-                await refresh.ClickAsync();
-
-                await Expect(refresh)
-                    .ToBeDisabledAsync();
-
-                await Expect(Ui.ProgressIndicator(page)
-                        .First)
-                    .ToBeVisibleAsync();
-
-                await Expect(refresh)
-                    .ToBeEnabledAsync();
-
-                var table = page.GetByTestId("radarr-movies-table");
-
-                await Expect(Ui.CellsFor(table, "Title"))
-                    .ToHaveCountAsync(3);
-
-                await Expect(table)
-                    .ToContainTextAsync("Tidewater Ledger");
-            });
-
-    [Theory]
-    [InlineData(Viewport.Desktop)]
-    [InlineData(Viewport.Mobile)]
     public Task Ranking_WarnsThatNoRunHasCompletedYet(Viewport viewport) =>
         RunAsync(viewport,
             AppRoutes.Ranking,

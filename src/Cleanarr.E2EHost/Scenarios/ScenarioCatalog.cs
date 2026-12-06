@@ -213,8 +213,8 @@ internal static class ScenarioCatalog
         var longAgo = utcNow.AddYears(-2);
 
         // Radarr-side movies mirroring the seven candidates ScenarioSeeder.SeedProtectedIncompleteAsync
-        // builds directly against the domain evaluators, so /radarr lists the same synthetic titles the
-        // ranking page's protected/incomplete rows refer to.
+        // builds directly against the domain evaluators, so the fake Radarr holds the same synthetic titles
+        // the ranking page's protected/incomplete rows refer to.
         var movies = new[]
         {
             MovieBuilder.Create(300_001, "Cinder Vale", 2018, true, 6_500_000_000, longAgo, longAgo),

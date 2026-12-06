@@ -70,7 +70,6 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 |---|---|
 | `/` | Product overview |
 | `/status` | Independent Radarr, Sonarr, Plex, and Tautulli health checks, plus an optional Seerr check |
-| `/radarr` | Radarr movie inventory joined with Tautulli watch counts and last-watched dates |
 | `/ranking/movies` | Movie ranking, credits, protection actions, preview recommendations, a Radarr recycle-bin warning, and confirmed Radarr deletion |
 | `/ranking/tv` | Whole-series TV ranking, explanations, protection actions, whole-series or season preview recommendations, a Sonarr recycle-bin warning, confirmed Sonarr deletion (whole series, or seasons through a rank of the season preview), and season rows with Protect season and a confirmed season delete action |
 | `/storage` | Read-only storage overview: each library's free space and preview, or, with several volumes, every volume with its movie and TV previews and their combined projection on the same volume, with both recycle-bin warnings |
@@ -87,9 +86,6 @@ Existing `/ranking` links remain an alias for the movie ranking page. The old se
 Each settings tab saves on its own, and every save creates a new version. A tab shows only its own settings; switching
 to another tab, or following any other link in the app, while a tab has unsaved changes asks whether to discard them. On
 a phone a **Settings section** select replaces the tab bar.
-
-The Radarr inventory page matches its display-only Tautulli statistics by title and year. The ranking workflow uses the
-more conservative stable-ID correlation described above.
 
 ## Ranking behavior
 
