@@ -1,5 +1,6 @@
 using Cleanarr.Application.Automation;
 using Cleanarr.Application.Deletion;
+using Cleanarr.Application.Notifications;
 using Cleanarr.Application.Television;
 
 namespace Cleanarr.Persistence.DependencyInjection;
@@ -56,6 +57,7 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<ITvAutomationPolicyStore, TvAutomationPolicyRepository>();
         services.AddScoped<IAutomationControlStore, AutomationControlRepository>();
         services.AddScoped<IAutomationRunStore, AutomationRunRepository>();
+        services.AddScoped<INotificationStore, NotificationRepository>();
 
         return services;
     }

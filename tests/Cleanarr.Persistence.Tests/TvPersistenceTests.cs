@@ -862,7 +862,8 @@ public sealed class TvPersistenceTests : IDisposable
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'Tv%' " +
                 "AND name NOT LIKE 'DeletionAudit%' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__EF%' " +
                 "AND name NOT LIKE '%StorageAllocations' AND name NOT LIKE '%VolumeMeasurements' " +
-                "AND name NOT LIKE 'Automation%' AND name NOT LIKE 'MovieAutomation%'";
+                "AND name NOT LIKE 'Automation%' AND name NOT LIKE 'MovieAutomation%' " +
+                "AND name NOT LIKE 'Notification%'";
 
             await using var reader = await command.ExecuteReaderAsync();
 
