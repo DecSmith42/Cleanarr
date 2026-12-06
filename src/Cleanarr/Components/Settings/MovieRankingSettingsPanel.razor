@@ -1,4 +1,5 @@
 @using Cleanarr.Application.Scoring
+@using Cleanarr.Domain.Scoring.Rules
 @inject IWebHostEnvironment HostEnvironment
 @inject CleanarrApplicationOptions ApplicationOptions
 @inject IRankingSettingsService SettingsService
@@ -128,14 +129,39 @@
             <RowTemplate>
                 <MudTd DataLabel="Rule">@context.DisplayName</MudTd>
                 <MudTd DataLabel="Enabled">
-                    <MudSwitch T="bool" @bind-Value="context.IsEnabled" Color="Color.Primary"/>
+                    <MudSwitch T="bool" @bind-Value="context.IsEnabled" Color="Color.Primary"
+                               aria-label="@($"Enable {context.DisplayName}")"/>
                 </MudTd>
                 <MudTd DataLabel="Weight">
                     <MudNumericField T="double" @bind-Value="context.Weight" Min="0" Step="0.1"
-                                     Disabled="@(!context.IsEnabled)"/>
+                                     Disabled="@(!context.IsEnabled)"
+                                     aria-label="@($"{context.DisplayName} weight")"/>
                 </MudTd>
             </RowTemplate>
         </MudTable>
+
+        <MudText Typo="Typo.subtitle1" Class="mt-4">Requester has not watched</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            Off by default. Adds cleanup pressure when the people who requested a movie in Seerr have not played it in
+            the watch lookback window, matched through their Plex accounts in Tautulli. A requester who cannot be matched,
+            whose request predates the lookback window, or whose latest request is newer than the minimum request age
+            counts as having watched. It needs a Seerr API key with the Admin or Manage Users permission and a Tautulli
+            admin API key; if either user list cannot be read, every requested movie has insufficient data.
+        </MudText>
+        @if (!_seerrConfigured && RequesterRuleEnabled)
+        {
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-2"
+                      data-testid="requester-watch-seerr-warning">
+                Seerr is not configured, so every movie will have insufficient data while this rule is on.
+            </MudAlert>
+        }
+        <MudGrid Class="mt-2">
+            <MudItem xs="12" sm="6" md="4">
+                <MudNumericField T="double" Label="Minimum request age (days)"
+                                 @bind-Value="_policyModel.RequesterWatchMinimumRequestAgeDays" Min="0" Max="3650"
+                                 Step="1" Required="true" data-testid="requester-watch-minimum-age"/>
+            </MudItem>
+        </MudGrid>
 
         <MudButton Class="mt-4"
                    Variant="Variant.Filled"
@@ -263,6 +289,9 @@
     private readonly EditSnapshot _policySnapshot = new();
     private readonly EditSnapshot _ruleSnapshot = new();
 
+    private bool RequesterRuleEnabled =>
+        _policyModel.Rules.Any(rule => rule.RuleId == ScoringRuleIds.RequesterUnwatched && rule.IsEnabled);
+
     private bool HasUnsavedChanges() =>
         _policySnapshot.IsChanged(_policyModel) || _ruleSnapshot.IsChanged(_ruleForm);
 
@@ -310,6 +339,7 @@
             ProtectRadarrListMovies = overview.Policy.ProtectRadarrListMovies,
             ProtectRecentlyRequestedMovies = overview.Policy.ProtectRecentlyRequestedMovies,
             RecentlyRequestedWindowDays = overview.Policy.RecentlyRequestedGracePeriod.TotalDays,
+            RequesterWatchMinimumRequestAgeDays = overview.Policy.RequesterWatchMinimumRequestAge.TotalDays,
             Rules = overview
                 .RuleCatalog
                 .Zip(overview.RuleSettings,
@@ -344,6 +374,7 @@
                 ProtectRadarrListMovies = _policyModel.ProtectRadarrListMovies,
                 ProtectRecentlyRequestedMovies = _policyModel.ProtectRecentlyRequestedMovies,
                 RecentlyRequestedGracePeriod = TimeSpan.FromDays(_policyModel.RecentlyRequestedWindowDays),
+                RequesterWatchMinimumRequestAge = TimeSpan.FromDays(_policyModel.RequesterWatchMinimumRequestAgeDays),
                 RuleSettings = _policyModel
                     .Rules
                     .Select(r => new ScoringRuleSetting
@@ -476,6 +507,8 @@
         public bool ProtectRecentlyRequestedMovies { get; set; }
 
         public double RecentlyRequestedWindowDays { get; set; } = 90;
+
+        public double RequesterWatchMinimumRequestAgeDays { get; set; } = 30;
 
         public List<RuleEditRow> Rules { get; set; } = [];
     }

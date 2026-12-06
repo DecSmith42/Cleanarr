@@ -45,6 +45,8 @@ public sealed class ScoringPolicyRepository(CleanarrDbContext db, IClock clock)
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(ruleSettings);
 
+        ScoringPolicyDefinition.ValidateRuleSettings(ruleSettings);
+
         var entity = new ScoringPolicyEntity
         {
             PostReleaseGracePeriodTicks = policy.PostReleaseGracePeriod.Ticks,
@@ -55,6 +57,7 @@ public sealed class ScoringPolicyRepository(CleanarrDbContext db, IClock clock)
             ProtectRadarrListMovies = policy.ProtectRadarrListMovies,
             ProtectRecentlyRequestedMovies = policy.ProtectRecentlyRequestedMovies,
             RecentlyRequestedGracePeriodTicks = policy.RecentlyRequestedGracePeriod.Ticks,
+            RequesterWatchMinimumRequestAgeTicks = policy.RequesterWatchMinimumRequestAge.Ticks,
             CreatedUtc = clock.UtcNow,
             RuleWeights = ruleSettings
                 .Select(s => new ScoringRuleWeightEntity
@@ -91,6 +94,7 @@ public sealed class ScoringPolicyRepository(CleanarrDbContext db, IClock clock)
             ProtectRecentlyRequestedMovies = false,
             RecentlyRequestedGracePeriodTicks = TimeSpan.FromDays(90)
                 .Ticks,
+            RequesterWatchMinimumRequestAgeTicks = RequesterWatchLimits.DefaultMinimumRequestAge.Ticks,
             CreatedUtc = createdUtc,
             RuleWeights =
             [
@@ -101,19 +105,28 @@ public sealed class ScoringPolicyRepository(CleanarrDbContext db, IClock clock)
                 CreateDefaultRuleWeight(ScoringRuleIds.DistinctViewers),
                 CreateDefaultRuleWeight(ScoringRuleIds.TimeSinceAdded),
                 CreateDefaultRuleWeight(ScoringRuleIds.StorageImpact),
+                // Off by default (design 09 D5): it needs Seerr and user lists the admin may not have set up.
+                CreateDefaultRuleWeight(ScoringRuleIds.RequesterUnwatched, false),
             ],
         };
 
-    private static ScoringRuleWeightEntity CreateDefaultRuleWeight(string ruleId) =>
+    private static ScoringRuleWeightEntity CreateDefaultRuleWeight(string ruleId, bool isEnabled = true) =>
         new()
         {
             RuleId = ruleId,
             Weight = 1d,
-            IsEnabled = true,
+            IsEnabled = isEnabled,
         };
 
-    private static ScoringPolicyDefinition ToDefinition(ScoringPolicyEntity entity) =>
-        new()
+    /// <summary>
+    ///     Maps a stored version, normalising its rule rows per rule ID (README X7): the stored rows, unknown IDs
+    ///     included, then each known rule with no stored row appended disabled with weight 1. Nothing is
+    ///     written back and the version is unchanged, so a version stored before a rule existed scores exactly as before.
+    ///     A definition naming an unknown rule ID, enabled or not, then fails its load-time check.
+    /// </summary>
+    private static ScoringPolicyDefinition ToDefinition(ScoringPolicyEntity entity)
+    {
+        var definition = new ScoringPolicyDefinition
         {
             Policy = new()
             {
@@ -126,15 +139,41 @@ public sealed class ScoringPolicyRepository(CleanarrDbContext db, IClock clock)
                 ProtectRadarrListMovies = entity.ProtectRadarrListMovies,
                 ProtectRecentlyRequestedMovies = entity.ProtectRecentlyRequestedMovies,
                 RecentlyRequestedGracePeriod = TimeSpan.FromTicks(entity.RecentlyRequestedGracePeriodTicks),
+                RequesterWatchMinimumRequestAge = TimeSpan.FromTicks(entity.RequesterWatchMinimumRequestAgeTicks),
             },
-            RuleSettings = entity
-                .RuleWeights
-                .Select(w => new ScoringRuleSetting
-                {
-                    RuleId = w.RuleId,
-                    Weight = w.Weight,
-                    IsEnabled = w.IsEnabled,
-                })
-                .ToList(),
+            RuleSettings = NormalizeRuleSettings(entity.RuleWeights),
         };
+
+        ScoringPolicyDefinition.ValidateRuleSettings(definition.RuleSettings);
+
+        return definition;
+    }
+
+    private static List<ScoringRuleSetting> NormalizeRuleSettings(IEnumerable<ScoringRuleWeightEntity> stored)
+    {
+        var settings = stored
+            .Select(w => new ScoringRuleSetting
+            {
+                RuleId = w.RuleId,
+                Weight = w.Weight,
+                IsEnabled = w.IsEnabled,
+            })
+            .ToList();
+
+        var storedIds = settings
+            .Select(s => s.RuleId)
+            .ToHashSet(StringComparer.Ordinal);
+
+        settings.AddRange(ScoringRuleIds
+            .All
+            .Where(id => !storedIds.Contains(id))
+            .Select(id => new ScoringRuleSetting
+            {
+                RuleId = id,
+                Weight = 1d,
+                IsEnabled = false,
+            }));
+
+        return settings;
+    }
 }

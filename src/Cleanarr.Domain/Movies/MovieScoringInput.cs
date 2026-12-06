@@ -38,4 +38,11 @@ public sealed record MovieScoringInput
     ///     and must be handled conservatively when request protection is enabled.
     /// </summary>
     public RequestHistorySummary? Requests { get; init; }
+
+    /// <summary>
+    ///     Whether the movie's Seerr requesters have played it, as counts only (design 09). Null means Seerr history, a
+    ///     user list needed for a requested movie, or watch activity was unavailable, or the requester rule is off; it is
+    ///     never the same as zero requesters.
+    /// </summary>
+    public RequesterWatchSummary? RequesterWatch { get; init; }
 }

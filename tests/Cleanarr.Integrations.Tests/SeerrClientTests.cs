@@ -535,12 +535,13 @@ public sealed class SeerrClientTests
     {
         var banned = new[] { "email", "token", "plex", "avatar", "permission", "username" };
 
-        // The one deliberate exception: matching a requester to a Plex account needs the account ID (design 09), so
-        // SeerrUser.PlexAccountId and its accessors are allowed.
-        var allowed = new[]
+        // The deliberate exceptions: matching a requester to a Plex account needs the account ID (design 09), so
+        // SeerrUser.PlexAccountId and its accessors are allowed, and /status reports whether the key can read those
+        // accounts, a yes or no, through SeerrServerStatus.CanReadUserPlexAccounts.
+        var allowed = new Dictionary<Type, string[]>
         {
-            nameof(SeerrUser.PlexAccountId), $"get_{nameof(SeerrUser.PlexAccountId)}",
-            $"set_{nameof(SeerrUser.PlexAccountId)}",
+            [typeof(SeerrUser)] = Accessors(nameof(SeerrUser.PlexAccountId)),
+            [typeof(SeerrServerStatus)] = Accessors(nameof(SeerrServerStatus.CanReadUserPlexAccounts)),
         };
 
         var members = typeof(ISeerrClient)
@@ -548,8 +549,11 @@ public sealed class SeerrClientTests
             .GetExportedTypes()
             .SelectMany(type => type
                 .GetMembers(BindingFlags.Public | BindingFlags.Instance)
-                .Where(member => type != typeof(SeerrUser) || !allowed.Contains(member.Name, StringComparer.Ordinal)))
+                .Where(member => !allowed.TryGetValue(type, out var names) ||
+                                 !names.Contains(member.Name, StringComparer.Ordinal)))
             .Select(static member => member.Name);
+
+        static string[] Accessors(string name) => [name, $"get_{name}", $"set_{name}"];
 
         Assert.DoesNotContain(members,
             name => banned.Any(word => name.Contains(word, StringComparison.OrdinalIgnoreCase)));
@@ -787,7 +791,7 @@ public sealed class SeerrClientTests
         var status = await Client(provider)
             .GetStatusAsync();
 
-        Assert.Equal(new SeerrServerStatus("2.7.3", true), status);
+        Assert.Equal(new SeerrServerStatus("2.7.3", true, true), status);
         IntegrationTestServices.AssertJsonGet(handler.Requests[0], $"{BaseUrl}/api/v1/status");
         IntegrationTestServices.AssertJsonGet(handler.Requests[1], $"{BaseUrl}/api/v1/auth/me");
     }
@@ -802,6 +806,23 @@ public sealed class SeerrClientTests
             .GetStatusAsync();
 
         Assert.False(status.CanViewAllRequests);
+    }
+
+    [Theory]
+    [InlineData(2L, true)] // ADMIN
+    [InlineData(8L, true)] // MANAGE_USERS
+    [InlineData(16L, false)] // MANAGE_REQUESTS
+    [InlineData(16384L, false)] // REQUEST_VIEW
+    [InlineData(8L | 16L, true)]
+    public async Task GetStatusAsync_ReportsWhetherTheKeyCanReadUsersPlexAccounts(long permissions, bool expected)
+    {
+        var handler = RouteWithStatus(Me(permissions), Status("2.7.3"));
+        await using var provider = CreateProvider(handler);
+
+        var status = await Client(provider)
+            .GetStatusAsync();
+
+        Assert.Equal(expected, status.CanReadUserPlexAccounts);
     }
 
     [Theory]

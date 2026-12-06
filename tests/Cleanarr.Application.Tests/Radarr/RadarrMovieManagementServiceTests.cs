@@ -15,7 +15,9 @@ using Cleanarr.Domain.Eligibility;
 using Cleanarr.Domain.Movies;
 using Cleanarr.Domain.Protection;
 using Cleanarr.Domain.Ranking;
+using Cleanarr.Domain.Requests;
 using Cleanarr.Domain.Scoring;
+using Cleanarr.Domain.Scoring.Rules;
 using Cleanarr.Domain.Time;
 using Cleanarr.Radarr;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -435,6 +437,49 @@ public sealed class RadarrMovieManagementServiceTests
         ];
 
         Assert.Equal(expected, ranking.Contributions);
+    }
+
+    /// <summary>
+    ///     Design 09 §5.5 and §8.3: the requester rule's value is per-user activity data, so the audit copies every other
+    ///     contribution and leaves it out of the total too, so the stored breakdown adds up and the value cannot be
+    ///     derived.
+    /// </summary>
+    [Fact]
+    public async Task DeleteMovieAsync_NeverAuditsTheRequesterRulesContribution()
+    {
+        var harness = new Harness();
+        var ranked = RankedSnapshot();
+
+        var snapshot = ranked with
+        {
+            Score = ranked.Score! with
+            {
+                Contributions =
+                [
+                    .. ranked.Score.Contributions,
+                    new()
+                    {
+                        RuleId = ScoringRuleIds.RequesterUnwatched,
+                        DisplayName = "Requester has not watched",
+                        NormalizedValue = 1,
+                        Weight = 3,
+                        Explanation = RequesterWatchText.NoneWatched,
+                    },
+                ],
+            },
+        };
+
+        harness.Snapshots[603] = snapshot;
+
+        await harness
+            .CreateService()
+            .DeleteMovieAsync(42, 603, DeletionTrigger.SingleRow);
+
+        var ranking = Assert.IsType<DeletionAuditRanking>(harness.Audit.Single().Ranking);
+        Assert.Equal(["audience-rating", "time-since-added"], ranking.Contributions.Select(c => c.RuleId));
+        Assert.Equal(4.25, snapshot.Score!.TotalScore, 10);
+        Assert.Equal(1.25, ranking.TotalScore!.Value, 10);
+        Assert.Equal(ranking.Contributions.Sum(c => c.WeightedValue), ranking.TotalScore.Value, 10);
     }
 
     [Fact]

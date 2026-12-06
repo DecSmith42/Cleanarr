@@ -44,6 +44,33 @@ public sealed class TvProviderTests
         Assert.Equal(2, aggregate.DistinctViewers);
         Assert.Equal(TvTestData.Now.AddDays(-1), aggregate.LastWatchedUtc);
         Assert.Empty(result.Failures);
+
+        // Design 09 §4.5: the same correlation gives the series the accounts that played it, for the requester rule.
+        Assert.Equal([1L, 2L], result.ViewerAccounts[1].Order());
+        Assert.Empty(result.UnattributedPlaySonarrIds);
+    }
+
+    /// <summary>
+    ///     Tautulli's built-in Local user (<c>user_id</c> 0) is never a requester's account: its play is not a viewing
+    ///     account and marks the series unattributed, while the play aggregate still counts it.
+    /// </summary>
+    [Fact]
+    public async Task LocalUserPlayIsNotAViewingAccountAndMarksTheSeriesUnattributed()
+    {
+        var client = new TvTautulliClient
+        {
+            Rows = [TvTestData.Row(1, user: 0, daysAgo: 3), TvTestData.Row(2, user: 4, daysAgo: 2)],
+        };
+
+        client.Shows[50] = TvTestData.Show();
+
+        var result = await Watch(client)
+            .GatherAsync([TvTestData.Input(), TvTestData.Input(2)], new(), TvTestData.Now);
+
+        Assert.Equal(2, result.Aggregates[1].EpisodePlays);
+        Assert.Equal([4L], result.ViewerAccounts[1]);
+        Assert.Equal([1], result.UnattributedPlaySonarrIds);
+        Assert.Empty(result.ViewerAccounts[2]);
     }
 
     [Fact]
@@ -115,6 +142,10 @@ public sealed class TvProviderTests
         Assert.Equal(0, result.Aggregates[2].EpisodePlays);
         Assert.Empty(result.Findings);
         Assert.Single(result.Failures);
+
+        // Viewer accounts exist for exactly the series with watch data; a series with no plays has an empty set.
+        Assert.Equal(result.Aggregates.Keys.Order(), result.ViewerAccounts.Keys.Order());
+        Assert.Empty(result.ViewerAccounts[2]);
     }
 
     [Fact]

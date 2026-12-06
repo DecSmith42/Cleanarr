@@ -5,6 +5,8 @@ using Cleanarr.Application.Protection;
 using Cleanarr.Application.Ranking;
 using Cleanarr.Application.Television;
 using Cleanarr.Application.Tests.Deletion;
+using Cleanarr.Domain.Requests;
+using Cleanarr.Domain.Television;
 using Cleanarr.Domain.Time;
 using Cleanarr.Sonarr;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -107,6 +109,62 @@ public sealed class SonarrSeriesManagementServiceTests
 
         Assert.Equal(ranked.Contributions.Select(c => (c.RuleId, c.WeightedValue)),
             ranking.Contributions.Select(c => (c.RuleId, c.WeightedValue)));
+    }
+
+    /// <summary>
+    ///     Design 09 §5.5: revalidation re-evaluates the series with no requester summary, and the requester rule's
+    ///     scoring finding is never a veto, so a deletion with the rule on is neither refused nor thrown. The rule's
+    ///     contribution is per-user activity data and never reaches the audit row.
+    /// </summary>
+    [Fact]
+    public async Task DeleteSeriesAsync_WithTheRequesterRuleOn_DeletesAndNeverAuditsItsContribution()
+    {
+        var harness = new Harness();
+
+        harness.Stores.Policy = harness.Stores.Policy with
+        {
+            RuleSettings = harness
+                .Stores
+                .Policy
+                .RuleSettings
+                .Select(rule => rule with
+                {
+                    IsEnabled = true,
+                })
+                .ToArray(),
+        };
+
+        var ranked = RankedItem();
+
+        harness.SetRankedItem(ranked with
+        {
+            Contributions =
+            [
+                .. ranked.Contributions,
+                new(SeriesRuleIds.RequesterUnwatched,
+                    "Requester has not watched",
+                    1,
+                    2,
+                    2,
+                    RequesterWatchText.NoneWatched),
+            ],
+            TotalScore = ranked.TotalScore + 2,
+        });
+
+        await harness
+            .CreateService()
+            .DeleteSeriesAsync(7, 101, 201, DeletionTrigger.SingleRow);
+
+        Assert.Equal(7, harness.Sonarr.DeletedSeriesId);
+        var entry = harness.Audit.Single();
+        Assert.Equal(DeletionAuditOutcome.Deleted, entry.Outcome);
+        var ranking = Assert.IsType<DeletionAuditRanking>(entry.Ranking);
+        Assert.NotEmpty(ranking.Contributions);
+        Assert.DoesNotContain(ranking.Contributions, c => c.RuleId == SeriesRuleIds.RequesterUnwatched);
+
+        // The audited total leaves the requester rule out too, so the breakdown adds up to it.
+        Assert.Equal(ranked.TotalScore!.Value, ranking.TotalScore!.Value, 10);
+        Assert.Equal(ranking.Contributions.Sum(c => c.WeightedValue), ranking.TotalScore.Value, 10);
     }
 
     [Fact]

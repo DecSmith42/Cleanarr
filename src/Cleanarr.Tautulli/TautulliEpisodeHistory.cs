@@ -35,6 +35,11 @@ public sealed record TautulliEpisodeHistoryRecord
     [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
     public long? Stopped { get; init; }
 
+    /// <summary>
+    ///     The Plex user's numeric identifier: the plex.tv account ID. It is user activity data, used to count distinct
+    ///     viewers and, in memory for one ranking run only, to match Seerr requesters to their plays (design 09). Never
+    ///     log, persist or display it.
+    /// </summary>
     [JsonPropertyName("user_id")]
     [JsonConverter(typeof(TautulliNullableIntConverter))]
     public int? UserId { get; init; }

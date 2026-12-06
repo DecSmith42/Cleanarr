@@ -22,8 +22,9 @@ file-level writes and the stepped audit model; just before it, Tautulli is read 
 the ranking, including one in progress (design 06 PR 6c). The season preview offers a delete-through-rank bulk action
 (design 06 PR 6a) that runs one single-season attempt per season, in rank order, and stops at the first that may need
 review. A TV policy setting, off by default, lets seasons of continuing or recently aired series be candidates (design
-06 PR 6b). Per-episode deletion, Sonarr import-list protection, the Seerr requester watch signal, clearing Seerr records
-after a deletion, and automated cleanup of seasons or in volume mode are not implemented. Automated cleanup (design 08)
+06 PR 6b). Movies and whole series can be scored by the Seerr requester watch signal (design 09 PR 2), a rule off by
+default. Per-episode deletion, Sonarr import-list protection, clearing Seerr records after a deletion, a season
+requester rule, and automated cleanup of seasons or in volume mode are not implemented. Automated cleanup (design 08)
 runs on schedule within each library's versioned automation policy: Off, DryRun (records what automation would delete
 within its limits and sends nothing) or Execute, which deletes recommended movies and whole series through the same
 revalidators and `DeletionAuditor` as a confirmed deletion, and only while the pinned configuration master switch
@@ -69,15 +70,17 @@ editable on the settings page, and ranking and deletion revalidation read Seerr 
 `ISeerrRequestHistoryProvider`. The ranking details show each item's request date, count and requester through the
 shared `SeerrRequestDetails` component, whose text comes from `SeerrRequestDescription`. The ranking query services
 look requesters up in `ISeerrRequesterDirectory` for the snapshot run only, and show the block only when Seerr is
-configured or that run read or tried to read it. The requester watch signal (stage 2) and clearing Seerr records after a
-deletion are not implemented.
+configured or that run read or tried to read it. The requester watch signal (design 09 PR 2) is implemented as one
+scoring rule per library, off by default (see "Scoring, eligibility, and protection rules"); it reads the Seerr user
+list and Tautulli's user list through `IRequesterAccountSource`. Clearing Seerr records after a deletion is not
+implemented.
 
 ## Implemented application surfaces
 
 | Route | Behavior |
 |---|---|
 | `/` | Static product overview |
-| `/status` | Independent Radarr, Sonarr, Plex, and Tautulli checks, plus an optional Seerr check |
+| `/status` | Independent Radarr, Sonarr, Plex, and Tautulli checks, plus an optional Seerr check, which says whether the key can read users' Plex accounts while either library's requester rule is on |
 | `/radarr` | Radarr movies with display-only Tautulli watch statistics matched by title/year |
 | `/ranking/movies` | Movie ranking, credits/protection actions, preview recommendations, the Radarr recycle-bin warning, and confirmed Radarr deletion |
 | `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations with a Whole series / Seasons toggle, the Sonarr recycle-bin warning, confirmed Sonarr deletion (whole series, or the season preview through a rank), and season tables with Protect season and a confirmed season delete action in the details |
@@ -110,7 +113,14 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   SQLite, with a season attempt's steps in `DeletionAuditSteps` (file IDs, sizes and an episode count; never a path,
   title or episode ID). Snapshots may hold a Seerr request count, the latest request date, and the latest requester's opaque Seerr
   user ID (owner decision). They never hold a requester name or email, and `EntitySafetyTests` allows exactly that one
-  ID property on each snapshot entity. Requester display names live only in the in-memory `ISeerrRequesterDirectory`,
+  ID property on each snapshot entity and refuses any entity property named like a Plex account or Tautulli user ID.
+  While a library's requester rule is on, its snapshots also store that rule's contribution like every other (owner
+  decision O1, design 09 §8.2): its value and weight, with an explanation from the fixed texts in `RequesterWatchText`
+  (no counts, dates, IDs or names). With one requester, the stored value beside the stored requester ID says whether
+  that Seerr user played the item in the window; nothing else about requesters or their plays is persisted. The
+  requester rule's contribution is never copied into a deletion audit row: both `ToAuditRanking` methods drop it from
+  the breakdown and subtract its weighted value from the audited `TotalScore`, so the audited total and breakdown
+  leave the requester rule out, add up, and `/deletions` shows no requester-watch content. Requester display names live only in the in-memory `ISeerrRequesterDirectory`,
   replaced when a run completes and empty after a restart. They appear only in the ranking details: never in the table
   columns, the delete confirmation, `/deletions`, findings or refusal reasons. A blank or email-shaped name shows as
   "Seerr user #id", and with no directory entry for the shown run the details say the requester is shown after the next
@@ -129,7 +139,13 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   affected item already carries an explicit finding. `Blocking` is the default, and failures recorded before the
   severity existed were migrated as `Blocking`. A new failure source must classify its failures deliberately, and
   automation (design 08) will require zero `Blocking` failures, not zero failures. A Seerr read failure is `Blocking`
-  only while that library's request rule is on; the TV conflict-count failure is always `Informational`. The
+  only while that library's request rule or requester rule is on; the TV conflict-count failure is always
+  `Informational`. While the requester rule is on and Seerr is not configured, the run records a `Blocking` `Seerr`
+  failure with `RequesterWatchFailures.SeerrNotConfiguredText`. The requester rule's user-list failures have their
+  own sources, each defined once in `RequesterWatchFailures` and also the movie snapshots' source-timestamp key:
+  `SeerrUsers` ("Seerr user list unavailable." or the fixed missing-permission text) and `TautulliUsers` ("Tautulli
+  user list unavailable."). Both are always `Blocking`, because the lists are read only while that library's
+  requester rule is on (and only when the Seerr history was read), and each run records each at most once. The
   `StorageAllocation` failure (volume mode, one per run when any item could not be allocated, fixed text with a count)
   is always `Informational`, because each such item carries its own allocation finding. In volume mode each volume
   that is not available adds one `Storage` failure with fixed text naming its label, for movie and TV runs alike:
@@ -785,7 +801,8 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   no plex.tv account). It throws `InvalidDataException` on an empty list (Tautulli answers `[]` when its own database
   read fails) or one holding only the Local user, a negative or non-integer `user_id`, a `keep_history` other than 0
   or 1, or a repeated `user_id`, and returns `TautulliUser(PlexAccountId, KeepsHistory)`. `ISeerrClient.GetUsersAsync` is described under
-  the Seerr rules below. Nothing calls either user read yet (design 09 PR 2 will). `SeerrUser` and `TautulliUser` print
+  the Seerr rules below. Only `RequesterAccountSource` calls either user read, for the gatherers while a requester rule
+  is on (design 09 PR 2). `SeerrUser` and `TautulliUser` print
   no ID from `ToString`, and `SeerrUserList` prints only its count. The E2E fakes serve configured lists, empty by
   default (`FakeSeerrClient.SetUsers`, `FakeTautulliClient.Users`, whose empty list throws as the real client does), and
   unit-test doubles throw `NotSupportedException`.
@@ -819,8 +836,10 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   - DTOs bind no user fields other than `id` and `displayName`, and an email-shaped display name is dropped. The one
     deliberate exception is `SeerrUserDto`, which binds `id`, `userType` and `plexId` only: `plexId` is a required
     property whose value may be null, so a missing property fails the read instead of looking unlinked. A
-    non-positive `id` or `plexId` fails it too. `SeerrUser.PlexAccountId` (with its accessors) is the only member exempted from
-    `PublicModels_HaveNoEmailTokenOrPlexUserMembers`.
+    non-positive `id` or `plexId` fails it too. `SeerrUser.PlexAccountId` and `SeerrServerStatus.CanReadUserPlexAccounts`
+    (the `ADMIN` or `MANAGE_USERS` bit from `auth/me`, shown on `/status`), with their accessors, are the only members
+    exempted from `PublicModels_HaveNoEmailTokenOrPlexUserMembers`. The missing-permission text is the public constant
+    `SeerrMessages.CannotReadUserPlexAccounts`, which the gatherers recognise to choose their fixed failure text.
   - The requester's Seerr user ID is user activity data, and so is a Seerr user's Plex account ID. Never put either, a
     display name, or a title in a log, telemetry, or exception message.
 - Account explicitly for pagination, partial responses, cancellation, and rate limits. Retry only idempotent operations.
@@ -880,6 +899,44 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   `watch-season-unresolved`; any failed or inconsistent check gives `watch-season-numbering-unverified`; either leaves
   every season of the series unavailable, never zero. These findings ride on the season inputs only and never reach the
   series row. Zero season plays need agreement, or a series with no resolved rows.
+- The requester watch signal (design 09): `requester-unwatched` (`ScoringRuleIds.RequesterUnwatched`,
+  `RequesterUnwatchedScoringRule`) for movies and `tv-requester-unwatched` (`SeriesRuleIds.RequesterUnwatched`, appended
+  last to `SeriesRuleIds.All`, `SeriesRequesterUnwatchedRule`) for whole series, both "Requester has not watched", off
+  by default in a new policy (`SeriesRuleIds.DisabledByDefault`, the movie default entity) and when appended at load.
+  Season candidates have none. The value is `RequesterWatchSummary.NormalizedValue` (`NotWatched / Requesters`, 0 with
+  no requesters); a null or inconsistent `RequesterWatch` throws `ScoringDataUnavailableException` (the series
+  evaluator records it as `scoring-tv-requester-unwatched`, and catches that type as well as
+  `InvalidOperationException`). The explanation comes from `RequesterWatchText.For`. Each library's policy has
+  `RequesterWatchMinimumRequestAge` (0 to 3650 days, 30 by default, `RequesterWatchLimits`). The gatherers take
+  requesters (distinct Seerr user IDs of the counted requests of any age, each with its earliest and latest request;
+  each request with no requester ID is its own unmatched requester) from `MediaRequestIndex`, match each through
+  `RequesterAccountMatcher` (Seerr `plexId` against Tautulli `user_id`; no ID, missing user, no Plex account, a shared
+  account, not in Tautulli, or history not kept is unmatched), and bucket them with `RequesterWatchSummaryBuilder`
+  (Unmatched, Watched, TooRecent, RequestBeforeLookback, otherwise NotWatched, in that order). The viewing accounts come
+  from the same correlation, lookback and unresolved-history handling as the watch aggregate
+  (`MovieWatchAggregation.ViewerAccounts`, which counts only plays inside `[asOf - lookback, asOf]` although the play
+  aggregate keeps the day-granular history bounds, and `TvWatchResult.ViewerAccounts`). Account 0 (Tautulli's
+  built-in Local user) is never a viewing account. A requested movie with a play in the window that has no account or
+  account 0 (`UnattributedPlayTmdbIds`), or a requested series with an account-0 play (`UnattributedPlaySonarrIds`; the
+  TV history read still rejects a null user), gets no summary, and the run records one `Blocking` `TautulliUsers`
+  failure with fixed text and a count. A summary is null when the Seerr history or the item's watch data is
+  unavailable, when a series' request match is a conflict or unverifiable in the request window, or when any request of
+  any age conflicts for it or leaves it unverifiable (`TvRequestMatch.RequestersUnverifiable`; request protection
+  still judges only the window), or when the item has a counted request and either user list failed; an item with no counted request gets `RequesterWatchSummary.NotRequested`. The user lists,
+  matcher and viewing accounts are per-user data held in memory for one ranking run and dropped when gathering ends:
+  never persisted, logged, put in a metric, finding, explanation, refusal reason or failure message. The gatherers log
+  only counts, at debug level (`RequesterAccounts.LogCounts`). Deletion never evaluates the rule as a veto: the series
+  revalidator's evaluation may record its scoring finding, which nothing refuses on.
+- The ranking pages list the items a `SeerrUsers` or `TautulliUsers` failure affected. Movies use the null source
+  timestamps. TV snapshots store only the Seerr, watch and metadata timestamps, so `TvRanking.razor` lists series with
+  the requester rule's scoring finding, a counted request, Seerr and watch timestamps, and no
+  `requests-identity-conflict` finding; a series nulled by an older conflicting request can still appear.
+- Movie rule rows are normalised per rule ID at load (README X7) by `ScoringPolicyRepository.ToDefinition`: the stored
+  rows, unknown IDs included, then each ID in `ScoringRuleIds.All` with no stored row appended disabled with weight 1;
+  nothing is written back. `ScoringPolicyDefinition.ValidateRuleSettings` then refuses an unknown or repeated rule ID,
+  enabled or not, at load and before a save, as `SeriesPolicy.Validate` does for TV. `TvPolicyRepository` normalises
+  series rule rows the same way as season rows (stored order, unknown IDs kept so validation fails, missing known IDs
+  appended disabled with `TvPolicySettings.DefaultDisplayNames`). A new rule ID needs no migration of rule rows.
 - Season rules have their own IDs (`SeasonRuleIds`, `tv-season-*`) in a separate list on the policy version
   (`TvSeasonRuleWeights`). `TvPolicyRepository` normalizes them per rule ID at load (README X7): a missing known ID is
   appended disabled with weight 1, an unknown stored ID is kept so `SeasonPolicy.Validate` fails closed, and nothing is

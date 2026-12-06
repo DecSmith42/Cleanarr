@@ -431,7 +431,7 @@ public sealed class RankingInputGathererTests
         seerr.OnRead = cts.Cancel;
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            CreateGatherer([Movie(1, 101)], seerr).GatherAsync(RuleOn(), SeerrNow, cts.Token));
+            CreateGatherer([Movie(1, 101)], seerr).GatherAsync(RuleOn(), SeerrNow, cancellationToken: cts.Token));
     }
 
     [Fact]

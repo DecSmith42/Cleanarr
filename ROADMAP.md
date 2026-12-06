@@ -24,15 +24,14 @@ Every roadmap item must keep these existing guarantees:
 
 **Today:** stage 1 has shipped. The read-only Seerr client, its `/status` card, request protection for movies and
 whole series, and the requester and request date in ranking details are described in [`README.md`](README.md) and
-[`AGENTS.md`](AGENTS.md).
+[`AGENTS.md`](AGENTS.md). The requester watch signal from design 09 has shipped too: a scored rule, off by default,
+for movies and whole series, which adds cleanup pressure when the people who requested an item in Seerr have not
+played it. Seerr and Tautulli users are matched through their Plex account, and per-user data stays in memory for one
+ranking run.
 
-**Planned (design 09, approved 2026-12-05):** both remaining parts, designed in
-[`docs/design/09-seerr-stage-2.md`](docs/design/09-seerr-stage-2.md). Implementation has started with the Seerr and
-Tautulli user-list reads the requester watch signal needs; nothing is visible yet:
+**Planned (design 09, approved 2026-12-05):** the remaining part, designed in
+[`docs/design/09-seerr-stage-2.md`](docs/design/09-seerr-stage-2.md):
 
-- A requester watch signal: a scored rule, off by default, for movies and whole series, which adds cleanup pressure
-  when the people who requested an item in Seerr have not played it. Seerr and Tautulli users are matched through
-  their Plex account, and per-user data stays in memory for one ranking run.
 - Clearing the Seerr media record after a confirmed movie or whole-series deletion, opt-in per library and audited
   through `DeletionAuditor` as a follow-up step. Season deletions never clear.
 

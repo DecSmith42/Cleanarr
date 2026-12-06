@@ -176,6 +176,55 @@ public sealed class EntitySafetyTests
     }
 
     /// <summary>
+    ///     Design 09 §8.3: the requester watch signal joins Seerr users to Tautulli users by Plex account in memory only.
+    ///     No entity, in this list or anywhere in the persistence assembly, stores a Plex account ID or a Tautulli user
+    ///     ID, and no snapshot entity stores any user ID other than the opaque Seerr requester ID.
+    /// </summary>
+    [Fact]
+    public void NoEntity_StoresAPlexAccountOrTautulliUserId()
+    {
+        var forbidden = new[] { "PlexAccountId", "TautulliUserId", "PlexId", "PlexUserId", "AccountId" };
+
+        var entities = EntityTypes
+            .Concat(typeof(CleanarrDbContext)
+                .Assembly
+                .GetTypes()
+                .Where(t => t.Namespace == typeof(ScoringPolicyEntity).Namespace && t.IsClass))
+            .Distinct();
+
+        var offending = entities
+            .SelectMany(t => t
+                .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .Where(p => forbidden.Any(f => p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)))
+                .Select(p => $"{t.Name}.{p.Name}"))
+            .ToList();
+
+        Assert.Empty(offending);
+    }
+
+    [Theory]
+    [InlineData(typeof(RankingSnapshotEntity))]
+    [InlineData(typeof(TvSnapshotEntity))]
+    [InlineData(typeof(TvSeasonSnapshotEntity))]
+    [InlineData(typeof(ScoreContributionEntity))]
+    [InlineData(typeof(TvSnapshotContributionEntity))]
+    [InlineData(typeof(SnapshotSourceTimestampEntity))]
+    [InlineData(typeof(TvSnapshotTimestampEntity))]
+    public void SnapshotEntities_StoreNoUserIdOtherThanTheSeerrRequester(Type entityType)
+    {
+        var offending = entityType
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.Name.Contains("UserId", StringComparison.OrdinalIgnoreCase) ||
+                        p.Name.Contains("Plex", StringComparison.OrdinalIgnoreCase) ||
+                        p.Name.Contains("Tautulli", StringComparison.OrdinalIgnoreCase))
+            .Where(p => p.Name != "PlexRatingKey")
+            .Select(p => p.Name)
+            .ToList();
+
+        Assert.Empty(offending);
+    }
+
+    /// <summary>
     ///     A review records only which of three fixed resolutions an admin picked. Any other string column would let
     ///     free text, and with it unsafe detail, into the audit trail.
     /// </summary>

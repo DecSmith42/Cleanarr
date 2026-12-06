@@ -13,6 +13,10 @@ public sealed class TvPolicyEntity
     public long RecentlyRequestedGracePeriodTicks { get; set; } = TimeSpan.FromDays(90)
         .Ticks;
 
+    /// <summary>The requester rule's minimum request age (design 09). Rows stored before it existed read 30 days.</summary>
+    public long RequesterWatchMinimumRequestAgeTicks { get; set; } = TimeSpan.FromDays(30)
+        .Ticks;
+
     public long LatestAiringGracePeriodTicks { get; set; }
 
     public long RecentlyAddedGracePeriodTicks { get; set; }
@@ -184,6 +188,12 @@ public sealed class TvRunFailureEntity
     public string Severity { get; set; } = "Blocking";
 }
 
+/// <summary>
+///     One whole series in a TV run. Like a movie snapshot, it carries no individual user activity beyond one opaque
+///     Seerr user ID for the latest request and, while the requester rule is on, that rule's contribution with a fixed
+///     explanation (owner decision O1, design 09 §8.2). No requester name or email, Plex account ID or Tautulli user ID
+///     is stored.
+/// </summary>
 public sealed class TvSnapshotEntity
 {
     public Guid RunId { get; set; }

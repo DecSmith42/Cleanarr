@@ -39,6 +39,93 @@ public sealed class TautulliWatchAggregatorTests
         Assert.Equal(1, client.CallCount);
     }
 
+    /// <summary>
+    ///     Design 09 §4.5: the same correlation gives each movie the Plex accounts that played it, and a play with no
+    ///     account marks the movie so its requester summary is unavailable.
+    /// </summary>
+    [Fact]
+    public async Task AggregateAsync_ReportsViewerAccountsAndUnattributedPlays()
+    {
+        var client = new FakeTautulliClient
+        {
+            MovieHistory =
+            [
+                Play(100, "Resolved Movie", 2020, AsOfUtc.AddDays(-10), userId: 1),
+                Play(100, "Resolved Movie", 2020, AsOfUtc.AddDays(-3), userId: 2),
+                Play(200, "Other Movie", 2021, AsOfUtc.AddDays(-4), userId: 3),
+                Play(200, "Other Movie", 2021, AsOfUtc.AddDays(-2), userId: null),
+            ],
+        };
+
+        client.SetMetadata(100, Metadata(100, "Resolved Movie", 2020, "tmdb://603"));
+        client.SetMetadata(200, Metadata(200, "Other Movie", 2021, "tmdb://604"));
+
+        var result = await CreateAggregator(client)
+            .AggregateAsync(Policy(), AsOfUtc);
+
+        Assert.Equal([1L, 2L], result.ViewerAccounts[603].Order());
+        Assert.Equal([3L], result.ViewerAccounts[604]);
+        Assert.Equal([604], result.UnattributedPlayTmdbIds);
+    }
+
+    /// <summary>
+    ///     Tautulli's built-in Local user (<c>user_id</c> 0, unauthenticated sessions) is never a requester's account, so
+    ///     its play is unattributed, like one with no user. The play aggregate still counts it as before.
+    /// </summary>
+    [Fact]
+    public async Task AggregateAsync_TreatsALocalUserPlayAsUnattributed()
+    {
+        var client = new FakeTautulliClient
+        {
+            MovieHistory =
+            [
+                Play(100, "Resolved Movie", 2020, AsOfUtc.AddDays(-3), userId: 0),
+                Play(100, "Resolved Movie", 2020, AsOfUtc.AddDays(-2), userId: 5),
+            ],
+        };
+
+        client.SetMetadata(100, Metadata(100, "Resolved Movie", 2020, "tmdb://603"));
+
+        var result = await CreateAggregator(client)
+            .AggregateAsync(Policy(), AsOfUtc);
+
+        Assert.Equal([5L], result.ViewerAccounts[603]);
+        Assert.Equal([603], result.UnattributedPlayTmdbIds);
+        Assert.Equal(2, result.Aggregates[603].TotalPlaysInLookback);
+        Assert.Equal(2, result.Aggregates[603].DistinctViewersInLookback);
+    }
+
+    /// <summary>
+    ///     Tautulli's history query is day-granular, so it can return plays just before the window or just after the run
+    ///     instant. Viewing accounts count only plays inside <c>[asOf - lookback, asOf]</c>; the play aggregate is
+    ///     unchanged.
+    /// </summary>
+    [Fact]
+    public async Task AggregateAsync_ViewerAccountsUseTheExactWindow()
+    {
+        var client = new FakeTautulliClient
+        {
+            MovieHistory =
+            [
+                Play(100, "Resolved Movie", 2020, AsOfUtc.AddDays(-30).AddHours(-1), userId: 7),
+                Play(100, "Resolved Movie", 2020, AsOfUtc.AddHours(1), userId: 8),
+                Play(100, "Resolved Movie", 2020, AsOfUtc.AddDays(-30), userId: 9),
+                Play(100, "Resolved Movie", 2020, AsOfUtc.AddDays(-30).AddHours(-2), userId: 0),
+            ],
+        };
+
+        client.SetMetadata(100, Metadata(100, "Resolved Movie", 2020, "tmdb://603"));
+
+        var result = await CreateAggregator(client)
+            .AggregateAsync(Policy(), AsOfUtc);
+
+        Assert.Equal([9L], result.ViewerAccounts[603]);
+
+        // The Local-user play is outside the exact window, so it does not make the movie unattributed.
+        Assert.Empty(result.UnattributedPlayTmdbIds);
+        Assert.Equal(4, result.Aggregates[603].TotalPlaysInLookback);
+    }
+
     [Fact]
     public async Task AggregateAsync_WhenRatingKeyCannotBeCorrelated_ReportsHistoryInsteadOfDroppingIt()
     {
@@ -172,7 +259,7 @@ public sealed class TautulliWatchAggregatorTests
         int year,
         DateTimeOffset watchedUtc,
         string mediaType = "movie",
-        int userId = 1,
+        int? userId = 1,
         string? guid = null) =>
         new()
         {

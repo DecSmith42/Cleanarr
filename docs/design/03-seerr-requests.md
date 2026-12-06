@@ -1250,7 +1250,8 @@ display code.
 
 - **Stage 2 (requester watch signal):** needs a per-user join of Seerr and Tautulli through the Plex account, plus
   persisted per-user data. Stage 1 keeps `RequesterId` in the client and application models, which a stage 2 matcher can
-  use, but persists none of it. Stage 2 will reopen O1 and the snapshot privacy invariant.
+  use, but persists none of it. Stage 2 will reopen O1 and the snapshot privacy invariant. Stage 2, including clearing
+  the Seerr media record after a deletion, is designed in [design 09](09-seerr-stage-2.md).
 - **Clearing the Seerr media record after deletion:** not decided. `ISeerrClient` stays read only in stage 1. A write
   would be a second destructive request. It would need its own revalidation, and it would have to go through
   `DeletionAuditor`, probably as a separate audit entry or outcome. If it is ever added, a cleared record also removes the

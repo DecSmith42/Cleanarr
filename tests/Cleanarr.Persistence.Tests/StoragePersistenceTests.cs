@@ -706,6 +706,7 @@ public sealed class StoragePersistenceTests : IDisposable
         public Task<RankingInputGatheringResult> GatherAsync(
             ScoringPolicyContext policy,
             DateTimeOffset asOfUtc,
+            bool requesterWatchEnabled = false,
             CancellationToken cancellationToken = default) =>
             Task.FromResult(new RankingInputGatheringResult
             {

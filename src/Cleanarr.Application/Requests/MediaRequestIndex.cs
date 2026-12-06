@@ -23,7 +23,23 @@ public sealed record TvRequestMatch(
     bool Conflict,
     bool Unverifiable,
     SeerrRequester? LatestRequester
-);
+)
+{
+    /// <summary>
+    ///     The requesters of the requests in <see cref="Summary" />, with each one's earliest and latest request (design 09
+    ///     §4.1); empty when there are none or the series is unverifiable. User activity data: never log it.
+    /// </summary>
+    public IReadOnlyList<RequesterRequests> Requesters { get; init; } = [];
+
+    /// <summary>
+    ///     Whether any counted request of any age, not only one inside the request window, conflicts for this series or
+    ///     leaves it unverifiable. Request protection keeps judging only the window (<see cref="Conflict" />,
+    ///     <see cref="Unverifiable" />), but the requester watch signal reads the full history (design 09 §4.1), so it
+    ///     treats this series' requesters as unknown, never as a shorter list. Never set when no request could be
+    ///     involved.
+    /// </summary>
+    public bool RequestersUnverifiable { get; init; }
+}
 
 /// <summary>
 ///     Correlates one Seerr request history with library items by (media type, stable ID). Movie requests match only TMDb
@@ -79,9 +95,12 @@ public sealed class MediaRequestIndex
         var movies = new Dictionary<int, Group>();
 
         foreach (var request in counted.Where(r => r.Kind == SeerrMediaKind.Movie))
-            movies[request.TmdbId] = movies.TryGetValue(request.TmdbId, out var group)
-                ? group.Add(request)
-                : Group.Of(request);
+        {
+            if (!movies.TryGetValue(request.TmdbId, out var group))
+                movies[request.TmdbId] = group = new();
+
+            group.Add(request);
+        }
 
         return new(movies,
             counted
@@ -102,6 +121,15 @@ public sealed class MediaRequestIndex
         _movies.TryGetValue(tmdbMovieId, out var group)
             ? group.Requester
             : null;
+
+    /// <summary>
+    ///     The requesters of the movie's counted requests, with each one's earliest and latest request; empty when it has
+    ///     none. User activity data: never log it.
+    /// </summary>
+    public IReadOnlyList<RequesterRequests> MovieRequesters(int tmdbMovieId) =>
+        _movies.TryGetValue(tmdbMovieId, out var group)
+            ? group.Requesters()
+            : [];
 
     /// <summary>
     ///     The request data of <paramref name="identity" /> judged against <paramref name="catalog" />, every series
@@ -137,15 +165,23 @@ public sealed class MediaRequestIndex
         var byTvdb = Lookup(catalog, s => s.TvdbId);
         var groups = new Dictionary<int, Group>();
         var conflicts = new HashSet<int>();
+        var anyConflicts = new HashSet<int>();
         var inWindowWithoutTvdb = false;
         var inWindowUnmatched = false;
+        var anyWithoutTvdb = false;
+        var anyUnmatched = false;
 
         foreach (var request in _tvRequests)
         {
             var inWindow = request.RequestedUtc >= _windowStartUtc;
 
-            if (inWindow && request.TvdbId is not > 0)
-                inWindowWithoutTvdb = true;
+            if (request.TvdbId is not > 0)
+            {
+                anyWithoutTvdb = true;
+
+                if (inWindow)
+                    inWindowWithoutTvdb = true;
+            }
 
             var a = byTmdb.GetValueOrDefault(request.TmdbId) ?? [];
 
@@ -160,6 +196,8 @@ public sealed class MediaRequestIndex
 
             if (named.Count == 0)
             {
+                anyUnmatched = true;
+
                 if (inWindow)
                     inWindowUnmatched = true;
 
@@ -177,15 +215,18 @@ public sealed class MediaRequestIndex
 
             if (conflict)
             {
+                anyConflicts.UnionWith(named.Select(s => s.SonarrId));
+
                 if (inWindow)
                     conflicts.UnionWith(named.Select(s => s.SonarrId));
 
                 continue;
             }
 
-            groups[series.SonarrId] = groups.TryGetValue(series.SonarrId, out var group)
-                ? group.Add(request)
-                : Group.Of(request);
+            if (!groups.TryGetValue(series.SonarrId, out var group))
+                groups[series.SonarrId] = group = new();
+
+            group.Add(request);
         }
 
         var result = new Dictionary<int, TvRequestMatch>();
@@ -204,7 +245,15 @@ public sealed class MediaRequestIndex
                 unverifiable,
                 unverifiable
                     ? null
-                    : group?.Requester);
+                    : group?.Requester)
+            {
+                Requesters = unverifiable
+                    ? []
+                    : group?.Requesters() ?? [],
+                RequestersUnverifiable = anyConflicts.Contains(series.SonarrId) ||
+                                         (series.TmdbId is not > 0 &&
+                                          (anyWithoutTvdb || (series.TvdbId is not > 0 && anyUnmatched))),
+            };
         }
 
         return result;
@@ -228,21 +277,53 @@ public sealed class MediaRequestIndex
         return lookup;
     }
 
-    /// <summary>The counted requests of one item: how many, and the latest one (the highest ID wins a tie).</summary>
-    private sealed record Group(int Count, SeerrMediaRequest Latest)
+    /// <summary>
+    ///     The counted requests of one item: how many, the latest one (the highest ID wins a tie), and every request, for
+    ///     the per-requester dates. Built once and never changed after the index is built.
+    /// </summary>
+    private sealed class Group
     {
+        private readonly List<SeerrMediaRequest> _requests = [];
+
+        private SeerrMediaRequest? _latest;
+
         public SeerrRequester Requester => new(Latest.RequesterId, Latest.RequesterDisplayName);
 
-        public static Group Of(SeerrMediaRequest request) => new(1, request);
+        private SeerrMediaRequest Latest => _latest ?? throw new InvalidOperationException("A group has a request.");
 
-        public Group Add(SeerrMediaRequest request) =>
-            new(Count + 1,
-                request.RequestedUtc > Latest.RequestedUtc ||
-                (request.RequestedUtc == Latest.RequestedUtc && request.RequestId > Latest.RequestId)
-                    ? request
-                    : Latest);
+        public void Add(SeerrMediaRequest request)
+        {
+            _requests.Add(request);
+
+            if (_latest is null ||
+                request.RequestedUtc > _latest.RequestedUtc ||
+                (request.RequestedUtc == _latest.RequestedUtc && request.RequestId > _latest.RequestId))
+                _latest = request;
+        }
 
         public RequestHistorySummary ToSummary(DateTimeOffset asOfUtc) =>
-            new(Count, Latest.RequestedUtc, asOfUtc);
+            new(_requests.Count, Latest.RequestedUtc, asOfUtc);
+
+        /// <summary>
+        ///     One entry per distinct requester ID, with its earliest and latest request, in ascending ID order. A request
+        ///     with no requester ID is its own entry (design 09 §4.1): nothing says two such requests share a requester.
+        /// </summary>
+        public IReadOnlyList<RequesterRequests> Requesters()
+        {
+            var identified = _requests
+                .Where(r => r.RequesterId is not null)
+                .GroupBy(r => r.RequesterId!.Value)
+                .OrderBy(g => g.Key)
+                .Select(g => new RequesterRequests(g.Key, g.Min(r => r.RequestedUtc), g.Max(r => r.RequestedUtc)));
+
+            var anonymous = _requests
+                .Where(r => r.RequesterId is null)
+                .OrderBy(r => r.RequestId)
+                .Select(r => new RequesterRequests(null, r.RequestedUtc, r.RequestedUtc));
+
+            return identified
+                .Concat(anonymous)
+                .ToArray();
+        }
     }
 }

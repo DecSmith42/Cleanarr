@@ -4,7 +4,11 @@ namespace Cleanarr.Persistence.Entities;
 ///     EF Core entity for a single movie's ranking snapshot within a run: its eligibility/protection
 ///     state and score-breakdown metadata. Findings, source-data timestamps, and score contributions are
 ///     stored in their own child tables. Carries no individual user activity beyond one opaque Seerr user ID for the
-///     latest request: only aggregate identity and scoring inputs/outputs. No requester name or email is stored.
+///     latest request, and, while the requester rule is on, that rule's contribution (owner decision O1, design 09
+///     §8.2): with one requester, its stored value beside the stored requester ID says whether that Seerr user played
+///     the movie in the lookback window. The contribution's explanation is one of a fixed set of texts with no counts,
+///     dates, IDs or names. Nothing else is user activity: no requester name or email, Plex account ID, Tautulli user ID,
+///     or per-requester watch state is stored.
 /// </summary>
 public sealed class RankingSnapshotEntity
 {

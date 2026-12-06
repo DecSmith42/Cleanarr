@@ -152,6 +152,13 @@ public sealed record SeriesScoringInput
     /// </summary>
     public bool RequestIdentityConflict { get; init; }
 
+    /// <summary>
+    ///     Whether the series' Seerr requesters have played any of its episodes, as counts only (design 09). Null means
+    ///     Seerr history, a user list needed for a requested series, watch activity, or a verifiable request match was
+    ///     unavailable, or the requester rule is off; it is never the same as zero requesters.
+    /// </summary>
+    public RequesterWatchSummary? RequesterWatch { get; init; }
+
     public long StoredBytes =>
         Files
             .DistinctBy(f => f.FileId)

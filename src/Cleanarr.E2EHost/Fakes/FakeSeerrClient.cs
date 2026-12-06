@@ -105,7 +105,7 @@ public sealed class FakeSeerrClient : ISeerrClient
 
     /// <summary>
     ///     Returns the configured synthetic users in ascending ID order, as the real client does, or throws the
-    ///     configured exception. Nothing reads the user list yet (design 09 PR 2 will).
+    ///     configured exception. Gathering reads it only while a library's requester rule is on (design 09).
     /// </summary>
     public async Task<SeerrUserList> GetUsersAsync(CancellationToken cancellationToken = default)
     {

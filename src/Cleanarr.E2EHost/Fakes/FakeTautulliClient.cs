@@ -24,8 +24,8 @@ public sealed class FakeTautulliClient(
 
     /// <summary>
     ///     Synthetic Tautulli users. There are none until a test sets them, and an empty list throws
-    ///     <see cref="InvalidDataException" />, as the real client does. Nothing reads the user list yet (design 09 PR 2
-    ///     will).
+    ///     <see cref="InvalidDataException" />, as the real client does. Gathering reads it only while a library's
+    ///     requester rule is on (design 09).
     /// </summary>
     public IReadOnlyList<TautulliUser> Users
     {

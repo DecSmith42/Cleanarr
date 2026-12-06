@@ -38,13 +38,21 @@ public interface ITvRankingInputGatherer
         CancellationToken cancellationToken = default);
 }
 
+/// <summary>
+///     Default <see cref="ITvRankingInputGatherer" />. While the TV policy's requester rule is on, the Seerr and Tautulli
+///     user lists are read, each in its own failure boundary, and each series gets a <see cref="RequesterWatchSummary" />
+///     (design 09 §6.2). The user lists and the per-series viewing accounts stay in memory and are dropped when gathering
+///     ends.
+/// </summary>
 public sealed class TvRankingInputGatherer(
     ISonarrInventoryProvider inventory,
     ITvMetadataProvider metadata,
     ITvWatchAggregator watch,
     ITvRankingProgressReporter progress,
     CleanarrApplicationOptions options,
-    ISeerrRequestHistoryProvider requests
+    ISeerrRequestHistoryProvider requests,
+    IRequesterAccountSource? requesterAccounts = null,
+    ILogger<TvRankingInputGatherer>? logger = null
 ) : ITvRankingInputGatherer
 {
     public async Task<TvGatheringResult> GatherAsync(
@@ -128,9 +136,23 @@ public sealed class TvRankingInputGatherer(
 
         // After the ambiguity pass, so every resolved TMDb TV identity takes part in correlation.
         var requesters = new Dictionary<int, SeerrRequester>();
+        var requesterWatchEnabled = RequesterWatchEnabled(policy);
 
-        inputs = await ApplyRequestsAsync(inputs, policy, now, failures, requesters, cancellationToken)
+        (inputs, var matches) = await ApplyRequestsAsync(inputs,
+                policy,
+                requesterWatchEnabled,
+                now,
+                failures,
+                requesters,
+                cancellationToken)
             .ConfigureAwait(false);
+
+        // The user lists are read only while the requester rule is on, and only when there is history to match.
+        var accounts = requesterWatchEnabled && matches is not null
+            ? await RequesterAccounts
+                .ReadAsync(requesterAccounts, now, failures, cancellationToken)
+                .ConfigureAwait(false)
+            : null;
 
         progress.Report(TvRankingProgressPhase.GatheringWatchActivity,
             "Gathering and correlating episode watch activity");
@@ -141,8 +163,13 @@ public sealed class TvRankingInputGatherer(
 
         failures.AddRange(activity.Failures);
 
+        var tally = new RequesterWatchTally();
+
         var gathered = inputs.Select(input => input with
         {
+            RequesterWatch = requesterWatchEnabled
+                ? RequesterWatch(input.Identity.SonarrId, matches, accounts, activity, policy, now, tally)
+                : null,
             Watch = activity.Aggregates.GetValueOrDefault(input.Identity.SonarrId),
             SourceFindings = activity.Findings.TryGetValue(input.Identity.SonarrId, out var findings)
                 ? input
@@ -156,7 +183,25 @@ public sealed class TvRankingInputGatherer(
         if (options.TvDebugItemLimit is { } limit)
             gathered = gathered.Take(limit);
 
-        return new(gathered.ToArray(),
+        var gatheredInputs = gathered.ToArray();
+
+        if (requesterWatchEnabled)
+        {
+            RequesterAccounts.LogCounts(logger, "TV", tally);
+
+            // A requested series with a Local-user play is unknown, not unwatched; report it with the Tautulli user list.
+            var unattributed = gatheredInputs.Count(input =>
+                activity.UnattributedPlaySonarrIds.Contains(input.Identity.SonarrId) &&
+                matches?.GetValueOrDefault(input.Identity.SonarrId) is
+                {
+                    Requesters.Count: > 0, Conflict: false, Unverifiable: false, RequestersUnverifiable: false,
+                });
+
+            if (unattributed > 0)
+                failures.Add(RequesterWatchFailures.UnattributedPlays(unattributed, "series", now));
+        }
+
+        return new(gatheredInputs,
             failures
                 .DistinctBy(f => (f.Source, f.ErrorMessage))
                 .ToArray())
@@ -167,16 +212,61 @@ public sealed class TvRankingInputGatherer(
         };
     }
 
+    /// <summary>Whether the policy enables the whole-series requester rule.</summary>
+    private static bool RequesterWatchEnabled(SeriesPolicy policy) =>
+        policy.RuleSettings.Any(setting =>
+            setting.IsEnabled && string.Equals(setting.RuleId, SeriesRuleIds.RequesterUnwatched, StringComparison.Ordinal));
+
+    /// <summary>
+    ///     The series' requester summary (design 09 §6.2): null when the history is unavailable, when a request of any age
+    ///     conflicts for the series or leaves it unverifiable, when its watch data is unavailable, or when it has a counted request and either
+    ///     user list failed. A series with no counted request needs neither list and gets the zero summary.
+    /// </summary>
+    private static RequesterWatchSummary? RequesterWatch(
+        int sonarrId,
+        IReadOnlyDictionary<int, TvRequestMatch>? matches,
+        RequesterAccounts? accounts,
+        TvWatchResult activity,
+        SeriesPolicy policy,
+        DateTimeOffset now,
+        RequesterWatchTally tally)
+    {
+        if (matches?.GetValueOrDefault(sonarrId) is not
+            {
+                Summary: not null, Conflict: false, Unverifiable: false, RequestersUnverifiable: false,
+            } match ||
+            !activity.Aggregates.ContainsKey(sonarrId) ||
+            activity.ViewerAccounts.GetValueOrDefault(sonarrId) is not { } viewers)
+            return null;
+
+        if (match.Requesters.Count == 0)
+            return RequesterWatchSummary.NotRequested;
+
+        if (accounts?.Matcher is not { } matcher || activity.UnattributedPlaySonarrIds.Contains(sonarrId))
+            return null;
+
+        return RequesterWatchSummaryBuilder.Build(match.Requesters,
+            matcher,
+            viewers,
+            now - policy.WatchLookbackWindow,
+            now,
+            policy.RequesterWatchMinimumRequestAge,
+            tally);
+    }
+
     /// <summary>
     ///     Reads the full Seerr history once and correlates it with the whole catalog. Unavailable history, or an
     ///     unverifiable series, leaves <see cref="SeriesScoringInput.Requests" /> null, which the evaluator turns into
     ///     <c>requests-unavailable</c> only while the request rule is on. A read failure is <c>Blocking</c> only while
-    ///     the rule is on (README X3); the conflict count is <c>Informational</c>, because each series it counts
-    ///     already carries the explicit <c>requests-identity-conflict</c> finding.
+    ///     the request rule or the requester rule is on (README X3); the conflict count is <c>Informational</c>, because
+    ///     each series it counts already carries the explicit <c>requests-identity-conflict</c> finding. Returns the
+    ///     matches too, null when the history is unavailable, for the requester summaries.
     /// </summary>
-    private async Task<List<SeriesScoringInput>> ApplyRequestsAsync(
+    private async Task<(List<SeriesScoringInput> Inputs, IReadOnlyDictionary<int, TvRequestMatch>? Matches)>
+        ApplyRequestsAsync(
         List<SeriesScoringInput> inputs,
         SeriesPolicy policy,
+        bool requesterWatchEnabled,
         DateTimeOffset now,
         List<RankingRunSourceFailure> failures,
         Dictionary<int, SeerrRequester> requesters,
@@ -187,7 +277,10 @@ public sealed class TvRankingInputGatherer(
             if (policy.ProtectRecentlyRequestedSeries)
                 failures.Add(SeerrRequestFailures.NotConfigured(now));
 
-            return inputs;
+            if (requesterWatchEnabled)
+                failures.Add(RequesterWatchFailures.SeerrNotConfigured(now));
+
+            return (inputs, null);
         }
 
         SeerrRequestHistory history;
@@ -205,12 +298,12 @@ public sealed class TvRankingInputGatherer(
         catch (Exception ex)
         {
             failures.Add(SeerrRequestFailures.ReadFailed(ex,
-                policy.ProtectRecentlyRequestedSeries
+                policy.ProtectRecentlyRequestedSeries || requesterWatchEnabled
                     ? SourceFailureSeverity.Blocking
                     : SourceFailureSeverity.Informational,
                 now));
 
-            return inputs;
+            return (inputs, null);
         }
 
         var matches = MediaRequestIndex
@@ -249,7 +342,7 @@ public sealed class TvRankingInputGatherer(
                 Severity = SourceFailureSeverity.Informational,
             });
 
-        return applied;
+        return (applied, matches);
     }
 
     private static RankingRunSourceFailure Failure(string source, string message, DateTimeOffset now) =>

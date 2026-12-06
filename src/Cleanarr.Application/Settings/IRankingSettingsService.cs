@@ -10,7 +10,8 @@ public interface IRankingSettingsService
 {
     /// <summary>
     ///     Returns the current scoring policy merged with every known rule's catalog entry, defaulting
-    ///     any rule not yet represented in a saved policy version to enabled with a weight of 1.
+    ///     any rule not yet represented in a saved policy version to disabled with a weight of 1, as the store's
+    ///     load-time normalisation does (README X7).
     /// </summary>
     Task<ScoringPolicyOverview> GetScoringPolicyAsync(CancellationToken cancellationToken = default);
 
@@ -116,6 +117,9 @@ public sealed class RankingSettingsService : IRankingSettingsService
                 update.ProtectRecentlyRequestedMovies ?? current.Policy.ProtectRecentlyRequestedMovies,
             RecentlyRequestedGracePeriod =
                 update.RecentlyRequestedGracePeriod ?? current.Policy.RecentlyRequestedGracePeriod,
+            RequesterWatchMinimumRequestAge = RequesterWatchAgeLimits.Validate(
+                update.RequesterWatchMinimumRequestAge ?? current.Policy.RequesterWatchMinimumRequestAge,
+                nameof(update)),
         };
 
         RecentlyRequestedWindowLimits.Validate(updatedPolicy.RecentlyRequestedGracePeriod, nameof(update));
@@ -199,7 +203,7 @@ public sealed class RankingSettingsService : IRankingSettingsService
                 {
                     RuleId = entry.RuleId,
                     Weight = 1d,
-                    IsEnabled = true,
+                    IsEnabled = false,
                 })
             .ToList();
 

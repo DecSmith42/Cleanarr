@@ -13,7 +13,9 @@ public interface ISeerrClient
 
     /// <summary>
     ///     Reads the public server status, then the API key's permissions. A key that cannot view every request still
-    ///     succeeds, with <see cref="SeerrServerStatus.CanViewAllRequests" /> set to <see langword="false" />.
+    ///     succeeds, with <see cref="SeerrServerStatus.CanViewAllRequests" /> set to <see langword="false" />, and so does
+    ///     a key that cannot read users' Plex accounts, with <see cref="SeerrServerStatus.CanReadUserPlexAccounts" />
+    ///     set to <see langword="false" />.
     /// </summary>
     Task<SeerrServerStatus> GetStatusAsync(CancellationToken cancellationToken = default);
 

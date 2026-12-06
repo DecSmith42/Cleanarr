@@ -6,6 +6,8 @@
 @inject ITvRankingSettingsService SettingsService
 @inject ITvRankingProgressReporter Progress
 @using Cleanarr.Application.Protection
+@using Cleanarr.Application.Requests
+@using Cleanarr.Domain.Television
 @inject ISonarrSeriesManagementService SonarrSeriesManagement
 @inject ISonarrSeasonManagementService SonarrSeasonManagement
 @inject IDialogService DialogService
@@ -1517,14 +1519,22 @@
     /// <summary>
     ///     Whether a run failure from <paramref name="source" /> touched <paramref name="item" />. Source keys match
     ///     case-insensitively. A Seerr failure is either an outage (the series has no Seerr timestamp) or the
-    ///     conflict count (the series carries the conflict finding), so both list their series.
+    ///     conflict count (the series carries the conflict finding), so both list their series. A Seerr or Tautulli
+    ///     user-list failure (design 09 section 6.3) leaves the Seerr and watch timestamps set, so it lists the series
+    ///     it could have left without a requester summary: the requester rule's scoring finding, at least one counted
+    ///     request, and Seerr and watch data that were read, with no in-window request conflict. TV snapshots store
+    ///     only the Seerr, watch and metadata timestamps, so a series left without a summary by an older conflicting
+    ///     request can still be listed.
     /// </summary>
     private static bool FailureAffects(string source, TvRankingItem item) =>
         // Storage failures name a volume, or count unallocated series that the "Not counted on any volume" list shows,
         // so they list no series (design 07 section 8.3).
         !string.Equals(source, StorageSourceNames.Storage, StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(source, StorageSourceNames.StorageAllocation, StringComparison.OrdinalIgnoreCase) &&
-        source.ToUpperInvariant() switch
+        (string.Equals(source, RequesterWatchFailures.SeerrUsersSource, StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(source, RequesterWatchFailures.TautulliUsersSource, StringComparison.OrdinalIgnoreCase)
+            ? UserListFailureAffects(item)
+            : source.ToUpperInvariant() switch
         {
             "TMDB" => item.MetadataAsOfUtc is null,
             "TAUTULLI" => item.WatchAsOfUtc is null,
@@ -1532,7 +1542,17 @@
             "SEERR" => item.SeerrAsOfUtc is null ||
                        item.EligibilityFindings.Any(finding => finding.Code == "requests-identity-conflict"),
             _ => false,
-        };
+        });
+
+    private static bool UserListFailureAffects(TvRankingItem item) =>
+        item.ScoringFindings.Any(finding => finding.Code == RequesterScoringFindingCode) &&
+        item.SeerrRequestCount is > 0 &&
+        item.SeerrAsOfUtc is not null &&
+        item.WatchAsOfUtc is not null &&
+        item.EligibilityFindings.All(finding => finding.Code != "requests-identity-conflict");
+
+    /// <summary>The scoring finding the series evaluator records when the requester rule has no data.</summary>
+    private const string RequesterScoringFindingCode = $"scoring-{SeriesRuleIds.RequesterUnwatched}";
 
     private static string SeriesLabel(TvRankingItem item) =>
         item.Year > 0

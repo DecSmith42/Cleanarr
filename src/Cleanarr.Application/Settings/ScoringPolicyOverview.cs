@@ -39,7 +39,8 @@ public sealed record ScoringPolicyOverview
 
     /// <summary>
     ///     Whether the host configured Seerr. The request rule may be enabled without it, and every deletion is then
-    ///     refused, so the settings page warns.
+    ///     refused, so the settings page warns; so may the requester rule, which then leaves every movie with a request
+    ///     with insufficient data.
     /// </summary>
     public bool SeerrConfigured { get; init; }
 }
@@ -66,6 +67,12 @@ public sealed record ScoringPolicyUpdate
     ///     current version's value.
     /// </summary>
     public TimeSpan? RecentlyRequestedGracePeriod { get; init; }
+
+    /// <summary>
+    ///     How old a requester's latest counted Seerr request must be before the requester rule counts it, from 0 to 3650
+    ///     days. Null keeps the current version's value.
+    /// </summary>
+    public TimeSpan? RequesterWatchMinimumRequestAge { get; init; }
 
     /// <summary>How long after release a movie is protected from cleanup regardless of score.</summary>
     public required TimeSpan PostReleaseGracePeriod

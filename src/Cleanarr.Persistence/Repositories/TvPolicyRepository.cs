@@ -63,6 +63,7 @@ public sealed class TvPolicyRepository(IDbContextFactory<CleanarrDbContext> fact
             ProtectContinuingSeries = policy.ProtectContinuingSeries,
             ProtectRecentlyRequestedSeries = policy.ProtectRecentlyRequestedSeries,
             RecentlyRequestedGracePeriodTicks = policy.RecentlyRequestedGracePeriod.Ticks,
+            RequesterWatchMinimumRequestAgeTicks = policy.RequesterWatchMinimumRequestAge.Ticks,
             LatestAiringGracePeriodTicks = policy.LatestAiringGracePeriod.Ticks,
             RecentlyAddedGracePeriodTicks = policy.RecentlyAddedGracePeriod.Ticks,
             WatchLookbackWindowTicks = policy.WatchLookbackWindow.Ticks,
@@ -123,6 +124,7 @@ public sealed class TvPolicyRepository(IDbContextFactory<CleanarrDbContext> fact
             ProtectContinuingSeries = entity.ProtectContinuingSeries,
             ProtectRecentlyRequestedSeries = entity.ProtectRecentlyRequestedSeries,
             RecentlyRequestedGracePeriod = TimeSpan.FromTicks(entity.RecentlyRequestedGracePeriodTicks),
+            RequesterWatchMinimumRequestAge = TimeSpan.FromTicks(entity.RequesterWatchMinimumRequestAgeTicks),
             LatestAiringGracePeriod = TimeSpan.FromTicks(entity.LatestAiringGracePeriodTicks),
             RecentlyAddedGracePeriod = TimeSpan.FromTicks(entity.RecentlyAddedGracePeriodTicks),
             WatchLookbackWindow = TimeSpan.FromTicks(entity.WatchLookbackWindowTicks),
@@ -137,11 +139,7 @@ public sealed class TvPolicyRepository(IDbContextFactory<CleanarrDbContext> fact
                 TimeSpan.FromTicks(entity.MaxTimeSinceLastWatchedForNormalizationTicks),
             MaxTimeSinceAddedForNormalization = TimeSpan.FromTicks(entity.MaxTimeSinceAddedForNormalizationTicks),
             StorageImpactNormalizationCapBytes = entity.StorageImpactNormalizationCapBytes,
-            RuleSettings = entity
-                .RuleWeights
-                .OrderBy(r => r.Position)
-                .Select(r => new TvRuleSetting(r.RuleId, r.DisplayName, r.Weight, r.IsEnabled))
-                .ToList(),
+            RuleSettings = SeriesRuleSettings(entity.RuleWeights),
             Season = new()
             {
                 EnableSeasonCandidates = entity.EnableSeasonCandidates,
@@ -153,6 +151,32 @@ public sealed class TvPolicyRepository(IDbContextFactory<CleanarrDbContext> fact
                 RuleSettings = SeasonRuleSettings(entity.SeasonRuleWeights),
             },
         };
+
+    /// <summary>
+    ///     Normalizes stored series rule rows per rule ID (README X7), exactly as <see cref="SeasonRuleSettings" /> does
+    ///     season rows: the stored rows in their stored order, unknown IDs included so that validation fails closed, then
+    ///     each known series rule with no stored row, appended disabled with weight 1 and its default display name.
+    ///     Nothing is written back and the version is unchanged, so a version stored before the requester rule existed
+    ///     loads with it disabled and scores exactly as before.
+    /// </summary>
+    private static List<TvRuleSetting> SeriesRuleSettings(IEnumerable<TvRuleWeightEntity> stored)
+    {
+        var settings = stored
+            .OrderBy(r => r.Position)
+            .Select(r => new TvRuleSetting(r.RuleId, r.DisplayName, r.Weight, r.IsEnabled))
+            .ToList();
+
+        var storedIds = settings
+            .Select(s => s.RuleId)
+            .ToHashSet(StringComparer.Ordinal);
+
+        settings.AddRange(SeriesRuleIds
+            .All
+            .Where(id => !storedIds.Contains(id))
+            .Select(id => new TvRuleSetting(id, TvPolicySettings.DefaultDisplayNames[id], 1, false)));
+
+        return settings;
+    }
 
     /// <summary>
     ///     Normalizes stored season rule rows per rule ID (README X7): the stored rows in their stored order, unknown IDs

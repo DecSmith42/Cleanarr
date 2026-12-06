@@ -1,11 +1,15 @@
 ﻿@page "/status"
 @using System.Text.Json
+@using Cleanarr.Domain.Scoring.Rules
+@using Cleanarr.Domain.Television
 @rendermode InteractiveServer
 @inject IPlexClient PlexClient
 @inject IRadarrClient RadarrClient
 @inject ISeerrClient SeerrClient
 @inject ISonarrClient SonarrClient
 @inject ITautulliClient TautulliClient
+@inject IRankingSettingsService MovieSettings
+@inject ITvRankingSettingsService TvSettings
 
 <PageTitle>Service status</PageTitle>
 
@@ -55,6 +59,13 @@
                         <MudText Class="mt-2">
                             @GetStatusDetail(service)
                         </MudText>
+                        @if (service.Note is { } note)
+                        {
+                            <MudText Class="mt-1"
+                                     data-testid="@($"service-status-{service.Name.ToLowerInvariant()}-note")">
+                                @note
+                            </MudText>
+                        }
                     </MudCardContent>
                 </MudCard>
             </MudItem>
@@ -71,6 +82,8 @@
     // Each card is paired with its own check, so a new card cannot be run against another service's check.
     private readonly List<ServiceCheck> _checks = [];
 
+    private readonly ServiceStatus _seerr = new("Seerr", "Optional: server status and request permission");
+
     private bool _loading = true;
 
     protected override async Task OnInitializedAsync()
@@ -79,7 +92,7 @@
         _checks.Add(new(new("Sonarr", "Authenticated system status"), GetSonarrStatusAsync));
         _checks.Add(new(new("Plex", "Server identity"), GetPlexStatusAsync));
         _checks.Add(new(new("Tautulli", "Authenticated server information"), GetTautulliStatusAsync));
-        _checks.Add(new(new("Seerr", "Optional: server status and request permission"),
+        _checks.Add(new(_seerr,
             GetSeerrStatusAsync,
             () => SeerrClient.IsConfigured,
             "Seerr is optional. Set BaseUrl and ApiKey in the Seerr configuration section to check it."));
@@ -161,12 +174,48 @@
     {
         var status = await SeerrClient.GetStatusAsync();
 
-        // The auth/me user name is never read or shown; only whether the key can see every request.
+        // The auth/me user name is never read or shown; only whether the key can see every request and, while a
+        // requester rule is on, whether it can read users' Plex accounts. No other user's data is shown.
         if (!status.CanViewAllRequests)
             throw new InvalidDataException(
                 "API key cannot view every request; request history would be incomplete.");
 
+        if (await AnyRequesterRuleEnabledAsync())
+            _seerr.SetNote(status.CanReadUserPlexAccounts
+                ? "Can read users' Plex accounts: yes"
+                : "Can read users' Plex accounts: no; the requester watch signal needs the Admin or Manage Users permission");
+
         return $"Seerr {status.Version}; API key can view all requests";
+    }
+
+    /// <summary>
+    ///     Whether either library's requester rule is on. Each library is read on its own; one that cannot be read counts
+    ///     as on, so the permission line is shown rather than hidden.
+    /// </summary>
+    private async Task<bool> AnyRequesterRuleEnabledAsync()
+    {
+        try
+        {
+            var movies = await MovieSettings.GetScoringPolicyAsync();
+
+            if (movies.RuleSettings.Any(rule => rule.RuleId == ScoringRuleIds.RequesterUnwatched && rule.IsEnabled))
+                return true;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return true;
+        }
+
+        try
+        {
+            var tv = await TvSettings.GetPolicyAsync();
+
+            return tv.RuleSettings.Any(rule => rule.RuleId == SeriesRuleIds.RequesterUnwatched && rule.IsEnabled);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return true;
+        }
     }
 
     private async Task<string> GetTautulliStatusAsync()
@@ -226,11 +275,17 @@
 
         public string? Detail { get; private set; }
 
+        /// <summary>An extra line shown under the detail; cleared whenever the check runs again.</summary>
+        public string? Note { get; private set; }
+
         public void MarkPending()
         {
             State = ServiceState.Pending;
             Detail = null;
+            Note = null;
         }
+
+        public void SetNote(string note) => Note = note;
 
         public void MarkHealthy(string detail)
         {
@@ -242,12 +297,14 @@
         {
             State = ServiceState.NotConfigured;
             Detail = detail;
+            Note = null;
         }
 
         public void MarkFailed(string detail)
         {
             State = ServiceState.Failed;
             Detail = detail;
+            Note = null;
         }
     }
 }

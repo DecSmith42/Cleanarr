@@ -17,8 +17,7 @@ public sealed class SeerrClient : ISeerrClient
     private const string ViewAllRequestsRequired =
         "The Seerr API key cannot view every request, so request history would be incomplete.";
 
-    private const string ReadUserPlexLinksRequired =
-        "The Seerr API key cannot read users' Plex accounts; it needs the Admin or Manage Users permission.";
+    private const string ReadUserPlexLinksRequired = SeerrMessages.CannotReadUserPlexAccounts;
 
     private const string CurrentUserPath = "api/v1/auth/me";
     private const string StatusPath = "api/v1/status";
@@ -66,7 +65,7 @@ public sealed class SeerrClient : ISeerrClient
         var user = await GetAsync<SeerrCurrentUser>(CurrentUserPath, cancellationToken)
             .ConfigureAwait(false);
 
-        return new(status.Version.Trim(), CanViewAllRequests(user));
+        return new(status.Version.Trim(), CanViewAllRequests(user), CanReadUserPlexAccounts(user));
     }
 
     public async Task<SeerrRequestHistory> GetRequestHistoryAsync(
@@ -267,6 +266,9 @@ public sealed class SeerrClient : ISeerrClient
 
     private static bool CanViewAllRequests(SeerrCurrentUser user) =>
         (user.Permissions & ViewAllRequestsPermissions) != 0;
+
+    private static bool CanReadUserPlexAccounts(SeerrCurrentUser user) =>
+        (user.Permissions & ReadUserPlexLinksPermissions) != 0;
 
     private static SeerrMediaRequest Map(SeerrRequest? row)
     {

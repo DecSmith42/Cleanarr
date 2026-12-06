@@ -12,7 +12,10 @@ namespace Cleanarr.Application.Ranking;
 ///     correlated leaves watch data unavailable for every movie it could belong to, never zero plays. Seerr is
 ///     optional: when configured, its full request history is read whatever the policy, so details can show requests;
 ///     unavailable history leaves every movie's requests null, and the failure is <c>Blocking</c> only while the
-///     policy protects recently requested movies (README X3).
+///     policy protects recently requested movies or the requester rule is on (README X3). While the requester rule is
+///     on, the Seerr and Tautulli user lists are read, each in its own failure boundary, and each movie gets a
+///     <see cref="RequesterWatchSummary" /> (design 09 §6.1). The user lists and the per-movie viewing accounts stay in
+///     memory and are dropped when gathering ends.
 /// </summary>
 public sealed class RankingInputGatherer(
     IRadarrInventoryProvider inventory,
@@ -21,12 +24,15 @@ public sealed class RankingInputGatherer(
     ITmdbMovieMetadataProvider metadataProvider,
     ISeerrRequestHistoryProvider requests,
     int? debugItemLimit = null,
-    IRankingProgressReporter? progress = null
+    IRankingProgressReporter? progress = null,
+    IRequesterAccountSource? requesterAccounts = null,
+    ILogger<RankingInputGatherer>? logger = null
 ) : IRankingInputGatherer
 {
     public async Task<RankingInputGatheringResult> GatherAsync(
         ScoringPolicyContext policy,
         DateTimeOffset asOfUtc,
+        bool requesterWatchEnabled = false,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(policy);
@@ -68,8 +74,18 @@ public sealed class RankingInputGatherer(
                 .ConfigureAwait(false);
 
         var (requestIndex, requestsAttempted) =
-            await GatherRequestsAsync(policy, asOfUtc, failures, cancellationToken)
+            await GatherRequestsAsync(policy, requesterWatchEnabled, asOfUtc, failures, cancellationToken)
                 .ConfigureAwait(false);
+
+        // The user lists are read only while the requester rule is on, and only when there is history to match.
+        var accounts = requesterWatchEnabled && requestIndex is not null
+            ? await RequesterAccounts
+                .ReadAsync(requesterAccounts, asOfUtc, failures, cancellationToken)
+                .ConfigureAwait(false)
+            : null;
+
+        var tally = new RequesterWatchTally();
+        var unattributedRequestedCount = 0;
 
         progressReporter.Report(RankingProgressPhase.GatheringWatchActivity);
 
@@ -134,6 +150,9 @@ public sealed class RankingInputGatherer(
                 RadarrTagIds = movie.Tags,
                 IsOnRadarrImportList = listedTmdbIds?.Contains(identity.TmdbId),
                 Requests = requestIndex?.ForMovie(identity.TmdbId),
+                RequesterWatch = requesterWatchEnabled
+                    ? RequesterWatch(identity.TmdbId, requestIndex, accounts, watch, watchAggregation, policy, asOfUtc, tally)
+                    : null,
             };
 
             var correlation = MovieIdentityCorrelation.Resolved(new()
@@ -163,6 +182,30 @@ public sealed class RankingInputGatherer(
                     ? null
                     : asOfUtc;
 
+            // Only while the lists were read. Null marks a requested movie whose summary a failed list left unavailable,
+            // so the ranking page can list the movies each user-list failure touched.
+            if (accounts is not null && requestIndex is not null)
+            {
+                var requested = requestIndex.ForMovie(identity.TmdbId)
+                                    .RequestCount >
+                                0;
+
+                // A play with no account cannot be matched to a requester either, so it is reported with the Tautulli
+                // user list, which is where the account would have come from.
+                var unattributed = requested && watch is not null && Unattributed(identity.TmdbId, watchAggregation);
+
+                if (unattributed)
+                    unattributedRequestedCount++;
+
+                sourceDataTimestamps[SourceNames.SeerrUsers] = requested && accounts.SeerrUsersFailed
+                    ? null
+                    : asOfUtc;
+
+                sourceDataTimestamps[SourceNames.TautulliUsers] = (requested && accounts.TautulliUsersFailed) || unattributed
+                    ? null
+                    : asOfUtc;
+            }
+
             candidates.Add(new()
             {
                 Correlation = correlation,
@@ -174,6 +217,12 @@ public sealed class RankingInputGatherer(
                 StorageLocation = RadarrMovieMapper.MapStorageLocation(movie),
             });
         }
+
+        if (requesterWatchEnabled)
+            RequesterAccounts.LogCounts(logger, "movies", tally);
+
+        if (unattributedRequestedCount > 0)
+            failures.Add(RequesterWatchFailures.UnattributedPlays(unattributedRequestedCount, "movie(s)", asOfUtc));
 
         if (unresolvedWatchCandidateCount > 0)
             failures.Add(new()
@@ -191,6 +240,45 @@ public sealed class RankingInputGatherer(
             Candidates = candidates,
             Failures = failures,
         };
+    }
+
+    /// <summary>Whether the movie has a play in the window that carries no Plex account.</summary>
+    private static bool Unattributed(int tmdbId, MovieWatchAggregation? watchAggregation) =>
+        watchAggregation?.UnattributedPlayTmdbIds.Contains(tmdbId) == true;
+
+    /// <summary>
+    ///     The movie's requester summary (design 09 §6.1 step 4): null when the history or its watch data is unavailable,
+    ///     or when it has a counted request and either user list failed or one of its plays carries no account. A movie
+    ///     with no counted request needs neither list and gets the zero summary.
+    /// </summary>
+    private static RequesterWatchSummary? RequesterWatch(
+        int tmdbId,
+        MediaRequestIndex? requestIndex,
+        RequesterAccounts? accounts,
+        MovieWatchAggregate? watch,
+        MovieWatchAggregation? watchAggregation,
+        ScoringPolicyContext policy,
+        DateTimeOffset asOfUtc,
+        RequesterWatchTally tally)
+    {
+        if (requestIndex is null || watch is null || watchAggregation is null)
+            return null;
+
+        var requesters = requestIndex.MovieRequesters(tmdbId);
+
+        if (requesters.Count == 0)
+            return RequesterWatchSummary.NotRequested;
+
+        if (accounts?.Matcher is not { } matcher || Unattributed(tmdbId, watchAggregation))
+            return null;
+
+        return RequesterWatchSummaryBuilder.Build(requesters,
+            matcher,
+            watchAggregation.ViewerAccounts.GetValueOrDefault(tmdbId) ?? new HashSet<long>(),
+            asOfUtc - policy.WatchLookbackWindow,
+            asOfUtc,
+            policy.RequesterWatchMinimumRequestAge,
+            tally);
     }
 
     /// <summary>Every title Radarr knows the movie by, so uncorrelated history under another title matches.</summary>
@@ -229,24 +317,30 @@ public sealed class RankingInputGatherer(
 
     /// <summary>
     ///     Reads the full Seerr history once. Returns a null index when it is unavailable, and whether Seerr was read
-    ///     or needed at all: an unconfigured Seerr with the request rule off is neither, and records nothing.
+    ///     or needed at all: an unconfigured Seerr with both the request rule and the requester rule off is neither, and
+    ///     records nothing.
     /// </summary>
     private async Task<(MediaRequestIndex? Index, bool Attempted)> GatherRequestsAsync(
         ScoringPolicyContext policy,
+        bool requesterWatchEnabled,
         DateTimeOffset asOfUtc,
         List<RankingRunSourceFailure> failures,
         CancellationToken cancellationToken)
     {
-        var severity = policy.ProtectRecentlyRequestedMovies
+        var severity = policy.ProtectRecentlyRequestedMovies || requesterWatchEnabled
             ? SourceFailureSeverity.Blocking
             : SourceFailureSeverity.Informational;
 
         if (!requests.IsConfigured)
         {
-            if (!policy.ProtectRecentlyRequestedMovies)
+            if (!policy.ProtectRecentlyRequestedMovies && !requesterWatchEnabled)
                 return (null, false);
 
-            failures.Add(SeerrRequestFailures.NotConfigured(asOfUtc));
+            if (policy.ProtectRecentlyRequestedMovies)
+                failures.Add(SeerrRequestFailures.NotConfigured(asOfUtc));
+
+            if (requesterWatchEnabled)
+                failures.Add(RequesterWatchFailures.SeerrNotConfigured(asOfUtc));
 
             return (null, true);
         }
@@ -361,5 +455,11 @@ public sealed class RankingInputGatherer(
 
         /// <summary>The Seerr failure source and the <c>"Seerr"</c> source-timestamp key.</summary>
         public const string Seerr = SeerrRequestFailures.Source;
+
+        /// <summary>The Seerr user-list failure source and source-timestamp key (requester rule only).</summary>
+        public const string SeerrUsers = RequesterWatchFailures.SeerrUsersSource;
+
+        /// <summary>The Tautulli user-list failure source and source-timestamp key (requester rule only).</summary>
+        public const string TautulliUsers = RequesterWatchFailures.TautulliUsersSource;
     }
 }
