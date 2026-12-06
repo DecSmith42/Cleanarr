@@ -24,6 +24,20 @@ public interface ITautulliClient
         TautulliChildrenParent parent,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    ///     Lists Tautulli's users (<c>get_users</c>, which needs an admin API key) with each one's plex.tv account ID and
+    ///     whether Tautulli keeps their history. Nothing else about a user is read. Tautulli's built-in "Local" user
+    ///     (<c>user_id</c> 0, for unauthenticated sessions) is no plex.tv account and is left out.
+    /// </summary>
+    /// <exception cref="HttpRequestException">The request failed or timed out.</exception>
+    /// <exception cref="InvalidOperationException">Tautulli reported that the request failed.</exception>
+    /// <exception cref="InvalidDataException">
+    ///     Tautulli returned no data, an empty list (which it also returns when its own database read fails) or only the
+    ///     Local user, a user whose <c>user_id</c> is not a non-negative integer or whose <c>keep_history</c> is not 0 or 1, or the same
+    ///     <c>user_id</c> twice.
+    /// </exception>
+    Task<IReadOnlyList<TautulliUser>> GetUsersAsync(CancellationToken cancellationToken = default);
+
     Task<TautulliShowMetadata> GetShowMetadataAsync(int ratingKey, CancellationToken cancellationToken = default);
 
     Task<TautulliInfo> GetTautulliInfoAsync(CancellationToken cancellationToken = default);

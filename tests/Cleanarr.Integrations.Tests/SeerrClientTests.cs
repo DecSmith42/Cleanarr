@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Cleanarr.Seerr.Models;
 
 namespace Cleanarr.Integrations.Tests;
@@ -10,6 +11,7 @@ public sealed class SeerrClientTests
     private const string ApiKey = "seerr-synthetic-key";
     private const string BaseUrl = "https://seerr.example/proxy/seerr";
     private const long Admin = 2;
+    private const long ManageUsers = 8;
     private const long ManageRequests = 16;
     private const long RequestView = 16384;
 
@@ -533,10 +535,20 @@ public sealed class SeerrClientTests
     {
         var banned = new[] { "email", "token", "plex", "avatar", "permission", "username" };
 
+        // The one deliberate exception: matching a requester to a Plex account needs the account ID (design 09), so
+        // SeerrUser.PlexAccountId and its accessors are allowed.
+        var allowed = new[]
+        {
+            nameof(SeerrUser.PlexAccountId), $"get_{nameof(SeerrUser.PlexAccountId)}",
+            $"set_{nameof(SeerrUser.PlexAccountId)}",
+        };
+
         var members = typeof(ISeerrClient)
             .Assembly
             .GetExportedTypes()
-            .SelectMany(static type => type.GetMembers(BindingFlags.Public | BindingFlags.Instance))
+            .SelectMany(type => type
+                .GetMembers(BindingFlags.Public | BindingFlags.Instance)
+                .Where(member => type != typeof(SeerrUser) || !allowed.Contains(member.Name, StringComparer.Ordinal)))
             .Select(static member => member.Name);
 
         Assert.DoesNotContain(members,
@@ -833,7 +845,429 @@ public sealed class SeerrClientTests
         await Assert.ThrowsAsync<SeerrNotConfiguredException>(() => client.GetStatusAsync());
         await Assert.ThrowsAsync<SeerrNotConfiguredException>(() => client.GetRequestHistoryAsync(null));
         await Assert.ThrowsAsync<SeerrNotConfiguredException>(() => client.GetRequestHistoryAsync(Now));
+        await Assert.ThrowsAsync<SeerrNotConfiguredException>(() => client.GetUsersAsync());
         Assert.IsAssignableFrom<InvalidOperationException>(new SeerrNotConfiguredException());
+    }
+
+    // Users
+
+    [Fact]
+    public async Task GetUsersAsync_KeepsThePathPrefixSendsTheQueryAndJoinsPages()
+    {
+        var handler = RouteUsers(Me(Admin),
+            UserPage(5, UserRow(1, 9001), UserRow(2, null)),
+            UserPage(5, UserRow(3, 9003), UserRow(7, 9007)),
+            UserPage(5, UserRow(8, null)));
+
+        await using var provider = CreateProvider(handler, options => options.PageSize = 2);
+
+        var list = await Client(provider)
+            .GetUsersAsync();
+
+        Assert.Equal([1, 2, 3, 7, 8], list.Users.Select(static user => user.Id));
+        Assert.Equal(Now, list.RetrievedUtc);
+        Assert.Equal(4, handler.Requests.Count);
+        IntegrationTestServices.AssertJsonGet(handler.Requests[0], $"{BaseUrl}/api/v1/auth/me");
+
+        var pages = handler
+            .Requests
+            .Skip(1)
+            .ToArray();
+
+        for (var index = 0; index < pages.Length; index++)
+        {
+            Assert.Equal($"{BaseUrl}/api/v1/user", pages[index].Uri.GetLeftPart(UriPartial.Path));
+
+            var query = pages[index]
+                .Query();
+
+            Assert.Equal(3, query.Count);
+            Assert.Equal("2", query["take"]);
+            Assert.Equal((index * 2).ToString(CultureInfo.InvariantCulture), query["skip"]);
+            Assert.Equal("asc", query["sortDirection"]);
+        }
+
+        foreach (var request in handler.Requests)
+        {
+            Assert.Equal(ApiKey, request.Header("X-Api-Key"));
+            Assert.False(request.Headers.ContainsKey("X-API-User"));
+            Assert.DoesNotContain(ApiKey, request.Uri.AbsoluteUri, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_MapsTheUserFieldsAndIgnoresEveryOtherField()
+    {
+        var handler = RouteUsers(Me(Admin),
+            UserPage(6,
+                UserRow(1, 9001),
+                UserRow(2, null, 2),
+                UserRow(3, 9003, 2),
+                UserRow(4, null, 3),
+                UserRow(5, null, 4),
+                UserRow(6, 9006, 99)));
+
+        await using var provider = CreateProvider(handler);
+
+        var list = await Client(provider)
+            .GetUsersAsync();
+
+        Assert.Equal([
+                new SeerrUser(1, SeerrUserKind.Plex, 9001),
+                new SeerrUser(2, SeerrUserKind.Local, null),
+                new SeerrUser(3, SeerrUserKind.Local, 9003),
+                new SeerrUser(4, SeerrUserKind.Jellyfin, null),
+                new SeerrUser(5, SeerrUserKind.Emby, null),
+                new SeerrUser(6, SeerrUserKind.Unknown, 9006),
+            ],
+            list.Users);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_ReadsAPlexAccountIdBeyondTheIntRange()
+    {
+        var handler = RouteUsers(Me(Admin), UserPage(1, UserRow(1, 5_000_000_000)));
+        await using var provider = CreateProvider(handler);
+
+        var user = Assert.Single((await Client(provider)
+                .GetUsersAsync())
+            .Users);
+
+        Assert.Equal(5_000_000_000, user.PlexAccountId);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_ReadsANullPlexIdAsNoPlexLink()
+    {
+        var handler = RouteUsers(Me(Admin), UserPage(1, UserRow(1, null)));
+        await using var provider = CreateProvider(handler);
+
+        var user = Assert.Single((await Client(provider)
+                .GetUsersAsync())
+            .Users);
+
+        Assert.Null(user.PlexAccountId);
+    }
+
+    [Theory]
+    [InlineData("plexId")]
+    [InlineData("id")]
+    [InlineData("userType")]
+    public async Task GetUsersAsync_FailsWhenARequiredPropertyIsMissing(string field)
+    {
+        var row = UserRow(1, 9001);
+        row.Remove(field);
+        var handler = RouteUsers(Me(Admin), UserPage(1, row));
+        await using var provider = CreateProvider(handler);
+
+        await AssertUsersInvalidAsync(provider);
+    }
+
+    [Theory]
+    [InlineData("""{ "id": null, "userType": 1, "plexId": 9001 }""")]
+    [InlineData("""{ "id": 1, "userType": null, "plexId": 9001 }""")]
+    [InlineData("""{ "id": true, "userType": 1, "plexId": 9001 }""")]
+    [InlineData("""{ "id": 1, "userType": 1, "plexId": "synthetic" }""")]
+    [InlineData("""{ "id": 1, "userType": 1, "plexId": 1.5 }""")]
+    [InlineData("""{ "id": 0, "userType": 1, "plexId": 9001 }""")]
+    [InlineData("""{ "id": -1, "userType": 1, "plexId": 9001 }""")]
+    [InlineData("""{ "id": 1, "userType": 1, "plexId": 0 }""")]
+    [InlineData("""{ "id": 1, "userType": 1, "plexId": -5 }""")]
+    public async Task GetUsersAsync_FailsOnAnInvalidUser(string json)
+    {
+        var handler = RouteUsers(Me(Admin), UserPage(1, JsonNode.Parse(json)!.AsObject()));
+        await using var provider = CreateProvider(handler);
+
+        await AssertUsersInvalidAsync(provider);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_FailsOnANullUser()
+    {
+        var page = UserPage(1);
+        page["results"]!.AsArray().Add(null);
+        var handler = RouteUsers(Me(Admin), page);
+        await using var provider = CreateProvider(handler);
+
+        await AssertUsersInvalidAsync(provider);
+    }
+
+    [Theory]
+    [InlineData("pageInfo")]
+    [InlineData("results")]
+    public async Task GetUsersAsync_FailsWhenThePageIsIncomplete(string field)
+    {
+        var page = UserPage(1, UserRow(1, 9001));
+        page.Remove(field);
+        var handler = RouteUsers(Me(Admin), page);
+        await using var provider = CreateProvider(handler);
+
+        await AssertUsersInvalidAsync(provider);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_FailsOnAnEmptyList()
+    {
+        var handler = RouteUsers(Me(Admin), UserPage(0));
+        await using var provider = CreateProvider(handler);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => Client(provider)
+            .GetUsersAsync());
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_FailsWhenTheKeysOwnUserIsMissing()
+    {
+        // Me(...) is user 1, so a complete-looking list without user 1 is still incomplete.
+        var handler = RouteUsers(Me(Admin), UserPage(2, UserRow(2, 7001), UserRow(3, null)));
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(() => Client(provider)
+            .GetUsersAsync());
+
+        Assert.Equal("Seerr user list does not include the API key's own user.", exception.Message);
+    }
+
+    [Theory]
+    [InlineData(6)]
+    [InlineData(4)]
+    public async Task GetUsersAsync_FailsWhenTheTotalChangesBetweenPages(int secondTotal)
+    {
+        var handler = RouteUsers(Me(Admin),
+            UserPage(5, UserRow(1, 9001), UserRow(2, 9002)),
+            UserPage(secondTotal, UserRow(3, 9003), UserRow(4, 9004)));
+
+        await using var provider = CreateProvider(handler, options => options.PageSize = 2);
+
+        await AssertUsersInvalidAsync(provider);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_FailsOnAShortPageBeforeTheTotal()
+    {
+        var handler = RouteUsers(Me(Admin),
+            UserPage(5, UserRow(1, 9001), UserRow(2, 9002)),
+            UserPage(5, UserRow(3, 9003)));
+
+        await using var provider = CreateProvider(handler, options => options.PageSize = 2);
+
+        await AssertUsersInvalidAsync(provider);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_FailsOnAnEmptyPageBeforeTheTotal()
+    {
+        var handler = RouteUsers(Me(Admin), UserPage(3, UserRow(1, 9001), UserRow(2, 9002)), UserPage(3));
+        await using var provider = CreateProvider(handler, options => options.PageSize = 2);
+
+        await AssertUsersInvalidAsync(provider);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_FailsOnMorePageRowsThanThePageSize()
+    {
+        var handler = RouteUsers(Me(Admin), UserPage(3, UserRow(1, 9001), UserRow(2, 9002), UserRow(3, 9003)));
+        await using var provider = CreateProvider(handler, options => options.PageSize = 2);
+
+        await AssertUsersInvalidAsync(provider);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_FailsOnMoreRowsThanTheTotal()
+    {
+        var handler = RouteUsers(Me(Admin), UserPage(1, UserRow(1, 9001), UserRow(2, 9002)));
+        await using var provider = CreateProvider(handler);
+
+        await AssertUsersInvalidAsync(provider);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_FailsOnIdsOutOfOrderWithinAPage()
+    {
+        var handler = RouteUsers(Me(Admin), UserPage(2, UserRow(2, 9002), UserRow(1, 9001)));
+        await using var provider = CreateProvider(handler);
+
+        await AssertUsersInvalidAsync(provider);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_FailsOnIdsOutOfOrderAcrossPages()
+    {
+        var handler = RouteUsers(Me(Admin),
+            UserPage(4, UserRow(3, 9003), UserRow(5, 9005)),
+            UserPage(4, UserRow(4, 9004), UserRow(6, 9006)));
+
+        await using var provider = CreateProvider(handler, options => options.PageSize = 2);
+
+        await AssertUsersInvalidAsync(provider);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_FailsOnAnIdenticalDuplicateAcrossPages()
+    {
+        var handler = RouteUsers(Me(Admin),
+            UserPage(4, UserRow(1, 9001), UserRow(2, 9002)),
+            UserPage(4, UserRow(2, 9002), UserRow(3, 9003)));
+
+        await using var provider = CreateProvider(handler, options => options.PageSize = 2);
+
+        await AssertUsersInvalidAsync(provider);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_FailsOnADuplicateWithinAPage()
+    {
+        var handler = RouteUsers(Me(Admin), UserPage(2, UserRow(1, 9001), UserRow(1, 9001)));
+        await using var provider = CreateProvider(handler);
+
+        await AssertUsersInvalidAsync(provider);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_FailsOnTheFirstPageWhenTheTotalExceedsMaxUsers()
+    {
+        var handler = RouteUsers(Me(Admin),
+            UserPage(3, UserRow(1, 9001), UserRow(2, 9002)),
+            UserPage(3, UserRow(3, 9003)));
+
+        await using var provider = CreateProvider(handler,
+            options =>
+            {
+                options.PageSize = 2;
+                options.MaxUsers = 2;
+            });
+
+        await AssertUsersInvalidAsync(provider);
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_AcceptsExactlyMaxUsers()
+    {
+        var handler = RouteUsers(Me(Admin),
+            UserPage(3, UserRow(1, 9001), UserRow(2, 9002)),
+            UserPage(3, UserRow(3, 9003)));
+
+        await using var provider = CreateProvider(handler,
+            options =>
+            {
+                options.PageSize = 2;
+                options.MaxUsers = 3;
+            });
+
+        Assert.Equal(3,
+            (await Client(provider)
+                .GetUsersAsync())
+            .Users.Count);
+    }
+
+    [Theory]
+    [InlineData(Admin)]
+    [InlineData(ManageUsers)]
+    [InlineData(ManageUsers | ManageRequests)]
+    public async Task GetUsersAsync_AcceptsAdminOrManageUsers(long permissions)
+    {
+        var handler = RouteUsers(Me(permissions), UserPage(1, UserRow(1, 9001)));
+        await using var provider = CreateProvider(handler);
+
+        await Client(provider)
+            .GetUsersAsync();
+
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(4L)]
+    [InlineData(ManageRequests)]
+    [InlineData(RequestView)]
+    [InlineData(ManageRequests | RequestView)]
+    public async Task GetUsersAsync_FailsBeforeListingUsersWithoutAdminOrManageUsers(long permissions)
+    {
+        var handler = RouteUsers(Me(permissions), UserPage(1, UserRow(1, 9001)));
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(() => Client(provider)
+            .GetUsersAsync());
+
+        Assert.Equal("The Seerr API key cannot read users' Plex accounts; it needs the Admin or Manage Users permission.",
+            exception.Message);
+
+        AssertNoSecrets(exception.Message);
+        Assert.EndsWith("api/v1/auth/me", Assert.Single(handler.Requests).Uri.AbsolutePath, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_TranslatesAFailureStatusOnAUserPage()
+    {
+        var handler = RouteUsers(Me(Admin));
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => Client(provider)
+            .GetUsersAsync());
+
+        Assert.Equal(HttpStatusCode.InternalServerError, exception.StatusCode);
+        AssertNoSecrets(exception.Message);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_PropagatesCallerCancellation()
+    {
+        var handler = SnapshotHttpMessageHandler.WaitingForCancellation();
+        await using var provider = CreateProvider(handler);
+        using var cancellation = new CancellationTokenSource();
+
+        var read = Client(provider)
+            .GetUsersAsync(cancellation.Token);
+
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_FailureMessagesNameNoUser()
+    {
+        var handler = RouteUsers(Me(Admin), UserPage(2, UserRow(123_456, 987_654), UserRow(123_455, 987_653)));
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(() => Client(provider)
+            .GetUsersAsync());
+
+        Assert.DoesNotContain("12345", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("98765", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Synthetic", exception.Message, StringComparison.Ordinal);
+        AssertNoSecrets(exception.Message);
+    }
+
+    [Fact]
+    public void SeerrUserDto_BindsOnlyTheIdTheUserTypeAndThePlexId()
+    {
+        var dto = typeof(ISeerrClient).Assembly.GetType("Cleanarr.Seerr.Dtos.SeerrUserDto", true)!;
+
+        var bound = dto
+            .GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            .Select(static property => property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? property.Name)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.Equal(["id", "plexId", "userType"], bound);
+
+        var banned = new[] { "email", "name", "avatar", "thumb", "token" };
+
+        Assert.DoesNotContain(dto.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
+            property => banned.Any(word => property.Name.Contains(word, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    [Fact]
+    public void SeerrUserModels_PrintNoIdentifier()
+    {
+        var user = new SeerrUser(123_456, SeerrUserKind.Plex, 987_654);
+        var list = new SeerrUserList([user, new(123_457, SeerrUserKind.Local, null)], Now);
+
+        Assert.DoesNotContain("123456", user.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("987654", user.ToString(), StringComparison.Ordinal);
+        Assert.Equal("SeerrUserList { Count = 2 }", list.ToString());
     }
 
     // Helpers
@@ -845,6 +1279,14 @@ public sealed class SeerrClientTests
     {
         var exception = await Assert.ThrowsAsync<InvalidDataException>(() => Client(provider)
             .GetRequestHistoryAsync(null));
+
+        AssertNoSecrets(exception.Message);
+    }
+
+    private static async Task AssertUsersInvalidAsync(IServiceProvider provider)
+    {
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(() => Client(provider)
+            .GetUsersAsync());
 
         AssertNoSecrets(exception.Message);
     }
@@ -903,6 +1345,64 @@ public sealed class SeerrClientTests
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
         });
     }
+
+    // Serves auth/me and user pages in order. A request past the last page gets a 500.
+    private static SnapshotHttpMessageHandler RouteUsers(JsonObject me, params JsonObject[] pages)
+    {
+        var pageIndex = 0;
+
+        return new((request, _) =>
+        {
+            var path = request.Uri.AbsolutePath;
+
+            if (path.EndsWith("api/v1/auth/me", StringComparison.Ordinal))
+                return Task.FromResult(Json(me));
+
+            if (path.EndsWith("api/v1/user", StringComparison.Ordinal))
+            {
+                var index = Interlocked.Increment(ref pageIndex) - 1;
+
+                return Task.FromResult(index < pages.Length
+                    ? Json(pages[index])
+                    : new HttpResponseMessage(HttpStatusCode.InternalServerError));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+    }
+
+    private static JsonObject UserPage(int total, params JsonObject[] users) =>
+        new()
+        {
+            ["pageInfo"] = new JsonObject
+            {
+                ["pages"] = 1,
+                ["pageSize"] = users.Length,
+                ["results"] = total,
+                ["page"] = 1,
+            },
+            ["results"] = new JsonArray(users
+                .Select(static user => (JsonNode?)user.DeepClone())
+                .ToArray()),
+        };
+
+    // A Seerr user as an admin sees it, with the fields the client must not bind.
+    private static JsonObject UserRow(int id, long? plexId, int userType = 1) =>
+        new()
+        {
+            ["id"] = id,
+            ["email"] = $"synthetic.user{id}@seerr.example",
+            ["plexUsername"] = $"synthetic-plex-user-{id}",
+            ["jellyfinUsername"] = null,
+            ["username"] = $"synthetic-user-{id}",
+            ["displayName"] = $"Synthetic User {id}",
+            ["userType"] = userType,
+            ["plexId"] = plexId,
+            ["avatar"] = "/avatar/synthetic.png",
+            ["permissions"] = 32,
+            ["requestCount"] = 3,
+            ["createdAt"] = "2026-01-01T00:00:00.000Z",
+        };
 
     private static HttpResponseMessage Json(JsonNode node) =>
         new(HttpStatusCode.OK)

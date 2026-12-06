@@ -2,6 +2,7 @@ namespace Cleanarr.Seerr.Dtos;
 
 // These DTOs bind only the fields Cleanarr needs. Every other field Seerr sends, including the requester's email,
 // Plex user name, Plex token, avatar and permissions, is left out, so System.Text.Json never reads it into an object.
+// SeerrPageInfo is shared with the user list (SeerrUserPage.cs), the one DTO that binds a user's Plex link.
 
 internal sealed class SeerrRequestPage
 {

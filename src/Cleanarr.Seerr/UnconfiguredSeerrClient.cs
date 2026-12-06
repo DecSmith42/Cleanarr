@@ -15,4 +15,7 @@ public sealed class UnconfiguredSeerrClient : ISeerrClient
         DateTimeOffset? since,
         CancellationToken cancellationToken = default) =>
         Task.FromException<SeerrRequestHistory>(new SeerrNotConfiguredException());
+
+    public Task<SeerrUserList> GetUsersAsync(CancellationToken cancellationToken = default) =>
+        Task.FromException<SeerrUserList>(new SeerrNotConfiguredException());
 }

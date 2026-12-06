@@ -383,6 +383,9 @@ internal sealed class TvTautulliClient : ITautulliClient
             ? Task.FromResult(Rows)
             : Task.FromException<IReadOnlyList<TautulliEpisodeHistoryRecord>>(Failure);
 
+    public Task<IReadOnlyList<TautulliUser>> GetUsersAsync(CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
     public Task<IReadOnlyList<TautulliChildMetadata>> GetChildrenMetadataAsync(
         int ratingKey,
         TautulliChildrenParent parent,

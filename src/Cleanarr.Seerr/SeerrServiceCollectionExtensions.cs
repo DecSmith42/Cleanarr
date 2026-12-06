@@ -23,6 +23,8 @@ public static class SeerrServiceCollectionExtensions
             .Validate(static options =>
                     options.MaxRequests is >= SeerrOptions.MinMaxRequests and <= SeerrOptions.MaxMaxRequests,
                 "Seerr MaxRequests must be between 1 and 1000000.")
+            .Validate(static options => options.MaxUsers is >= SeerrOptions.MinMaxUsers and <= SeerrOptions.MaxMaxUsers,
+                "Seerr MaxUsers must be between 1 and 1000000.")
             .Validate(static options => options.MaxRateLimitRetries is >= 0 and <= SeerrOptions.MaxMaxRateLimitRetries,
                 "Seerr MaxRateLimitRetries must be between 0 and 5.")
             .Validate(static options =>

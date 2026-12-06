@@ -22,6 +22,43 @@ public sealed class FakeTautulliClient(
 
     public Exception? EpisodeHistoryException { get; set; }
 
+    /// <summary>
+    ///     Synthetic Tautulli users. There are none until a test sets them, and an empty list throws
+    ///     <see cref="InvalidDataException" />, as the real client does. Nothing reads the user list yet (design 09 PR 2
+    ///     will).
+    /// </summary>
+    public IReadOnlyList<TautulliUser> Users
+    {
+        get;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+
+            if (value.Any(static user => user.PlexAccountId <= 0) ||
+                value.Select(static user => user.PlexAccountId).Distinct().Count() != value.Count)
+                throw new ArgumentException("Synthetic Tautulli user IDs must be positive and unique.", nameof(value));
+
+            field = value;
+        }
+    } = [];
+
+    public Exception? UsersException { get; set; }
+
+    public async Task<IReadOnlyList<TautulliUser>> GetUsersAsync(CancellationToken cancellationToken = default)
+    {
+        await DelayAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (UsersException is not null)
+            throw UsersException;
+
+        return Users.Count > 0
+            ? Users
+            : throw new InvalidDataException("No synthetic Tautulli users configured.");
+    }
+
     public async Task<IReadOnlyList<TautulliEpisodeHistoryRecord>> GetEpisodeHistoryAsync(
         DateTimeOffset since,
         CancellationToken cancellationToken = default)

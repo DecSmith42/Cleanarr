@@ -25,4 +25,14 @@ public interface ISeerrClient
     Task<SeerrRequestHistory> GetRequestHistoryAsync(
         DateTimeOffset? since,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Reads every Seerr user with its Plex account link, in ascending ID order. The API key's user must have
+    ///     <c>ADMIN</c> or <c>MANAGE_USERS</c>, because without either Seerr silently leaves the link out; the read fails
+    ///     with <see cref="InvalidDataException" /> before listing users otherwise. Fails with
+    ///     <see cref="InvalidDataException" /> rather than return an incomplete list (one without the API key's own user
+    ///     is incomplete, so an empty list fails too), or more than
+    ///     <see cref="SeerrOptions.MaxUsers" /> users.
+    /// </summary>
+    Task<SeerrUserList> GetUsersAsync(CancellationToken cancellationToken = default);
 }

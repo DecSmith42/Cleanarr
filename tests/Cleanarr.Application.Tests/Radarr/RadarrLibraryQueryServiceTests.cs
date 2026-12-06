@@ -170,6 +170,9 @@ public sealed class RadarrLibraryQueryServiceTests
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
+        public Task<IReadOnlyList<TautulliUser>> GetUsersAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task<IReadOnlyList<TautulliChildMetadata>> GetChildrenMetadataAsync(
             int ratingKey,
             TautulliChildrenParent parent,

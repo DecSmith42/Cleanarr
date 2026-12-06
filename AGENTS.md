@@ -59,7 +59,7 @@ items allocated to volumes at ranking time, per-volume-group previews on the ran
 - `global.json` - .NET SDK selection
 - `GitVersion.yml` - version and branch conventions
 
-`Cleanarr.Seerr` is a read-only client for Seerr's status and request history. It is optional. Request protection is
+`Cleanarr.Seerr` is a read-only client for Seerr's status, request history and user list. It is optional. Request protection is
 implemented: each library's versioned policy carries a flag (off by default) and a window (90 days by default), both
 editable on the settings page, and ranking and deletion revalidation read Seerr through
 `ISeerrRequestHistoryProvider`. The ranking details show each item's request date, count and requester through the
@@ -604,7 +604,8 @@ alone and two runs at one instant tie.
 ## Configuration and security
 
 The application binds `Radarr`, `Sonarr`, `Plex`, `Tautulli`, and `Tmdb` typed options in `Program.cs`, and
-`Seerr` only when `Seerr:BaseUrl` or `Seerr:ApiKey` is set. Ranking scheduler
+`Seerr` only when `Seerr:BaseUrl` or `Seerr:ApiKey` is set; `Seerr:MaxUsers` (default 10,000, 1 to 1,000,000) caps the
+Seerr user list read. Ranking scheduler
 options come from `Ranking`; free-space measurement comes from `Storage:Path`; persistence uses
 `ConnectionStrings:Cleanarr`. `Automation:AllowExecution` is the automation master switch: read once before
 `Build()`, pinned (a reload cannot change it), off when unset or blank, and startup fails, naming the key, for anything
@@ -728,6 +729,16 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
   rejects any other unverifiable child, including an empty list. The E2E Tautulli fake serves configured children
   metadata and the E2E Sonarr fake serves the settings and the queue; unit-test doubles throw `NotSupportedException`
   for the methods their tests do not use.
+- Requester matching source data (design 09 PR 1): `ITautulliClient.GetUsersAsync` sends `cmd=get_users` through the
+  usual envelope and binds only `user_id` and `keep_history` (`TautulliUserRecord`), both required, each a JSON number
+  or a string of digits. It skips Tautulli's built-in "Local" user (`user_id` 0, added for unauthenticated sessions and
+  no plex.tv account). It throws `InvalidDataException` on an empty list (Tautulli answers `[]` when its own database
+  read fails) or one holding only the Local user, a negative or non-integer `user_id`, a `keep_history` other than 0
+  or 1, or a repeated `user_id`, and returns `TautulliUser(PlexAccountId, KeepsHistory)`. `ISeerrClient.GetUsersAsync` is described under
+  the Seerr rules below. Nothing calls either user read yet (design 09 PR 2 will). `SeerrUser` and `TautulliUser` print
+  no ID from `ToString`, and `SeerrUserList` prints only its count. The E2E fakes serve configured lists, empty by
+  default (`FakeSeerrClient.SetUsers`, `FakeTautulliClient.Users`, whose empty list throws as the real client does), and
+  unit-test doubles throw `NotSupportedException`.
 - Sonarr writes for season cleanup (design 06 PR 4): `ISonarrClient.DeleteEpisodeFileAsync` (`DELETE
   api/v3/episodefile/{id}`, 404 alone is `NotFound`) and `SetEpisodesMonitoredAsync` (`PUT api/v3/episode/monitor`,
   refusing an empty, repeated or non-positive ID list before sending, and rejecting a response that does not list
@@ -748,9 +759,20 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
     because without one Seerr silently returns only the key's own requests.
   - Always send `take`, because the server default page size is 10. Any change in the total while paging, a short page,
     unstable ordering, a conflicting duplicate, or more than `MaxRequests` fails the whole history.
-  - DTOs bind no user fields other than `id` and `displayName`, and an email-shaped display name is dropped.
-  - The requester's Seerr user ID is user activity data. Never put it, a display name, or a title in a log, telemetry,
-    or exception message.
+  - `GetUsersAsync` reads `GET api/v1/user` only after `auth/me` shows `ADMIN` or `MANAGE_USERS`, because without
+    either Seerr silently omits `plexId` from every user; otherwise it fails with fixed text asking for the Admin or
+    Manage Users permission. It pages by ascending ID with `take`, `skip` and `sortDirection=asc` and the same
+    `PageSize`, and any change in the total, a short page, an ID that does not strictly increase (so any repeat), or a
+    total above `Seerr:MaxUsers`, or a list without the key's own `auth/me` user (an empty one included), fails the
+    whole list with `InvalidDataException`. A user type Seerr adds later reads
+    as `SeerrUserKind.Unknown`.
+  - DTOs bind no user fields other than `id` and `displayName`, and an email-shaped display name is dropped. The one
+    deliberate exception is `SeerrUserDto`, which binds `id`, `userType` and `plexId` only: `plexId` is a required
+    property whose value may be null, so a missing property fails the read instead of looking unlinked. A
+    non-positive `id` or `plexId` fails it too. `SeerrUser.PlexAccountId` (with its accessors) is the only member exempted from
+    `PublicModels_HaveNoEmailTokenOrPlexUserMembers`.
+  - The requester's Seerr user ID is user activity data, and so is a Seerr user's Plex account ID. Never put either, a
+    display name, or a title in a log, telemetry, or exception message.
 - Account explicitly for pagination, partial responses, cancellation, and rate limits. Retry only idempotent operations.
 
 ## Scoring, eligibility, and protection rules

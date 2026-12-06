@@ -27,7 +27,8 @@ whole series, and the requester and request date in ranking details are describe
 [`AGENTS.md`](AGENTS.md).
 
 **Planned (design 09, approved 2026-12-05):** both remaining parts, designed in
-[`docs/design/09-seerr-stage-2.md`](docs/design/09-seerr-stage-2.md):
+[`docs/design/09-seerr-stage-2.md`](docs/design/09-seerr-stage-2.md). Implementation has started with the Seerr and
+Tautulli user-list reads the requester watch signal needs; nothing is visible yet:
 
 - A requester watch signal: a scored rule, off by default, for movies and whole series, which adds cleanup pressure
   when the people who requested an item in Seerr have not played it. Seerr and Tautulli users are matched through

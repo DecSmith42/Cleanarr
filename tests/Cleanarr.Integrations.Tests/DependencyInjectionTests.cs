@@ -62,6 +62,8 @@ public sealed class DependencyInjectionTests
     [InlineData("PageSize", 501)]
     [InlineData("MaxRequests", 0)]
     [InlineData("MaxRequests", 1_000_001)]
+    [InlineData("MaxUsers", 0)]
+    [InlineData("MaxUsers", 1_000_001)]
     [InlineData("MaxRateLimitRetries", -1)]
     [InlineData("MaxRateLimitRetries", 6)]
     [InlineData("TimeoutSeconds", 0)]
@@ -80,6 +82,10 @@ public sealed class DependencyInjectionTests
                     break;
                 case "MaxRequests":
                     options.MaxRequests = value;
+
+                    break;
+                case "MaxUsers":
+                    options.MaxUsers = value;
 
                     break;
                 case "MaxRateLimitRetries":
@@ -109,6 +115,7 @@ public sealed class DependencyInjectionTests
             SetSeerrOptions(options, "https://seerr.example", "seerr-key");
             options.PageSize = 500;
             options.MaxRequests = 1_000_000;
+            options.MaxUsers = 1_000_000;
             options.MaxRateLimitRetries = 5;
             options.Timeout = TimeSpan.FromMinutes(5);
         });

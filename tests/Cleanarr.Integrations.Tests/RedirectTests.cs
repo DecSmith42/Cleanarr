@@ -15,7 +15,10 @@ public sealed class RedirectTests
     {
         var data = new TheoryData<string, HttpStatusCode>();
 
-        foreach (var client in new[] { "radarr", "sonarr", "plex", "tautulli", "tmdb", "seerr" })
+        foreach (var client in new[]
+                 {
+                     "radarr", "sonarr", "plex", "tautulli", "tautulli-users", "tmdb", "seerr", "seerr-users",
+                 })
         foreach (var status in RedirectStatuses)
             data.Add(client, status);
 
@@ -47,7 +50,7 @@ public sealed class RedirectTests
     public async Task ARedirectedReadFailsAndTheTargetIsNeverRequested(string client, HttpStatusCode status)
     {
         await using var server = new LoopbackRedirectServer(status);
-        await using var provider = Register(client, server.BaseUri);
+        await using var provider = Register(client.Split('-')[0], server.BaseUri);
 
         var exception = await Assert.ThrowsAsync<HttpRequestException>(() => Read(client, provider));
 
@@ -96,10 +99,14 @@ public sealed class RedirectTests
                 .GetIdentityAsync(),
             "tautulli" => provider.GetRequiredService<ITautulliClient>()
                 .GetTautulliInfoAsync(),
+            "tautulli-users" => provider.GetRequiredService<ITautulliClient>()
+                .GetUsersAsync(),
             "tmdb" => provider.GetRequiredService<ITmdbClient>()
                 .GetMovieDetailsAsync(603),
             "seerr" => provider.GetRequiredService<ISeerrClient>()
                 .GetStatusAsync(),
+            "seerr-users" => provider.GetRequiredService<ISeerrClient>()
+                .GetUsersAsync(),
             _ => throw new ArgumentOutOfRangeException(nameof(client), client, null),
         };
 

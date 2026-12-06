@@ -4,7 +4,8 @@ namespace Cleanarr.E2EHost.Fakes;
 ///     A deterministic, in-memory <see cref="ISeerrClient" /> used only by the E2E host. It never makes a network call.
 ///     It returns a fixed status and its own request list, filtered to requests at or after <c>since</c> and newest
 ///     first as the real client returns them, or throws the caller-supplied exception for status and for history
-///     separately. Each history call is recorded with its <c>since</c> value. A test can add a request, make history
+///     separately. Each history call is recorded with its <c>since</c> value. It also serves a synthetic user list,
+///     empty until a test sets one. A test can add a request, make history
 ///     fail, or make the client unconfigured after the host has started; every mutation is thread safe and belongs to
 ///     this instance only.
 /// </summary>
@@ -19,6 +20,8 @@ public sealed class FakeSeerrClient : ISeerrClient
     private readonly DateTimeOffset _utcNow;
     private bool _configured = true;
     private Exception? _historyException;
+    private IReadOnlyList<SeerrUser> _users = [];
+    private Exception? _usersException;
 
     public FakeSeerrClient(
         DateTimeOffset utcNow,
@@ -98,6 +101,57 @@ public sealed class FakeSeerrClient : ISeerrClient
         }
 
         return new(requests, _utcNow, since?.ToUniversalTime());
+    }
+
+    /// <summary>
+    ///     Returns the configured synthetic users in ascending ID order, as the real client does, or throws the
+    ///     configured exception. Nothing reads the user list yet (design 09 PR 2 will).
+    /// </summary>
+    public async Task<SeerrUserList> GetUsersAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowIfNotConfigured();
+
+        await DelayAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        IReadOnlyList<SeerrUser> users;
+
+        lock (_gate)
+        {
+            if (_usersException is not null)
+                throw _usersException;
+
+            users = _users
+                .OrderBy(static user => user.Id)
+                .ToArray();
+        }
+
+        return new(users, _utcNow);
+    }
+
+    /// <summary>Replaces the synthetic Seerr users. There are none until a test sets them.</summary>
+    public void SetUsers(IEnumerable<SeerrUser> users)
+    {
+        ArgumentNullException.ThrowIfNull(users);
+
+        var list = users.ToArray();
+
+        if (list
+                .Select(static user => user.Id)
+                .Distinct()
+                .Count() !=
+            list.Length)
+            throw new ArgumentException("Seerr user IDs must be unique.", nameof(users));
+
+        lock (_gate)
+            _users = list;
+    }
+
+    /// <summary>Makes every later user-list call throw <paramref name="exception" />, or succeed again when null.</summary>
+    public void SetUsersException(Exception? exception)
+    {
+        lock (_gate)
+            _usersException = exception;
     }
 
     /// <summary>Adds a request, as if someone requested the item in Seerr after the host started.</summary>
