@@ -167,6 +167,30 @@
                     </MudItem>
                 </MudGrid>
 
+                <MudSwitch T="bool" @bind-Value="_model.ClearSeerrRecordAfterDeletion" Color="Color.Primary"
+                           Class="mt-4"
+                           Label="Clear the Seerr record after a confirmed deletion"
+                           data-testid="tv-clear-seerr-record"/>
+                <MudText Typo="Typo.body2" Color="Color.Secondary">
+                    Off by default. After Cleanarr records a whole series as deleted, it removes the series' Seerr media
+                    record, so the series can be requested again straight away. Seerr also deletes the record's
+                    requests for every season, its issues and their comments, and users' watchlist entries for the
+                    series. Season deletions never clear, because the record covers the whole series. Nothing is cleared
+                    when a request was made since the ranking you acted on, when the series' requests are on more than
+                    one record or a request's TVDb and TMDb TV identities disagree, or when the record holds 4K data. A
+                    clear is sent at most once and never retried; its result shows on the deletion history, and never
+                    changes the deletion's outcome. It needs a Seerr API key with the Admin or Manage Requests
+                    permission. Bulk deletes are slower while it is on, because each series reads Seerr's full request
+                    history.
+                </MudText>
+                @if (!_seerrConfigured && _model.ClearSeerrRecordAfterDeletion)
+                {
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-2"
+                              data-testid="tv-clear-seerr-record-warning">
+                        Seerr is not configured, so nothing will be cleared.
+                    </MudAlert>
+                }
+
                 <MudText Typo="Typo.h6" Class="mt-6 mb-2">TV normalization</MudText>
                 <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
                     Caps bound each rule's influence. These values only affect TV; changing them does not alter movies.
@@ -438,6 +462,7 @@
             ProtectRecentlyRequestedSeries = policy.ProtectRecentlyRequestedSeries,
             RecentlyRequestedWindowDays = policy.RecentlyRequestedGracePeriod.TotalDays,
             RequesterWatchMinimumRequestAgeDays = policy.RequesterWatchMinimumRequestAge.TotalDays,
+            ClearSeerrRecordAfterDeletion = policy.ClearSeerrRecordAfterDeletion,
             LatestAiringGraceDays = policy.LatestAiringGracePeriod.TotalDays,
             RecentlyAddedGraceDays = policy.RecentlyAddedGracePeriod.TotalDays,
             WatchLookbackDays = policy.WatchLookbackWindow.TotalDays,
@@ -508,6 +533,7 @@
                 ProtectRecentlyRequestedSeries = _model.ProtectRecentlyRequestedSeries,
                 RecentlyRequestedGracePeriod = TimeSpan.FromDays(_model.RecentlyRequestedWindowDays),
                 RequesterWatchMinimumRequestAge = TimeSpan.FromDays(_model.RequesterWatchMinimumRequestAgeDays),
+                ClearSeerrRecordAfterDeletion = _model.ClearSeerrRecordAfterDeletion,
                 LatestAiringGracePeriod = TimeSpan.FromDays(_model.LatestAiringGraceDays),
                 RecentlyAddedGracePeriod = TimeSpan.FromDays(_model.RecentlyAddedGraceDays),
                 WatchLookbackWindow = TimeSpan.FromDays(_model.WatchLookbackDays),
@@ -678,6 +704,8 @@
         public double RecentlyRequestedWindowDays { get; set; }
 
         public double RequesterWatchMinimumRequestAgeDays { get; set; }
+
+        public bool ClearSeerrRecordAfterDeletion { get; set; }
 
         public double LatestAiringGraceDays { get; set; }
 

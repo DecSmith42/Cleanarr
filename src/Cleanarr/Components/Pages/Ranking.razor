@@ -1055,6 +1055,37 @@
     private Task ConfirmDeleteThroughRankAsync(VolumeGroupRecommendation group) =>
         RunExclusiveDeleteAsync(() => DeleteThroughRankAsync(group.GroupName, group.Members));
 
+
+    /// <summary>
+    ///     The confirmation's extra sentence while the library's clear flag is on and Seerr is configured (design 09
+    ///     section 10), with a leading space, or empty. A policy that cannot be read adds the sentence, so a
+    ///     confirmation never leaves out something the deletion may do.
+    /// </summary>
+    private async Task<string> SeerrClearSentenceAsync(bool plural)
+    {
+        bool clears;
+
+        try
+        {
+            clears = await SettingsService.GetScoringPolicyAsync(_lifetime.Token) is
+            {
+                SeerrConfigured: true,
+                Policy.ClearSeerrRecordAfterDeletion: true,
+            };
+        }
+        catch (Exception)
+        {
+            // Any failed read, a cancelled one included, shows the sentence rather than leaving it out.
+            clears = true;
+        }
+
+        return clears
+            ? plural
+                ? " Each movie's Seerr record will also be cleared."
+                : " The movie's Seerr record will also be cleared."
+            : string.Empty;
+    }
+
     // A confirmation that cannot be shown or answered (JS error, disconnected circuit) is not a confirmation.
     private async Task<bool> ConfirmInBrowserAsync(string message)
     {
@@ -1076,7 +1107,7 @@
             return;
 
         var movieLabel = GetMovieLabel(row.Snapshot);
-        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {movieLabel}? This removes the Radarr record and all media files. " + "The movie will not be added to Radarr's import exclusion list.");
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {movieLabel}? This removes the Radarr record and all media files. " + "The movie will not be added to Radarr's import exclusion list." + await SeerrClearSentenceAsync(false));
 
         if (!confirmed)
             return;
@@ -1142,7 +1173,7 @@
 
         var highestRank = targets[^1].RecommendationRank;
         var reclaimedBytes = targets[^1].CumulativeReclaimedBytes ?? 0;
-        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended movie(s), ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to " + $"{FormatBytes(reclaimedBytes)}? This removes every selected Radarr record and all media files. " + "The movies will not be added to Radarr's import exclusion list.");
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended movie(s), ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to " + $"{FormatBytes(reclaimedBytes)}? This removes every selected Radarr record and all media files. " + "The movies will not be added to Radarr's import exclusion list." + await SeerrClearSentenceAsync(true));
 
         if (!confirmed)
             return;
@@ -1263,7 +1294,7 @@
 
         var highestRank = targets[^1].RecommendationRank;
         var reclaimedBytes = targets[^1].CumulativeReclaimedBytes ?? 0;
-        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended movie(s) on volume {groupName}, ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to " + $"{FormatBytes(reclaimedBytes)} on that volume? This removes every selected Radarr record and all media files. " + "The movies will not be added to Radarr's import exclusion list.");
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended movie(s) on volume {groupName}, ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to " + $"{FormatBytes(reclaimedBytes)} on that volume? This removes every selected Radarr record and all media files. " + "The movies will not be added to Radarr's import exclusion list." + await SeerrClearSentenceAsync(true));
 
         if (!confirmed)
             return;

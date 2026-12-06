@@ -1601,6 +1601,34 @@
     private Task ConfirmDeleteThroughRankAsync(TvVolumeGroupRecommendation group) =>
         RunExclusiveDeleteAsync(() => DeleteThroughRankAsync(group.GroupName, group.Members));
 
+
+    /// <summary>
+    ///     The confirmation's extra sentence while the library's clear flag is on and Seerr is configured (design 09
+    ///     section 10), with a leading space, or empty. A policy that cannot be read adds the sentence, so a
+    ///     confirmation never leaves out something the deletion may do.
+    /// </summary>
+    private async Task<string> SeerrClearSentenceAsync(bool plural)
+    {
+        bool clears;
+
+        try
+        {
+            clears = SettingsService.IsSeerrConfigured &&
+                     (await SettingsService.GetPolicyAsync(_lifetime.Token)).ClearSeerrRecordAfterDeletion;
+        }
+        catch (Exception)
+        {
+            // Any failed read, a cancelled one included, shows the sentence rather than leaving it out.
+            clears = true;
+        }
+
+        return clears
+            ? plural
+                ? " Each series' Seerr record will also be cleared."
+                : " The series' Seerr record will also be cleared."
+            : string.Empty;
+    }
+
     // A confirmation that cannot be shown or answered (JS error, disconnected circuit) is not a confirmation.
     private async Task<bool> ConfirmInBrowserAsync(string message)
     {
@@ -1617,7 +1645,7 @@
     private async Task DeleteSeriesAsync(TvRankingItem item)
     {
         var label = SeriesLabel(item);
-        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {label}? This removes the Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list.");
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {label}? This removes the Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list." + await SeerrClearSentenceAsync(false));
 
         if (!confirmed)
             return;
@@ -1702,7 +1730,7 @@
         }
 
         var highestRank = _ranks[targets[^1].SonarrId].Rank;
-        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended series, ranks 1 through {highestRank} ({FormatTargetLabels(targets)})? " + "This removes every selected Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list.");
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended series, ranks 1 through {highestRank} ({FormatTargetLabels(targets)})? " + "This removes every selected Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list." + await SeerrClearSentenceAsync(true));
 
         if (!confirmed)
             return;
@@ -1773,7 +1801,7 @@
             .Items
             .Take(highestRank)
             .Aggregate(0L, (sum, item) => sum + item.StoredBytes);
-        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended series on volume {groupName}, ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to {FormatBytes(reclaimedBytes)} on that volume? " + "This removes every selected Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list.");
+        var confirmed = await ConfirmInBrowserAsync($"Permanently delete {targets.Count} recommended series on volume {groupName}, ranks 1 through {highestRank} ({FormatTargetLabels(targets)}), reclaiming up to {FormatBytes(reclaimedBytes)} on that volume? " + "This removes every selected Sonarr record and all episode files. " + "The series will not be added to Sonarr's import-list exclusion list." + await SeerrClearSentenceAsync(true));
 
         if (!confirmed)
             return;

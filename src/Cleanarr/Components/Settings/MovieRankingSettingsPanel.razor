@@ -163,6 +163,29 @@
             </MudItem>
         </MudGrid>
 
+        <MudSwitch T="bool"
+                   Class="mt-4"
+                   Label="Clear the Seerr record after a confirmed deletion"
+                   Color="Color.Primary"
+                   @bind-Value="_policyModel.ClearSeerrRecordAfterDeletion"
+                   data-testid="clear-seerr-record"/>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            Off by default. After Cleanarr records a movie as deleted, it removes the movie's Seerr media record, so the
+            movie can be requested again straight away. Seerr also deletes the record's requests, issues and their
+            comments, and users' watchlist entries for the movie. Nothing is cleared when a request was made since the
+            ranking you acted on, when the movie's requests are on more than one record, or when the record holds 4K
+            data. A clear is sent at most once and never retried; its result shows on the deletion history, and never
+            changes the deletion's outcome. It needs a Seerr API key with the Admin or Manage Requests permission. Bulk
+            deletes are slower while it is on, because each movie reads Seerr's full request history.
+        </MudText>
+        @if (!_seerrConfigured && _policyModel.ClearSeerrRecordAfterDeletion)
+        {
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-2"
+                      data-testid="clear-seerr-record-warning">
+                Seerr is not configured, so nothing will be cleared.
+            </MudAlert>
+        }
+
         <MudButton Class="mt-4"
                    Variant="Variant.Filled"
                    Color="Color.Primary"
@@ -340,6 +363,7 @@
             ProtectRecentlyRequestedMovies = overview.Policy.ProtectRecentlyRequestedMovies,
             RecentlyRequestedWindowDays = overview.Policy.RecentlyRequestedGracePeriod.TotalDays,
             RequesterWatchMinimumRequestAgeDays = overview.Policy.RequesterWatchMinimumRequestAge.TotalDays,
+            ClearSeerrRecordAfterDeletion = overview.Policy.ClearSeerrRecordAfterDeletion,
             Rules = overview
                 .RuleCatalog
                 .Zip(overview.RuleSettings,
@@ -375,6 +399,7 @@
                 ProtectRecentlyRequestedMovies = _policyModel.ProtectRecentlyRequestedMovies,
                 RecentlyRequestedGracePeriod = TimeSpan.FromDays(_policyModel.RecentlyRequestedWindowDays),
                 RequesterWatchMinimumRequestAge = TimeSpan.FromDays(_policyModel.RequesterWatchMinimumRequestAgeDays),
+                ClearSeerrRecordAfterDeletion = _policyModel.ClearSeerrRecordAfterDeletion,
                 RuleSettings = _policyModel
                     .Rules
                     .Select(r => new ScoringRuleSetting
@@ -509,6 +534,8 @@
         public double RecentlyRequestedWindowDays { get; set; } = 90;
 
         public double RequesterWatchMinimumRequestAgeDays { get; set; } = 30;
+
+        public bool ClearSeerrRecordAfterDeletion { get; set; }
 
         public List<RuleEditRow> Rules { get; set; } = [];
     }

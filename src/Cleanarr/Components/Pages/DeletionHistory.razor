@@ -191,6 +191,10 @@
                                 }
                             </div>
                         }
+                        @if (SeerrClearDisplay.Describe(context.SeerrClear) is { } seerrClear)
+                        {
+                            <div class="mt-1" data-testid="seerr-clear">Seerr record: @seerrClear</div>
+                        }
                         @if (context.Review is { } review)
                         {
                             <div class="mt-1" data-testid="deletion-review">
@@ -210,7 +214,9 @@
                 Shows the @Limit most recent attempts. Ranking is the latest completed ranking's score and policy
                 version when the attempt was made. An automated attempt also records its automation run and the
                 automation policy version that run used. A season attempt lists each request it planned, with Sonarr
-                file IDs and sizes only.
+                file IDs and sizes only. A movie or whole-series deletion made while its library clears Seerr records
+                shows what happened to the item's Seerr record; that never changes the deletion's outcome, and a clear
+                is never retried.
             </MudText>
         </MudPaper>
     }
