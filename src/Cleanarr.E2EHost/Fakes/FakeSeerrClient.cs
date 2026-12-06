@@ -154,6 +154,10 @@ public sealed class FakeSeerrClient : ISeerrClient
         if (!IsConfigured)
             return Task.FromException<SeerrMediaRecordDeleteResult>(new SeerrNotConfiguredException());
 
+        // The real client never sends with an already-cancelled token, so nothing is recorded or removed.
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled<SeerrMediaRecordDeleteResult>(cancellationToken);
+
         _mediaDeletes.Enqueue(mediaId);
 
         lock (_gate)

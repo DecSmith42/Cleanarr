@@ -81,6 +81,20 @@ public sealed class FakeSeerrClientTests
         Assert.Empty(seerr.MediaDeletes);
     }
 
+    [Fact]
+    public async Task ACancelledToken_IsACancelledTask_AndRecordsOrRemovesNothing()
+    {
+        var seerr = Fake();
+
+        var task = seerr.DeleteMediaRecordAsync(77, new(canceled: true));
+
+        Assert.True(task.IsCanceled);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        Assert.Empty(seerr.MediaDeletes);
+        Assert.Equal([1, 2, 3],
+            (await seerr.GetRequestHistoryAsync(null)).Requests.Select(request => request.RequestId).Order());
+    }
+
     private static FakeSeerrClient Fake() =>
         new(Now,
             SyntheticServices.HealthySeerrStatus(),
