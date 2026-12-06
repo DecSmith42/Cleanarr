@@ -18,12 +18,13 @@ public sealed class AutomationPolicySettingsTests
     }
 
     [Fact]
-    public void Validate_Execute_AlwaysThrows()
+    public void Validate_Execute_NeedsWhatDryRunNeeds()
     {
-        Assert.Throws<ArgumentException>(() => (DryRun() with
+        // Whether Execute may be chosen at all is the settings service's check; the policy only checks its values.
+        (DryRun() with
         {
             Mode = AutomationMode.Execute,
-        }).Validate());
+        }).Validate();
 
         Assert.Throws<ArgumentException>(() => (AutomationPolicySettings.Default with
         {

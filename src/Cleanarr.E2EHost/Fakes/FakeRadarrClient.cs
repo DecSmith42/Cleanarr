@@ -17,8 +17,18 @@ public sealed class FakeRadarrClient(
 {
     private readonly List<int> _deletedMovieIds = [];
     private readonly List<RadarrMovie> _movies = [.. movies];
+    private long _deletedBytes;
 
     public IReadOnlyList<int> DeletedMovieIds => _deletedMovieIds;
+
+    /// <summary>The summed <see cref="RadarrMovie.SizeOnDisk" /> of every movie deleted so far.</summary>
+    public long DeletedBytes => Interlocked.Read(ref _deletedBytes);
+
+    /// <summary>
+    ///     When set, every movie DELETE throws it after the request counts as sent, and removes nothing, so a test can
+    ///     simulate a deletion whose outcome is unknown. Null (the default) deletes normally.
+    /// </summary>
+    public Exception? DeleteFault { get; set; }
 
     /// <summary>The media-management settings: no recycle bin unless a scenario sets one.</summary>
     public RadarrMediaManagementSettings MediaManagementSettings { get; set; } = new(false);
@@ -93,12 +103,15 @@ public sealed class FakeRadarrClient(
         await DelayAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        var removed = _movies.RemoveAll(movie => movie.Id == movieId);
+        if (DeleteFault is { } fault)
+            throw fault;
 
-        if (removed == 0)
-            throw new InvalidOperationException($"Synthetic Radarr movie #{movieId} does not exist.");
+        var target = _movies.Find(movie => movie.Id == movieId) ??
+                     throw new InvalidOperationException($"Synthetic Radarr movie #{movieId} does not exist.");
 
+        _movies.Remove(target);
         _deletedMovieIds.Add(movieId);
+        Interlocked.Add(ref _deletedBytes, target.SizeOnDisk ?? 0);
     }
 
     private Task DelayAsync(CancellationToken cancellationToken) =>

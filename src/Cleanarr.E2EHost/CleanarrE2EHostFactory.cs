@@ -99,6 +99,10 @@ public static class CleanarrE2EHostFactory
         builder.Services.AddSingleton(definition.SeerrClient);
         RegisterStorage(builder.Services, definition, clock);
 
+        // The host's own master switch, as production pins Automation:AllowExecution: off unless a test asks.
+        builder.Services.AddSingleton<Cleanarr.Application.Automation.IAutomationMasterSwitch>(
+            new Cleanarr.Services.ConfiguredAutomationMasterSwitch(options.AllowAutomationExecution));
+
         builder.Services.AddCleanarrPersistence($"Data Source={tempDbPath}");
         builder.Services.AddCleanarrTelemetry(builder.Configuration, builder.Environment);
 

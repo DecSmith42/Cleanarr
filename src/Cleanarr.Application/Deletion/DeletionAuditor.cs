@@ -3,7 +3,8 @@ using System.Text.Json;
 namespace Cleanarr.Application.Deletion;
 
 /// <summary>
-///     Runs one explicitly confirmed deletion attempt so that it leaves exactly one audit entry.
+///     Runs one deletion attempt, explicitly confirmed or automated under a lease, so that it leaves exactly one audit
+///     entry.
 ///     <para>
 ///         A DELETE request is never sent without an audit record. Once revalidation passes, a pending entry is
 ///         saved first; if that write fails the deletion is blocked with
@@ -96,8 +97,96 @@ public sealed class DeletionAuditor
         // Released only after the attempt's final audit write.
         await using (targetLock.ConfigureAwait(false))
         {
-            await ExecuteLockedAsync(audit, id, attemptedUtc, revalidateAsync, deleteAsync, cancellationToken)
+            await ExecuteLockedAsync(audit,
+                    id,
+                    attemptedUtc,
+                    revalidateAsync,
+                    _sessionGate.EnsureActiveAsync,
+                    deleteAsync,
+                    cancellationToken,
+                    cancellationToken,
+                    null)
                 .ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    ///     Runs one automated attempt (design 08 section 7.2) on the same core as <see cref="ExecuteAsync" />: the same
+    ///     target lock, revalidation, live registration and audit entries, with <paramref name="lease" /> in the slot
+    ///     where the manual path asks the session gate. It never calls <see cref="IDeletionSessionGate" />.
+    ///     <para>
+    ///         The lease's stop token bounds the lock wait, revalidation and the gate slot only. Once the gate passes,
+    ///         the pending entry, the DELETE and the outcome use no cancellation token (design 08 D12), so a stop
+    ///         request never leaves a pending entry for a DELETE that was not sent, or abandons a DELETE that was.
+    ///     </para>
+    ///     <para>
+    ///         An attempt that stops is audited exactly as on the manual path and returned, not thrown, so the runner
+    ///         learns from the auditor whether the DELETE was sent.
+    ///     </para>
+    /// </summary>
+    /// <param name="audit">An automated context for the lease's run and automation policy version.</param>
+    /// <param name="lease">The run's lease; its gate check runs after revalidation and before the pending entry.</param>
+    /// <param name="revalidateAsync">The shared revalidator, given the lease's stop token.</param>
+    /// <param name="deleteAsync">Sends the DELETE with no cancellation token.</param>
+    internal async Task<AutomatedAttemptResult> ExecuteAutomatedAsync(
+        DeletionAuditContext audit,
+        AutomationRunLease lease,
+        Func<CancellationToken, Task> revalidateAsync,
+        Func<Task> deleteAsync)
+    {
+        ArgumentNullException.ThrowIfNull(audit);
+        ArgumentNullException.ThrowIfNull(lease);
+        ArgumentNullException.ThrowIfNull(revalidateAsync);
+        ArgumentNullException.ThrowIfNull(deleteAsync);
+
+        if (audit.Trigger != DeletionTrigger.Automated ||
+            audit.AutomationRunId != lease.RunId ||
+            audit.AutomationPolicyVersion != lease.AutomationPolicyVersion)
+            throw new ArgumentException("An automated attempt must belong to the lease's run.", nameof(audit));
+
+        // Automation is whole-item only (design 08 D20), and a season attempt runs in steps.
+        if (audit.MediaKind != lease.MediaKind || audit.MediaKind == DeletionMediaKind.Season)
+            throw new ArgumentException("An automated attempt must target the lease's whole-item media kind.",
+                nameof(audit));
+
+        var stopToken = lease.StopToken;
+        var id = Guid.NewGuid();
+        var attemptedUtc = _clock.UtcNow;
+        var progress = new AttemptProgress();
+
+        try
+        {
+            var targetLock = await AcquireTargetLockAsync(audit, id, attemptedUtc, stopToken)
+                .ConfigureAwait(false);
+
+            await using (targetLock.ConfigureAwait(false))
+            {
+                await ExecuteLockedAsync(audit,
+                        id,
+                        attemptedUtc,
+                        () => revalidateAsync(stopToken),
+                        token => lease.EnsureActiveAsync(audit, token),
+                        deleteAsync,
+                        stopToken,
+                        CancellationToken.None,
+                        progress)
+                    .ConfigureAwait(false);
+            }
+
+            return new(id, DeletionAuditOutcome.Deleted, true, null);
+        }
+        catch (Exception exception)
+        {
+            var outcome = progress.DeleteInvoked || progress.PendingWriteFailed
+                ? DeletionAuditOutcome.Failed
+                : exception switch
+                {
+                    DeletionRefusedException => DeletionAuditOutcome.Refused,
+                    DeletionIdentityChangedException => DeletionAuditOutcome.IdentityChanged,
+                    _ => DeletionAuditOutcome.Failed,
+                };
+
+            return new(id, outcome, progress.DeleteInvoked, exception);
         }
     }
 
@@ -141,7 +230,7 @@ public sealed class DeletionAuditor
         ArgumentNullException.ThrowIfNull(executeStepAsync);
         ArgumentNullException.ThrowIfNull(postCheckAsync);
 
-        // No automation runner exists, and a season attempt must pass the manual session gate.
+        // Automation is whole-item only (design 08 D20): a season attempt must pass the manual session gate.
         if (audit.Trigger == DeletionTrigger.Automated || audit.AutomationRunId is not null)
             throw new ArgumentException("An automated deletion attempt cannot use the manual deletion path.",
                 nameof(audit));
@@ -631,8 +720,11 @@ public sealed class DeletionAuditor
         Guid id,
         DateTimeOffset attemptedUtc,
         Func<Task> revalidateAsync,
+        Func<CancellationToken, Task> gateAsync,
         Func<Task> deleteAsync,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CancellationToken afterGateToken,
+        AttemptProgress? progress)
     {
         try
         {
@@ -640,9 +732,8 @@ public sealed class DeletionAuditor
                 .ConfigureAwait(false);
 
             // After revalidation, which can take a while, and before the pending entry, so that a session that ended
-            // is audited as a refusal with no DELETE recorded as sent.
-            await _sessionGate
-                .EnsureActiveAsync(cancellationToken)
+            // (or, for automation, a lease that no longer holds) is audited as a refusal with no DELETE recorded as sent.
+            await gateAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception exception)
@@ -667,12 +758,14 @@ public sealed class DeletionAuditor
         try
         {
             await _store
-                .AddAsync(pending, cancellationToken)
+                .AddAsync(pending, afterGateToken)
                 .ConfigureAwait(false);
         }
         catch (Exception exception)
         {
-            var cancelled = exception is OperationCanceledException && cancellationToken.IsCancellationRequested;
+            var cancelled = exception is OperationCanceledException && afterGateToken.IsCancellationRequested;
+
+            progress?.PendingWriteFailed = true;
 
             // Reusing the ID keeps one entry per attempt even if the interrupted write was in fact committed.
             await TryAddAsync(pending with
@@ -699,12 +792,16 @@ public sealed class DeletionAuditor
 
         try
         {
+            // From here the attempt may have been applied, whatever happens next.
+            progress?.DeleteInvoked = true;
+
             await deleteAsync()
                 .ConfigureAwait(false);
         }
         catch (Exception exception)
         {
-            await TryCompleteAsync(id, DeletionAuditOutcome.Failed, Categorize(exception, cancellationToken))
+            // Categorized against the token the DELETE itself was given, so a timeout during a stop is a timeout.
+            await TryCompleteAsync(id, DeletionAuditOutcome.Failed, Categorize(exception, afterGateToken))
                 .ConfigureAwait(false);
 
             throw;
@@ -712,6 +809,14 @@ public sealed class DeletionAuditor
 
         await TryCompleteAsync(id, DeletionAuditOutcome.Deleted, null)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>How far one automated attempt got, so its result never has to be inferred from an exception type.</summary>
+    private sealed class AttemptProgress
+    {
+        public bool PendingWriteFailed { get; set; }
+
+        public bool DeleteInvoked { get; set; }
     }
 
     private DeletionAuditEntry DescribeStoppedAttempt(

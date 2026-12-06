@@ -57,7 +57,10 @@ public static class ApplicationServiceCollectionExtensions
             sp.GetRequiredService<ILiveDeletionAttempts>(),
             sp.GetRequiredService<IClock>(),
             sp.GetRequiredService<ILogger<DeletionAuditor>>()));
-        services.AddScoped<ISonarrSeriesManagementService, SonarrSeriesManagementService>();
+        // Registered as the concrete type too: its internal automated entry point is reached only through it.
+        services.AddScoped<SonarrSeriesManagementService>();
+        services.AddScoped<ISonarrSeriesManagementService>(static sp =>
+            sp.GetRequiredService<SonarrSeriesManagementService>());
         services.AddScoped<ISonarrSeasonManagementService, SonarrSeasonManagementService>();
         // The shared revalidators, for automation's dry-run. The management services build their own from the same
         // dependencies, so manual deletion is unchanged and every path runs the same revalidation code.
@@ -77,7 +80,9 @@ public static class ApplicationServiceCollectionExtensions
         services.AddScoped<IRadarrInventoryProvider, RadarrInventoryProvider>();
         services.AddScoped<IRadarrImportListProvider, RadarrImportListProvider>();
         services.AddScoped<IKnownMovieCatalog, RadarrKnownMovieCatalog>();
-        services.AddScoped<IRadarrMovieManagementService, RadarrMovieManagementService>();
+        services.AddScoped<RadarrMovieManagementService>();
+        services.AddScoped<IRadarrMovieManagementService>(static sp =>
+            sp.GetRequiredService<RadarrMovieManagementService>());
         services.AddScoped<IRadarrLibraryQueryService, RadarrLibraryQueryService>();
 
         services.AddScoped<IMovieIdentityCorrelator>(sp => new TautulliMovieIdentityCorrelator(
@@ -133,9 +138,11 @@ public static class ApplicationServiceCollectionExtensions
     }
 
     /// <summary>
-    ///     Automation is dry-run only in this version: nothing here references a delete call, the deletion auditor or
-    ///     the deletion lock. The volume-mode indicator reads the registered <see cref="StorageLayout" /> when first
-    ///     resolved, after the host has registered its layout.
+    ///     Automation services. Execution reaches a delete only through the executors, which call the management
+    ///     services' internal automated entry points and so the shared revalidators and <see cref="DeletionAuditor" />.
+    ///     The host must register <see cref="IAutomationMasterSwitch" />: there is no default, and the ranking scheduler
+    ///     needs it. The volume-mode indicator reads the registered <see cref="StorageLayout" /> when first resolved,
+    ///     after the host has registered its layout.
     /// </summary>
     private static void AddAutomation(IServiceCollection services)
     {
@@ -144,6 +151,8 @@ public static class ApplicationServiceCollectionExtensions
         services.TryAddSingleton<IAutomationRunControl, AutomationRunControl>();
         services.AddScoped<IAutomationLibrarySource, MovieAutomationSource>();
         services.AddScoped<IAutomationLibrarySource, TvAutomationSource>();
+        services.AddScoped<IAutomationExecutor, MovieAutomationExecutor>();
+        services.AddScoped<IAutomationExecutor, TvAutomationExecutor>();
         services.AddScoped<AutomationRunner>();
         services.AddScoped<IAutomationSettingsService, AutomationSettingsService>();
         services.AddScoped<IAutomationQueryService, AutomationQueryService>();
