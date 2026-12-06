@@ -441,12 +441,18 @@ public sealed class AutomationSchedulerTests
                 .AddSingleton<IAutomationRunStore>(Runs)
                 .AddSingleton<IAutomationControlStore>(new MemoryAutomationControlStore())
                 .AddSingleton<IAutomationRunControl>(new AutomationRunControl())
-                .AddSingleton<IDeletionAuditStore>(new MemoryDeletionAuditStore())
+                .AddSingleton<IDeletionAuditStore>(_audits)
+                .AddSingleton<IDeletionReviewService>(new StoreDeletionReviewService(_audits, new LiveDeletionAttempts()))
+                .AddSingleton<IAutomationMasterSwitch>(new FixedMasterSwitch(false))
+                .AddSingleton<IAutomationExecutor>(new ThrowingExecutor(AutomationLibrary.Movies))
+                .AddSingleton<IAutomationExecutor>(new ThrowingExecutor(AutomationLibrary.Television))
                 .AddSingleton<IVolumeModeIndicator>(new FixedVolumeModeIndicator(false))
                 .AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
                 .AddScoped<AutomationRunner>()
                 .BuildServiceProvider();
         }
+
+        private readonly MemoryDeletionAuditStore _audits = new();
 
         public ConcurrentQueue<string> Events { get; } = new();
 
@@ -473,6 +479,7 @@ public sealed class AutomationSchedulerTests
                 },
                 Logger,
                 new RankingProgressTracker(),
+                new FixedMasterSwitch(false),
                 new TvRankingProgressTracker(),
                 Clock);
 

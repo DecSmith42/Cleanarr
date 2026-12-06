@@ -169,6 +169,10 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
         yield return new("g",
             new(Auth()) { ["ReverseProxy__TrustedProxies"] = "0.0.0.0/0" },
             "ReverseProxy:TrustedProxies");
+
+        yield return new("h",
+            new(Auth()) { ["Automation__AllowExecution"] = "yes" },
+            "Automation:AllowExecution must be true or false");
     }
 
     /// <summary>Every integration key the application validates at start, with synthetic values that go nowhere.</summary>

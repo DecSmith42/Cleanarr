@@ -3,6 +3,9 @@
 @implements IDisposable
 @inject IAutomationQueryService QueryService
 @inject IAutomationRunControl RunControl
+@inject IAutomationSettingsService SettingsService
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
 @inject ILogger<AutomationRunPage> Logger
 
 <PageTitle>Automation run</PageTitle>
@@ -74,6 +77,37 @@
                     }
                 </MudText>
             }
+            @if (run.AcknowledgedUtc is { } acknowledgedUtc)
+            {
+                <MudText Class="mt-2" data-testid="automation-run-acknowledged">
+                    <strong>Acknowledged:</strong> @AutomationDisplay.Time(acknowledgedUtc)
+                    @if (isDryRun)
+                    {
+                        <span>
+                            · For 7 days from when it started, Execute can be saved with its limits and target while
+                            the Automation:AllowExecution setting is on and the ranking policy is still
+                            v@(run.RankingPolicyVersion).
+                        </span>
+                    }
+                </MudText>
+            }
+            else if (CanAcknowledgeDryRun(run))
+            {
+                <div class="d-flex align-center flex-wrap gap-2 mt-2">
+                    <MudButton Variant="Variant.Outlined"
+                               Color="Color.Primary"
+                               Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.TaskAlt"
+                               Disabled="_acknowledging"
+                               OnClick="@AcknowledgeDryRunAsync"
+                               data-testid="acknowledge-dry-run">
+                        Acknowledge dry-run
+                    </MudButton>
+                    <MudText Typo="Typo.body2" Color="Color.Secondary">
+                        After reviewing it, acknowledge this dry-run to allow saving Execute with its limits and target.
+                    </MudText>
+                </div>
+            }
             @if (AutomationDisplay.Warnings(run.Warnings) is { } warning)
             {
                 <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mt-2"
@@ -142,7 +176,7 @@
                 </MudItem>
                 <MudItem xs="12" sm="6" md="3">
                     <MudText Typo="Typo.caption" Color="Color.Secondary">
-                        @(isDryRun ? "Projected free at end" : "Free at end")
+                        @(isDryRun ? "Projected free at end" : "Measured free at end")
                     </MudText>
                     <MudText data-testid="automation-run-end-free">@AutomationDisplay.Bytes(run.EndFreeBytes)</MudText>
                 </MudItem>
@@ -169,8 +203,12 @@
                     <MudTh>Cumulative</MudTh>
                     <MudTh>Score</MudTh>
                     <MudTh>Outcome</MudTh>
-                    <MudTh>@(isDryRun ? "Projected free after" : "Free after")</MudTh>
+                    <MudTh>@(isDryRun ? "Projected free after" : "Measured free after")</MudTh>
                     <MudTh>Reasons</MudTh>
+                    @if (!isDryRun)
+                    {
+                        <MudTh>Audit</MudTh>
+                    }
                 </HeaderContent>
                 <RowTemplate>
                     <MudTd DataLabel="Position">@(context.Position + 1)</MudTd>
@@ -191,7 +229,7 @@
                             @AutomationDisplay.Outcome(context.Outcome)
                         </MudChip>
                     </MudTd>
-                    <MudTd DataLabel="@(isDryRun ? "Projected free after" : "Free after")">
+                    <MudTd DataLabel="@(isDryRun ? "Projected free after" : "Measured free after")">
                         @if (isDryRun)
                         {
                             @if (context.ProjectedFreeBytesAfter is { } projected)
@@ -224,6 +262,22 @@
                             @DescribeOutcome(context.Outcome)
                         }
                     </MudTd>
+                    @if (!isDryRun)
+                    {
+                        <MudTd DataLabel="Audit">
+                            @if (context.DeletionAuditId is not null)
+                            {
+                                @* The deletion history has no per-entry anchor, so the link opens the page. *@
+                                <MudLink Href="/deletions" Typo="Typo.body2" data-testid="automation-item-audit-link">
+                                    Deletion history
+                                </MudLink>
+                            }
+                            else
+                            {
+                                <span>—</span>
+                            }
+                        </MudTd>
+                    }
                 </RowTemplate>
                 <NoRecordsContent>
                     <MudText>No items were planned.</MudText>
@@ -236,6 +290,11 @@
                 {
                     <span>Projected free space adds the expected size of each item the run would delete to the free
                         space at the start; it is never a measurement.</span>
+                }
+                else
+                {
+                    <span>Free space after each deletion is measured on the library's storage path. Each attempt's
+                        reasons and outcome are on its Deletion history entry, marked Automated.</span>
                 }
             </MudText>
         </MudPaper>
@@ -252,6 +311,7 @@
     private Guid _loadedRunId;
     private bool _subscribed;
     private bool _disposed;
+    private bool _acknowledging;
 
     [Parameter]
     public Guid Id { get; set; }
@@ -322,8 +382,113 @@
             AutomationItemOutcome.ExcludedAntiChurn =>
                 "This item was deleted once before, and automation never deletes an item twice.",
             AutomationItemOutcome.NotAttempted => "The run stopped before this item.",
+            AutomationItemOutcome.Deleted => "Deleted, and free space was measured after it.",
+            AutomationItemOutcome.Refused => "Revalidation refused it, so nothing was sent.",
+            AutomationItemOutcome.IdentityChanged =>
+                "The record no longer matched the ranked media, so nothing was sent.",
+            AutomationItemOutcome.Busy => "Another deletion of this item was in progress, so nothing was sent.",
+            AutomationItemOutcome.Failed => "The attempt failed. Its Deletion history entry says whether it was sent.",
             _ => string.Empty,
         };
+
+    /// <summary>A dry-run that ran its plan can be acknowledged once it has ended (design 08 O3).</summary>
+    private bool CanAcknowledgeDryRun(AutomationRunRecord run) =>
+        run.AcknowledgedUtc is null &&
+        AutomationAcknowledgement.EvaluatedItsWholePlan(run) &&
+        RunControl.ActiveRunId != run.Id;
+
+    private async Task AcknowledgeDryRunAsync()
+    {
+        if (_acknowledging || _detail?.Run is not { } run)
+            return;
+
+        _acknowledging = true;
+
+        try
+        {
+            if (!await ConfirmAcknowledgeDryRunAsync())
+                return;
+
+            try
+            {
+                await SettingsService.AcknowledgeRunAsync(run.Id, _lifetime.Token);
+                Snackbar.Add("The dry-run is acknowledged.", Severity.Success);
+            }
+            catch (AutomationSettingsException ex)
+            {
+                // Fixed text, written for this page.
+                Snackbar.Add(ex.Message, Severity.Warning);
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning("An automation dry-run could not be acknowledged ({ExceptionType}).",
+                    ex.GetType().Name);
+
+                Snackbar.Add("Unable to acknowledge the dry-run.", Severity.Error);
+            }
+        }
+        finally
+        {
+            _acknowledging = false;
+        }
+
+        await ReloadAsync();
+    }
+
+    // A dialog that cannot be shown or answered is not a confirmation.
+    private async Task<bool> ConfirmAcknowledgeDryRunAsync()
+    {
+        try
+        {
+            var result = await DialogService.ShowMessageBoxAsync("Acknowledge this dry-run?",
+                "I reviewed this dry-run; Execute may be saved with these limits for 7 days.",
+                "Acknowledge",
+                cancelText: "Cancel",
+                options: new()
+                {
+                    CloseOnEscapeKey = true,
+                    MaxWidth = MaxWidth.Small,
+                    FullWidth = true,
+                });
+
+            return result == true;
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException or
+                                       InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Reads the shown run again, keeping what is shown when the read fails or finds nothing.</summary>
+    private async Task ReloadAsync()
+    {
+        if (_disposed)
+            return;
+
+        var requested = _loadedRunId;
+
+        try
+        {
+            var detail = await QueryService.GetRunAsync(requested, _lifetime.Token);
+
+            if (_disposed || detail is null || _loadedRunId != requested)
+                return;
+
+            _detail = detail;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Could not refresh an automation run ({ExceptionType}).", ex.GetType().Name);
+        }
+    }
 
     protected override void OnInitialized()
     {

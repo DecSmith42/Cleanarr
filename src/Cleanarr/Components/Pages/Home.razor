@@ -12,8 +12,10 @@
 
     <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
         Cleanarr is in early development. Storage recommendations are preview-only. Radarr movies and whole Sonarr
-        series can be deleted only through separate, explicit confirmed actions. Automated cleanup runs only as a dry
-        run: it records what it would delete and deletes nothing.
+        series are deleted only through separate, explicit confirmed actions, or by automated cleanup. Automated
+        cleanup is off until a library's policy turns it on. A dry run records what it would delete and deletes
+        nothing. It deletes only for a library whose policy is set to Execute, only while the
+        Automation:AllowExecution setting is on, and only in scheduled runs.
     </MudAlert>
 
     <MudGrid>

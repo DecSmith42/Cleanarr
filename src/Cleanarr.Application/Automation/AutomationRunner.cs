@@ -1,11 +1,22 @@
 namespace Cleanarr.Application.Automation;
 
 /// <summary>
-///     Runs one library's automation (design 08 section 8). This version is dry-run only: there is no execute branch,
-///     the effective mode is always <see cref="AutomationMode.DryRun" />, and the runner never references
-///     <see cref="DeletionAuditor" />, a management service, <see cref="DeletionTargetLocks" /> or a delete call. Each
-///     planned item goes through the library's shared revalidator, exactly as a manual deletion would, and the run
-///     records what would have happened.
+///     Runs one library's automation (design 08 section 8). The effective mode is
+///     <see cref="AutomationMode.Execute" /> only for a scheduled run of a library whose policy is Execute; every other
+///     run is a dry-run.
+///     <para>
+///         A dry-run sends each planned item through the library's shared revalidator, exactly as a manual deletion
+///         would, and records what would have happened. It never calls an <see cref="IAutomationExecutor" />, never
+///         creates a lease and never enters <see cref="DeletionAuditor" />, so it sends nothing, writes no audit entry
+///         and takes no deletion lock.
+///     </para>
+///     <para>
+///         An execute run also needs the master switch, no unacknowledged latched run and no unresolved deletion
+///         attempt. It creates one <see cref="AutomationRunLease" /> and sends each item through the library's
+///         executor, which runs the same revalidator and <see cref="DeletionAuditor" /> as a manual delete with the
+///         lease in the session gate's slot. Each attempt is classified on whether its DELETE was sent before anything
+///         else (section 8.2 step 11.3), and free space is measured again after each deletion.
+///     </para>
 ///     <para>
 ///         The caller runs it inside the ranking scheduler's lock, in its own scope. Missing, stale or invalid data
 ///         skips the run or stops it; it never widens what the run looks at.
@@ -13,39 +24,54 @@ namespace Cleanarr.Application.Automation;
 /// </summary>
 internal sealed class AutomationRunner
 {
-    private readonly IReadOnlyDictionary<AutomationLibrary, IAutomationLibrarySource> _sources;
-    private readonly IAutomationRunStore _runs;
-    private readonly IAutomationControlStore _control;
-    private readonly IAutomationRunControl _runControl;
     private readonly IDeletionAuditStore _audits;
-    private readonly IVolumeModeIndicator _volumeMode;
     private readonly IClock _clock;
+    private readonly IAutomationControlStore _control;
+    private readonly IReadOnlyDictionary<AutomationLibrary, IAutomationExecutor> _executors;
     private readonly ILogger<AutomationRunner> _logger;
+    private readonly IAutomationMasterSwitch _masterSwitch;
+    private readonly IDeletionReviewService _reviews;
+    private readonly IAutomationRunControl _runControl;
+    private readonly IAutomationRunStore _runs;
+    private readonly IReadOnlyDictionary<AutomationLibrary, IAutomationLibrarySource> _sources;
+    private readonly IVolumeModeIndicator _volumeMode;
 
     public AutomationRunner(
         IEnumerable<IAutomationLibrarySource> sources,
+        IEnumerable<IAutomationExecutor> executors,
         IAutomationRunStore runs,
         IAutomationControlStore control,
         IAutomationRunControl runControl,
         IDeletionAuditStore audits,
+        IDeletionReviewService reviews,
+        IAutomationMasterSwitch masterSwitch,
         IVolumeModeIndicator volumeMode,
         IClock clock,
         ILogger<AutomationRunner> logger)
     {
         _sources = sources.ToDictionary(source => source.Library);
+        _executors = executors.ToDictionary(executor => executor.Library);
         _runs = runs;
         _control = control;
         _runControl = runControl;
         _audits = audits;
+        _reviews = reviews;
+        _masterSwitch = masterSwitch;
         _volumeMode = volumeMode;
         _clock = clock;
         _logger = logger;
     }
 
     /// <summary>
-    ///     Runs automation for <paramref name="library" />. <paramref name="cycleStartUtc" /> is when the scheduler cycle
-    ///     began; a scheduled run needs a clean ranking that started at or after it. <paramref name="hostStopping" />
-    ///     stops the run as <see cref="AutomationStopReason.HostStopping" />.
+    ///     Waits between free-space readings after a deletion (design 08 section 12.2). Tests replace it so the settle
+    ///     schedule takes no real time.
+    /// </summary>
+    internal Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
+
+    /// <summary>
+    ///     Runs automation for <paramref name="library" />. <paramref name="cycleStartUtc" /> is when the scheduler
+    ///     cycle began; a scheduled run needs a clean ranking that started at or after it.
+    ///     <paramref name="hostStopping" /> stops the run as <see cref="AutomationStopReason.HostStopping" />.
     /// </summary>
     public async Task<AutomationRunOutcome> RunAsync(
         AutomationLibrary library,
@@ -71,7 +97,8 @@ internal sealed class AutomationRunner
         if (outcome.RunId is { } runId)
             activity?.SetTag("cleanarr.automation.run_id", runId.ToString());
 
-        activity?.SetStatus(outcome.Status == AutomationRunStatus.Failed
+        // A run whose final write failed is still Running in the store: not a success either.
+        activity?.SetStatus(outcome.Status is AutomationRunStatus.Failed or AutomationRunStatus.Running
             ? ActivityStatusCode.Error
             : ActivityStatusCode.Ok);
 
@@ -84,7 +111,7 @@ internal sealed class AutomationRunner
         DateTimeOffset cycleStartUtc,
         CancellationToken hostStopping)
     {
-        // Step 1: the policy. Only DryRun exists as an effective mode in this version.
+        // Step 1: the policy and the effective mode. A manual trigger is always a dry-run.
         var policy = await source
             .GetPolicyAsync(hostStopping)
             .ConfigureAwait(false);
@@ -92,7 +119,10 @@ internal sealed class AutomationRunner
         if (trigger == AutomationRunTrigger.Scheduled && policy.Mode == AutomationMode.Off)
             return AutomationRunOutcome.NotRecorded(AutomationSkipReason.ModeOff);
 
-        const AutomationMode mode = AutomationMode.DryRun;
+        var mode = trigger == AutomationRunTrigger.Scheduled && policy.Mode == AutomationMode.Execute
+            ? AutomationMode.Execute
+            : AutomationMode.DryRun;
+
         var now = _clock.UtcNow;
 
         var start = new AutomationRunStart
@@ -107,8 +137,7 @@ internal sealed class AutomationRunner
             TargetFreeBytes = policy.TargetFreeBytes,
         };
 
-        // Step 2: global blocks. Volume mode comes before any measurement (D22). Execute-only blocks (master switch,
-        // latched runs, unresolved attempts) do not apply to a dry-run.
+        // Step 2: global blocks. Volume mode comes before any measurement (D22).
         if (_volumeMode.IsVolumeModeConfigured)
             return await SkipAsync(start, AutomationSkipReason.VolumeModeConfigured, AutomationText.VolumeModeReason)
                 .ConfigureAwait(false);
@@ -121,7 +150,34 @@ internal sealed class AutomationRunner
             return await SkipAsync(start, AutomationSkipReason.KillSwitch)
                 .ConfigureAwait(false);
 
-        // Step 3: the persisted cool-down. A last start in the future (the clock moved back) still cools down.
+        // Execute-only blocks. None of them blocks a dry-run, which sends nothing.
+        if (mode == AutomationMode.Execute)
+        {
+            if (!_masterSwitch.AllowExecution)
+                return await SkipAsync(start,
+                        AutomationSkipReason.MasterSwitchOff,
+                        AutomationText.MasterSwitchOffReason)
+                    .ConfigureAwait(false);
+
+            // Runs are serialized by the scheduler lock, so a Running row here belongs to no active run.
+            var latched = await _runs
+                .GetUnacknowledgedBlockingRunsAsync(source.Library, hostStopping)
+                .ConfigureAwait(false);
+
+            if (latched.Count > 0)
+                return await SkipAsync(start, AutomationSkipReason.LatchedStop)
+                    .ConfigureAwait(false);
+
+            var unresolved = await _reviews
+                .GetUnresolvedAsync(source.Library, hostStopping)
+                .ConfigureAwait(false);
+
+            if (unresolved.Count > 0)
+                return await SkipAsync(start, AutomationSkipReason.UnresolvedAttempt)
+                    .ConfigureAwait(false);
+        }
+
+        // Step 3: the persisted cool-down, per effective mode. A last start in the future still cools down.
         if (trigger == AutomationRunTrigger.Scheduled)
         {
             var lastStart = await _runs
@@ -154,19 +210,25 @@ internal sealed class AutomationRunner
             return await SkipAsync(start, AutomationSkipReason.RankingNotClean)
                 .ConfigureAwait(false);
 
-        // Step 5: a dry-run goes ahead under a ranking policy the automation policy was not approved against.
+        // Step 5: execution needs the automation policy approved against the current ranking policy (O4). A dry-run
+        // goes ahead with a warning, so the admin can see what the new scoring would do before approving it.
         if (rankingPolicy.Version != policy.ApprovedRankingPolicyVersion)
+        {
+            if (mode == AutomationMode.Execute)
+                return await SkipAsync(start, AutomationSkipReason.RankingPolicyNotApproved)
+                    .ConfigureAwait(false);
+
             start = start with
             {
                 Warnings = AutomationRunWarnings.RankingPolicyNotApproved,
             };
+        }
 
         // Step 6: the library's single-path measurement (D16).
         var measurement = await MeasureAsync(source, hostStopping)
             .ConfigureAwait(false);
 
-        if (measurement is null ||
-            !IsValid(measurement.FreeBytes, measurement.TotalBytes, measurement.AsOfUtc, rankingPolicy, _clock.UtcNow))
+        if (measurement is null || !IsValid(measurement, rankingPolicy, _clock.UtcNow))
             return await SkipAsync(start, AutomationSkipReason.MeasurementUnavailable)
                 .ConfigureAwait(false);
 
@@ -276,24 +338,34 @@ internal sealed class AutomationRunner
                     .ConfigureAwait(false),
             };
 
-        // Step 10: the write-ahead Running row, then registration with a stop token linked to host shutdown.
+        // Step 10: registration with a stop token linked to host shutdown, then the write-ahead Running row. The run is
+        // registered first, under the ID its row will carry, so no reader outside the scheduler lock ever sees its
+        // Running row without it being the run in progress (an acknowledgement then would pre-clear its latch).
+        var runId = Guid.NewGuid();
+
         start = start with
         {
+            Id = runId,
             ItemsPlanned = plan.Items.Count,
         };
 
-        Guid runId;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(hostStopping);
+        using var registration = _runControl.Register(source.Library, runId, stop);
 
         try
         {
-            runId = await _runs
+            var saved = await _runs
                 .StartRunAsync(start, CancellationToken.None)
                 .ConfigureAwait(false);
+
+            if (saved != runId)
+                throw new InvalidOperationException("The run store did not keep the run's ID.");
         }
         catch (Exception ex)
         {
-            _logger.LogError("Automation {Library} dry-run could not be started ({ExceptionType}).",
+            _logger.LogError("Automation {Library} {Mode} run could not be started ({ExceptionType}).",
                 source.Library,
+                ModeTag(mode),
                 ex.GetType().Name);
 
             throw;
@@ -303,164 +375,86 @@ internal sealed class AutomationRunner
         CleanarrTelemetry.AutomationExpectedBytes.Record(plan.Items[^1].CumulativeExpectedBytes,
             [new("library", LibraryTag(source.Library)), new("mode", ModeTag(mode))]);
 
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(hostStopping);
-        using var registration = _runControl.Register(source.Library, runId, stop);
-
-        _logger.LogInformation("Automation {Library} dry-run {RunId} started with {ItemCount} planned items.",
+        _logger.LogInformation("Automation {Library} {Mode} run {RunId} started with {ItemCount} planned items.",
             source.Library,
+            ModeTag(mode),
             runId,
             plan.Items.Count);
 
         var pins = new RunPins(runId, policy.Version, ranking.RunId, rankingPolicy.Version);
+        var context = new RunContext(runId, source, mode, target, rankingPolicy);
         var items = plan.Items
             .Select(planned => (Planned: planned, Item: candidates[planned.Position]))
             .ToList();
 
-        var recorded = 0;
-        long projected = freeBytes;
+        var progress = new RunProgress(freeBytes);
+        AutomationStopReason reason;
+        AutomationRunStatus status;
+        long? endFreeBytes;
 
         try
         {
             for (var index = 0; index < excluded.Count; index++)
-                await AddItemAsync(runId,
-                        source,
+                await AddItemAsync(context,
                         excluded[index],
                         plan.Items.Count + index,
                         0,
-                        AutomationItemOutcome.ExcludedAntiChurn,
-                        null,
-                        [])
+                        AutomationItemOutcome.ExcludedAntiChurn)
                     .ConfigureAwait(false);
 
             // Step 11: each planned item, in order.
-            var consecutiveRefusals = 0;
-            AutomationStopReason? stopReason = null;
-
-            foreach (var (planned, item) in items)
-            {
-                stopReason = await CheckDryRunItemAsync(source, pins, stop.Token, hostStopping)
+            var stopReason = mode == AutomationMode.Execute
+                ? await ExecuteItemsAsync(context,
+                        pins,
+                        policy.Limits,
+                        items,
+                        progress,
+                        stop,
+                        hostStopping)
+                    .ConfigureAwait(false)
+                : await DryRunItemsAsync(context, pins, items, progress, stop, hostStopping)
                     .ConfigureAwait(false);
-
-                if (stopReason is not null)
-                    break;
-
-                var audit = new DeletionAuditContext(source.MediaKind, item.ManagerId, runId, policy.Version)
-                {
-                    TmdbId = item.TmdbId,
-                    TvdbId = item.TvdbId,
-                };
-
-                AutomationItemOutcome itemOutcome;
-                IReadOnlyList<string> reasons = [];
-
-                try
-                {
-                    await source
-                        .RevalidateAsync(item, audit, stop.Token)
-                        .ConfigureAwait(false);
-
-                    itemOutcome = AutomationItemOutcome.WouldDelete;
-                }
-                catch (DeletionIdentityChangedException)
-                {
-                    itemOutcome = AutomationItemOutcome.WouldBeIdentityChanged;
-                }
-                catch (DeletionRefusedException refused)
-                {
-                    itemOutcome = AutomationItemOutcome.WouldRefuse;
-                    reasons = refused.Reasons;
-                }
-                catch (OperationCanceledException) when (stop.IsCancellationRequested)
-                {
-                    stopReason = await CheckDryRunItemAsync(source, pins, stop.Token, hostStopping)
-                                     .ConfigureAwait(false) ??
-                                 _runControl.RequestedStopReason ?? AutomationStopReason.HostStopping;
-
-                    break;
-                }
-
-                if (itemOutcome == AutomationItemOutcome.WouldDelete)
-                    projected = SaturatingAdd(projected, item.ExpectedBytes);
-
-                await AddItemAsync(runId,
-                        source,
-                        item,
-                        planned.Position,
-                        planned.CumulativeExpectedBytes,
-                        itemOutcome,
-                        itemOutcome == AutomationItemOutcome.WouldDelete
-                            ? projected
-                            : null,
-                        reasons)
-                    .ConfigureAwait(false);
-
-                recorded++;
-
-                if (itemOutcome == AutomationItemOutcome.WouldDelete)
-                {
-                    consecutiveRefusals = 0;
-
-                    if (projected >= target)
-                    {
-                        stopReason = AutomationStopReason.TargetProjected;
-
-                        break;
-                    }
-                }
-                else if (++consecutiveRefusals >= AutomationConstants.MaxConsecutiveRefusals)
-                {
-                    stopReason = AutomationStopReason.ConsecutiveRefusals;
-
-                    break;
-                }
-            }
 
             // Step 12: the end. Items the run did not reach are NotAttempted. A plan cut at the projected target whose
-            // projection fell short (an item was refused) processed every item, so it is exhausted, not projected: a
-            // projection that reached the target has already set the stop reason above.
-            var reason = stopReason ?? (recorded == items.Count && plan.EndReason != AutomationStopReason.TargetProjected
+            // target was not reached (an item was refused, or less space appeared) processed every item, so it is
+            // exhausted: a target that was reached has already set the stop reason.
+            reason = stopReason ?? (progress.Recorded == items.Count &&
+                                        plan.EndReason != AutomationStopReason.TargetProjected
                 ? plan.EndReason
                 : AutomationStopReason.PlanExhausted);
 
-            await RecordNotAttemptedAsync(runId, source, items, recorded)
+            await RecordNotAttemptedAsync(context, items, progress.Recorded)
                 .ConfigureAwait(false);
 
-            var status = reason is AutomationStopReason.TargetReached or AutomationStopReason.TargetProjected
+            status = reason is AutomationStopReason.TargetReached or AutomationStopReason.TargetProjected
                 or AutomationStopReason.PlanExhausted
                 ? AutomationRunStatus.Completed
                 : AutomationRunStatus.Stopped;
 
-            await _runs
-                .CompleteRunAsync(runId, status, reason, null, projected, _clock.UtcNow, CancellationToken.None)
-                .ConfigureAwait(false);
-
-            _logger.LogInformation(
-                "Automation {Library} dry-run {RunId} ended {Status} with {StopReason} after {ItemCount} items.",
-                source.Library,
-                runId,
-                status,
-                reason,
-                recorded);
-
-            Count(status == AutomationRunStatus.Completed
-                    ? CleanarrTelemetry.AutomationRunsCompleted
-                    : CleanarrTelemetry.AutomationRunsStopped,
-                start,
-                reason.ToString());
-
-            return new(runId, status, reason, null);
+            // A dry-run stores its projection; an execute run a final measurement, or null when that fails.
+            endFreeBytes = mode == AutomationMode.Execute
+                ? await MeasureEndAsync(source, rankingPolicy)
+                    .ConfigureAwait(false)
+                : progress.FreeBytes;
         }
         catch (Exception ex)
         {
-            // An unexpected error, including a per-item check that could not read its data: never a pass.
-            _logger.LogError("Automation {Library} dry-run {RunId} failed with {ExceptionType}.",
+            // An unexpected error, including a check that could not read its data: never a pass. An execute run that
+            // fails latches its library until an admin acknowledges it (D17).
+            _logger.LogError("Automation {Library} {Mode} run {RunId} failed with {ExceptionType}.",
                 source.Library,
+                ModeTag(mode),
                 runId,
                 ex.GetType().Name);
 
             try
             {
-                await RecordNotAttemptedAsync(runId, source, items, recorded)
+                // An attempt the executor returned keeps its real outcome and audit link.
+                if (progress.Attempt is not null)
+                    await RecordAttemptAsync(context, progress, null)
+                        .ConfigureAwait(false);
+
+                await RecordNotAttemptedAsync(context, items, progress.Recorded)
                     .ConfigureAwait(false);
             }
             catch (Exception recordError)
@@ -484,7 +478,8 @@ internal sealed class AutomationRunner
             }
             catch (Exception completeError)
             {
-                // The row stays Running; the cool-down still counts it, and the next startup marks it Interrupted.
+                // The row stays Running. The cool-down still counts it, an execute run left Running still latches,
+                // and the next startup marks it Interrupted.
                 _logger.LogError("Automation run {RunId} could not be marked failed ({ExceptionType}).",
                     runId,
                     completeError.GetType().Name);
@@ -494,13 +489,415 @@ internal sealed class AutomationRunner
 
             return new(runId, AutomationRunStatus.Failed, null, null);
         }
+
+        // The end is written on its own, so a failed final write keeps the run's real stop reason out of the failure
+        // path. The row then stays Running: the cool-down counts it, an execute run left Running latches until it is
+        // acknowledged, and the next startup marks it Interrupted.
+        try
+        {
+            await _runs
+                .CompleteRunAsync(runId, status, reason, null, endFreeBytes, _clock.UtcNow, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception completeError)
+        {
+            _logger.LogError("Automation run {RunId} ({StopReason}) could not record its end ({ExceptionType}).",
+                runId,
+                reason,
+                completeError.GetType().Name);
+
+            Count(CleanarrTelemetry.AutomationRunsFailed, start, completeError.GetType().Name);
+
+            return new(runId, AutomationRunStatus.Running, reason, null);
+        }
+
+        _logger.LogInformation(
+            "Automation {Library} {Mode} run {RunId} ended {Status} with {StopReason} after {ItemCount} items.",
+            source.Library,
+            ModeTag(mode),
+            runId,
+            status,
+            reason,
+            progress.Recorded);
+
+        Count(status == AutomationRunStatus.Completed
+                ? CleanarrTelemetry.AutomationRunsCompleted
+                : CleanarrTelemetry.AutomationRunsStopped,
+            start,
+            reason.ToString());
+
+        return new(runId, status, reason, null);
+    }
+
+    /// <summary>The dry-run loop (section 8.2 steps 11.1, 11.2 and 11.4). It sends nothing.</summary>
+    private async Task<AutomationStopReason?> DryRunItemsAsync(
+        RunContext context,
+        RunPins pins,
+        IReadOnlyList<(AutomationPlanItem<IAutomationPlanKey> Planned, AutomationPreviewItem Item)> items,
+        RunProgress progress,
+        CancellationTokenSource stop,
+        CancellationToken hostStopping)
+    {
+        var consecutiveRefusals = 0;
+
+        foreach (var (planned, item) in items)
+        {
+            var stopReason = await CheckDryRunItemAsync(context.Source, pins, stop.Token, hostStopping)
+                .ConfigureAwait(false);
+
+            if (stopReason is not null)
+                return stopReason;
+
+            var audit = new DeletionAuditContext(context.Source.MediaKind,
+                item.ManagerId,
+                context.RunId,
+                pins.AutomationPolicyVersion)
+            {
+                TmdbId = item.TmdbId,
+                TvdbId = item.TvdbId,
+            };
+
+            AutomationItemOutcome itemOutcome;
+            IReadOnlyList<string> reasons = [];
+
+            try
+            {
+                await context
+                    .Source
+                    .RevalidateAsync(item, audit, stop.Token)
+                    .ConfigureAwait(false);
+
+                itemOutcome = AutomationItemOutcome.WouldDelete;
+            }
+            catch (DeletionIdentityChangedException)
+            {
+                itemOutcome = AutomationItemOutcome.WouldBeIdentityChanged;
+            }
+            catch (DeletionRefusedException refused)
+            {
+                itemOutcome = AutomationItemOutcome.WouldRefuse;
+                reasons = refused.Reasons;
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                return await CheckDryRunItemAsync(context.Source, pins, stop.Token, hostStopping)
+                           .ConfigureAwait(false) ??
+                       _runControl.RequestedStopReason ?? AutomationStopReason.HostStopping;
+            }
+
+            if (itemOutcome == AutomationItemOutcome.WouldDelete)
+                progress.FreeBytes = SaturatingAdd(progress.FreeBytes, item.ExpectedBytes);
+
+            await AddItemAsync(context,
+                    item,
+                    planned.Position,
+                    planned.CumulativeExpectedBytes,
+                    itemOutcome,
+                    projectedFreeBytesAfter: itemOutcome == AutomationItemOutcome.WouldDelete
+                        ? progress.FreeBytes
+                        : null,
+                    reasons: reasons)
+                .ConfigureAwait(false);
+
+            progress.Recorded++;
+
+            if (itemOutcome == AutomationItemOutcome.WouldDelete)
+            {
+                consecutiveRefusals = 0;
+
+                if (progress.FreeBytes >= context.Target)
+                    return AutomationStopReason.TargetProjected;
+            }
+            else if (++consecutiveRefusals >= AutomationConstants.MaxConsecutiveRefusals)
+            {
+                return AutomationStopReason.ConsecutiveRefusals;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    ///     The execute loop (section 8.2 steps 11.1, 11.3 and 11.4). Every attempt goes through the library's executor,
+    ///     so through the shared revalidator and <see cref="DeletionAuditor" />, with the run's lease in the gate slot.
+    ///     Each result is classified on whether its DELETE was sent first, and only then on its error type. An attempt
+    ///     the executor returned is held in <see cref="RunProgress.Attempt" /> until its item is recorded, so a failure
+    ///     in between still records it with its real outcome, never as not attempted.
+    /// </summary>
+    private async Task<AutomationStopReason?> ExecuteItemsAsync(
+        RunContext context,
+        RunPins pins,
+        AutomationLimits limits,
+        IReadOnlyList<(AutomationPlanItem<IAutomationPlanKey> Planned, AutomationPreviewItem Item)> items,
+        RunProgress progress,
+        CancellationTokenSource stop,
+        CancellationToken hostStopping)
+    {
+        var executor = _executors[context.Source.Library];
+
+        var lease = new AutomationRunLease(context.RunId,
+            context.Source,
+            pins.AutomationPolicyVersion,
+            pins.RankingRunId,
+            pins.RankingPolicyVersion,
+            limits,
+            stop.Token,
+            hostStopping,
+            _control,
+            _masterSwitch,
+            _reviews,
+            _audits,
+            _runControl);
+
+        var consecutiveRefusals = 0;
+
+        foreach (var (planned, item) in items)
+        {
+            // Step 11.1: the lease's checks before revalidation. No attempt, so no audit entry.
+            var check = await lease
+                .CheckItemAsync(item)
+                .ConfigureAwait(false);
+
+            if (check is { Scope: AutomationLeaseRefusalScope.Run })
+                return check.StopReason ?? throw new AutomationLeaseUnavailableException();
+
+            if (check is { Scope: AutomationLeaseRefusalScope.Item })
+            {
+                // Anti-churn: neither adds to nor resets the refusal count.
+                await AddItemAsync(context,
+                        item,
+                        planned.Position,
+                        planned.CumulativeExpectedBytes,
+                        AutomationItemOutcome.ExcludedAntiChurn)
+                    .ConfigureAwait(false);
+
+                progress.Recorded++;
+
+                continue;
+            }
+
+            // A fresh reading just before the attempt, from the provider that measures after it, so the gain is judged
+            // against the volume as it is now: space that other activity freed or used since the last reading is not
+            // credited to, or charged against, this deletion.
+            var before = await MeasureAsync(context.Source, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            if (before is null || !IsValid(before, context.RankingPolicy, _clock.UtcNow))
+                return AutomationStopReason.MeasurementUnavailable;
+
+            if (before.FreeBytes >= context.Target)
+                return AutomationStopReason.TargetReached;
+
+            // Step 11.3: the attempt. It is audited by the auditor and returned, never thrown.
+            var result = await executor
+                .DeleteAsync(item, lease)
+                .ConfigureAwait(false);
+
+            var leaseRefusal = lease.TakeLastRefusal();
+            var outcome = Classify(result);
+
+            progress.Attempt = new(planned, item, outcome, result.AuditId);
+
+            if (outcome == AutomationItemOutcome.Deleted)
+            {
+                // The settle waits are not cut short by a stop request: they send nothing, and a run must not end
+                // without judging whether its deletion freed space (section 12.2).
+                var (freeAfter, settleStop) = await SettleAsync(context,
+                        item.ExpectedBytes,
+                        before.FreeBytes,
+                        hostStopping)
+                    .ConfigureAwait(false);
+
+                await RecordAttemptAsync(context, progress, freeAfter)
+                    .ConfigureAwait(false);
+
+                consecutiveRefusals = 0;
+
+                if (settleStop is { } settled)
+                    return settled;
+
+                continue;
+            }
+
+            await RecordAttemptAsync(context, progress, null)
+                .ConfigureAwait(false);
+
+            // The DELETE was sent and failed, timed out or was interrupted: its outcome is unknown, whatever the
+            // exception type, and even if a stop was requested meanwhile. This latches, and the entry blocks the
+            // library.
+            if (result.DeleteRequestSent)
+            {
+                LogAttemptError(context, result);
+
+                return AutomationStopReason.DeleteFailed;
+            }
+
+            switch (result.Error)
+            {
+                case DeletionAuditUnavailableException:
+                    return AutomationStopReason.AuditUnavailable;
+
+                // Before its base type: another attempt holds the target. Not a veto, and not counted.
+                case DeletionTargetBusyException:
+                    continue;
+
+                case DeletionRefusedException:
+                    if (leaseRefusal is { Scope: AutomationLeaseRefusalScope.Run })
+                        return leaseRefusal.StopReason ?? throw new AutomationLeaseUnavailableException();
+
+                    // Anti-churn in the gate slot: neither adds to nor resets the refusal count.
+                    if (leaseRefusal is { Scope: AutomationLeaseRefusalScope.Item })
+                        continue;
+
+                    // Revalidation vetoed the item.
+                    if (++consecutiveRefusals >= AutomationConstants.MaxConsecutiveRefusals)
+                        return AutomationStopReason.ConsecutiveRefusals;
+
+                    continue;
+
+                case DeletionIdentityChangedException:
+                    if (++consecutiveRefusals >= AutomationConstants.MaxConsecutiveRefusals)
+                        return AutomationStopReason.ConsecutiveRefusals;
+
+                    continue;
+
+                case OperationCanceledException when stop.IsCancellationRequested:
+                    // Cancelled during the lock wait or revalidation: audited Failed(Cancelled), nothing sent.
+                    return await StopCauseAsync(context.Source, pins, hostStopping)
+                        .ConfigureAwait(false);
+
+                default:
+                    // A source read failed during revalidation (Radarr or Sonarr unreachable, a client timeout).
+                    // Nothing was sent and the entry is not unresolved, so this does not latch.
+                    LogAttemptError(context, result);
+
+                    return AutomationStopReason.RevalidationFailed;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    ///     The item outcome for an attempt: on whether its DELETE was sent first, then on its error type.
+    /// </summary>
+    private static AutomationItemOutcome Classify(AutomatedAttemptResult result) =>
+        result switch
+        {
+            { Error: null } => AutomationItemOutcome.Deleted,
+            { DeleteRequestSent: true } => AutomationItemOutcome.Failed,
+            { Error: DeletionTargetBusyException } => AutomationItemOutcome.Busy,
+            { Error: DeletionRefusedException } => AutomationItemOutcome.Refused,
+            { Error: DeletionIdentityChangedException } => AutomationItemOutcome.IdentityChanged,
+            _ => AutomationItemOutcome.Failed,
+        };
+
+    /// <summary>Records the attempt the executor returned, then forgets it.</summary>
+    private async Task RecordAttemptAsync(RunContext context, RunProgress progress, long? freeBytesAfter)
+    {
+        var attempt = progress.Attempt ?? throw new InvalidOperationException("No attempt to record.");
+
+        await AddItemAsync(context,
+                attempt.Item,
+                attempt.Planned.Position,
+                attempt.Planned.CumulativeExpectedBytes,
+                attempt.Outcome,
+                attempt.AuditId,
+                freeBytesAfter)
+            .ConfigureAwait(false);
+
+        progress.Attempt = null;
+        progress.Recorded++;
+    }
+
+    /// <summary>
+    ///     Measures again on <see cref="AutomationConstants.ReclaimSettleDelays" />, counted from the DELETE's
+    ///     completion, until a reading shows enough reclaimed space (section 12.2). Returns the last reading and, when
+    ///     the run must stop, why: the target reached, no space reclaimed after the whole schedule, or a reading that
+    ///     failed. Only host shutdown cuts a wait short, and then the space is treated as not reclaimed, which latches:
+    ///     a run never ends without knowing that its deletion freed space.
+    /// </summary>
+    private async Task<(long? FreeAfter, AutomationStopReason? Stop)> SettleAsync(
+        RunContext context,
+        long expectedBytes,
+        long freeBefore,
+        CancellationToken hostStopping)
+    {
+        long? last = null;
+        var waited = TimeSpan.Zero;
+
+        foreach (var delay in AutomationConstants.ReclaimSettleDelays)
+        {
+            if (delay > waited)
+            {
+                try
+                {
+                    await Delay(delay - waited, hostStopping)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (hostStopping.IsCancellationRequested)
+                {
+                    return (last, AutomationStopReason.SpaceNotReclaimed);
+                }
+
+                waited = delay;
+            }
+
+            // No token: a stop request must not turn into a failed reading.
+            var reading = await MeasureAsync(context.Source, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            if (reading is null || !IsValid(reading, context.RankingPolicy, _clock.UtcNow))
+                return (null, AutomationStopReason.MeasurementUnavailable);
+
+            last = reading.FreeBytes;
+
+            var judged = AutomationStopRules.AfterDeletion(expectedBytes,
+                freeBefore,
+                reading.FreeBytes,
+                context.Target);
+
+            if (judged != AutomationStopReason.SpaceNotReclaimed)
+                return (last, judged);
+        }
+
+        return (last, AutomationStopReason.SpaceNotReclaimed);
+    }
+
+    /// <summary>
+    ///     Why a stop token was cancelled: persisted state first (a pause, a policy save, a new ranking), then the
+    ///     reason given to <see cref="IAutomationRunControl.RequestStop" />, then host shutdown.
+    /// </summary>
+    private async Task<AutomationStopReason> StopCauseAsync(
+        IAutomationLibrarySource source,
+        RunPins pins,
+        CancellationToken hostStopping)
+    {
+        if (hostStopping.IsCancellationRequested)
+            return AutomationStopReason.HostStopping;
+
+        var control = await _control
+            .GetCurrentAsync(CancellationToken.None)
+            .ConfigureAwait(false);
+
+        if (control.Paused)
+            return AutomationStopReason.KillSwitch;
+
+        var policy = await source
+            .GetPolicyAsync(CancellationToken.None)
+            .ConfigureAwait(false);
+
+        if (policy.Version != pins.AutomationPolicyVersion)
+            return AutomationStopReason.PolicyChanged;
+
+        return _runControl.RequestedStopReason ?? AutomationStopReason.HostStopping;
     }
 
     /// <summary>
     ///     The dry-run per-item check (design 08 section 8.2 step 11.1). It checks host shutdown, the kill switch (a
     ///     fresh read), the automation policy version pin, and the ranking policy version and latest completed ranking
-    ///     run pins. It does not check the mode, a master switch or unresolved attempts, none of which blocks a dry-run.
-    ///     A read that fails throws, so the run fails; it never passes.
+    ///     run pins. It does not check the mode, a master switch or unresolved attempts, none of which blocks a
+    ///     dry-run. A read that fails throws, so the run fails; it never passes.
     /// </summary>
     private async Task<AutomationStopReason?> CheckDryRunItemAsync(
         IAutomationLibrarySource source,
@@ -606,6 +1003,20 @@ internal sealed class AutomationRunner
         }
     }
 
+    /// <summary>The execute run's final measurement, or null when it fails or is invalid.</summary>
+    private async Task<long?> MeasureEndAsync(IAutomationLibrarySource source, AutomationRankingPolicy rankingPolicy)
+    {
+        var reading = await MeasureAsync(source, CancellationToken.None)
+            .ConfigureAwait(false);
+
+        return reading is not null && IsValid(reading, rankingPolicy, _clock.UtcNow)
+            ? reading.FreeBytes
+            : null;
+    }
+
+    private static bool IsValid(StorageMeasurement measurement, AutomationRankingPolicy policy, DateTimeOffset now) =>
+        IsValid(measurement.FreeBytes, measurement.TotalBytes, measurement.AsOfUtc, policy, now);
+
     /// <summary>The D16 check: present, not future-dated, fresh, and free bytes no greater than total bytes.</summary>
     private static bool IsValid(
         long freeBytes,
@@ -634,8 +1045,9 @@ internal sealed class AutomationRunner
             .RecordSkippedAsync(start, reason, detail, CancellationToken.None)
             .ConfigureAwait(false);
 
-        _logger.LogInformation("Automation {Library} {Trigger} run {RunId} skipped: {SkipReason}.",
+        _logger.LogInformation("Automation {Library} {Mode} {Trigger} run {RunId} skipped: {SkipReason}.",
             start.Library,
+            ModeTag(start.Mode),
             start.Trigger,
             runId,
             reason);
@@ -648,28 +1060,39 @@ internal sealed class AutomationRunner
     private void LogNotRecorded(AutomationLibrary library, AutomationRunTrigger trigger, AutomationSkipReason reason) =>
         _logger.LogDebug("Automation {Library} {Trigger} run not started: {SkipReason}.", library, trigger, reason);
 
+    private void LogAttemptError(RunContext context, AutomatedAttemptResult result) =>
+        _logger.LogWarning(
+            "Automation {Library} run {RunId} attempt {AuditId} stopped with {ExceptionType}; DELETE sent: {Sent}.",
+            context.Source.Library,
+            context.RunId,
+            result.AuditId,
+            result.Error?.GetType().Name,
+            result.DeleteRequestSent);
+
     private Task AddItemAsync(
-        Guid runId,
-        IAutomationLibrarySource source,
+        RunContext context,
         AutomationPreviewItem item,
         int position,
         long cumulativeExpectedBytes,
         AutomationItemOutcome outcome,
-        long? projectedFreeBytesAfter,
-        IReadOnlyList<string> reasons)
+        Guid? auditId = null,
+        long? freeBytesAfter = null,
+        long? projectedFreeBytesAfter = null,
+        IReadOnlyList<string>? reasons = null)
     {
         CleanarrTelemetry.AutomationItems.Add(1,
             [
-                new("library", LibraryTag(source.Library)),
-                new("mode", ModeTag(AutomationMode.DryRun)),
+                new("library", LibraryTag(context.Source.Library)),
+                new("mode", ModeTag(context.Mode)),
                 new("outcome", outcome.ToString()),
             ]);
 
-        return _runs.AddItemAsync(runId,
+        // Recorded with no token: a stop request must never leave an attempt unrecorded.
+        return _runs.AddItemAsync(context.RunId,
             new()
             {
                 Position = position,
-                MediaKind = source.MediaKind,
+                MediaKind = context.Source.MediaKind,
                 ManagerId = item.ManagerId,
                 TmdbId = item.TmdbId,
                 TvdbId = item.TvdbId,
@@ -678,28 +1101,26 @@ internal sealed class AutomationRunner
                 CumulativeExpectedBytes = cumulativeExpectedBytes,
                 RankingScore = item.Score,
                 Outcome = outcome,
+                DeletionAuditId = auditId,
+                FreeBytesAfter = freeBytesAfter,
                 ProjectedFreeBytesAfter = projectedFreeBytesAfter,
                 RecordedUtc = _clock.UtcNow,
-                Reasons = reasons,
+                Reasons = reasons ?? [],
             },
             CancellationToken.None);
     }
 
     private async Task RecordNotAttemptedAsync(
-        Guid runId,
-        IAutomationLibrarySource source,
+        RunContext context,
         IReadOnlyList<(AutomationPlanItem<IAutomationPlanKey> Planned, AutomationPreviewItem Item)> items,
         int recorded)
     {
         foreach (var (planned, item) in items.Skip(recorded))
-            await AddItemAsync(runId,
-                    source,
+            await AddItemAsync(context,
                     item,
                     planned.Position,
                     planned.CumulativeExpectedBytes,
-                    AutomationItemOutcome.NotAttempted,
-                    null,
-                    [])
+                    AutomationItemOutcome.NotAttempted)
                 .ConfigureAwait(false);
     }
 
@@ -741,4 +1162,35 @@ internal sealed class AutomationRunner
         int AutomationPolicyVersion,
         Guid RankingRunId,
         int RankingPolicyVersion);
+
+    private sealed record RunContext(
+        Guid RunId,
+        IAutomationLibrarySource Source,
+        AutomationMode Mode,
+        long Target,
+        AutomationRankingPolicy RankingPolicy);
+
+    /// <summary>
+    ///     How far a run got: items recorded in plan order, the free bytes (projected, in a dry-run), and an execute
+    ///     attempt the executor returned that is not recorded yet.
+    /// </summary>
+    private sealed class RunProgress(long freeBytes)
+    {
+        public int Recorded { get; set; }
+
+        public PendingAttempt? Attempt { get; set; }
+
+        public long FreeBytes { get; set; } = freeBytes;
+    }
+
+    /// <summary>An execute attempt the executor returned, with the item outcome and audit entry to record.</summary>
+    private sealed record PendingAttempt(
+        AutomationPlanItem<IAutomationPlanKey> Planned,
+        AutomationPreviewItem Item,
+        AutomationItemOutcome Outcome,
+        Guid AuditId);
+
+    /// <summary>A lease check that could not read its data. The run fails, which latches an execute run.</summary>
+    private sealed class AutomationLeaseUnavailableException()
+        : InvalidOperationException("Automation could not check whether the run may continue.");
 }
