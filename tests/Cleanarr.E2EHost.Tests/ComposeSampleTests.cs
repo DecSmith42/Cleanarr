@@ -27,6 +27,7 @@ public sealed class ComposeSampleTests
         CleanarrReverseProxyConfiguration.TrustedProxiesKey,
         "Ranking:ScheduleInterval",
         "Ranking:RunOnStartup",
+        Cleanarr.Services.CleanarrAutomationConfiguration.AllowExecutionKey,
         "OTEL_EXPORTER_OTLP_ENDPOINT",
     ];
 

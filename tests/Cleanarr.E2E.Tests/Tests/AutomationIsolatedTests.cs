@@ -115,8 +115,8 @@ public sealed partial class AutomationIsolatedTests(IsolatedHostFixture fixture)
                 await Expect(page.GetByLabel("Minimum gap between runs (hours)"))
                     .ToHaveValueAsync("36");
 
-                await Expect(page.GetByText("Execute"))
-                    .ToHaveCountAsync(0);
+                await Expect(page.GetByTestId("automation-execute-blocked"))
+                    .ToContainTextAsync("Execution is disabled by Automation:AllowExecution.");
             });
 
     [Theory]
