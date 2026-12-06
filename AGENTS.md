@@ -75,10 +75,10 @@ deletion are not implemented.
 | `/` | Static product overview |
 | `/status` | Independent Radarr, Sonarr, Plex, and Tautulli checks, plus an optional Seerr check |
 | `/radarr` | Radarr movies with display-only Tautulli watch statistics matched by title/year |
-| `/ranking/movies` | Movie ranking, credits/protection actions, preview recommendations, and confirmed Radarr deletion |
-| `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations with a Whole series / Seasons toggle (the season preview has no delete action), confirmed Sonarr deletion, and season tables with Protect season and a confirmed season delete action in the details |
+| `/ranking/movies` | Movie ranking, credits/protection actions, preview recommendations, the Radarr recycle-bin warning, and confirmed Radarr deletion |
+| `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations with a Whole series / Seasons toggle (the season preview has no delete action), the Sonarr recycle-bin warning, confirmed Sonarr deletion, and season tables with Protect season and a confirmed season delete action in the details |
 | `/deletions` | Deletion audit trail (most recent attempts first), with a Needs review section and review dialog; season attempts show their target season, a step summary, the post-check and an expandable step list |
-| `/storage` | Read-only per-volume storage overview and same-volume movie plus TV projection; in legacy mode, each library's single preview side by side |
+| `/storage` | Read-only per-volume storage overview and same-volume movie plus TV projection; in legacy mode, each library's single preview side by side; both recycle-bin warnings |
 | `/automation` | Automation overview: per-library status and blockers (latched runs with Acknowledge), Pause all / Resume, Run dry-run now, run history |
 | `/automation/runs/{id}` | One automation run: pinned versions, limits, start measurement, stop reason, and its items; Acknowledge dry-run |
 | `/settings`, `/settings/movies` | Settings page, one tab per route; both open the movie tab: versioned movie scoring policy and protection-rule editing |
@@ -263,6 +263,14 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   not shown as unmapped. Legacy mode never measures volumes, calls the legacy overloads and never combines. The page
   (`Components/Pages/StoragePage.razor`) shows labels, figures and fixed texts (`StorageOverviewText`,
   `StorageVolumeDisplay`) only, and no delete control.
+- Recycle-bin warning (design 07 optional PR 7): `IRecycleBinStatusService` (`Cleanarr.Application.Storage`, scoped)
+  reads Radarr's and Sonarr's media-management settings live on every call and returns `RecycleBinState`
+  (`NotConfigured`, `Configured`, `Unknown`). Any failed read, or one that takes over 30 seconds (body included), is `Unknown`, never `NotConfigured`; it logs the exception
+  type only, throws only on the caller's cancellation, and caches and persists nothing. The shared
+  `RecycleBinNotice` shows `RecycleBinText`'s fixed text, naming the manager only, on `/ranking/movies` (Radarr, in the
+  storage recommendation card), `/ranking/tv` (Sonarr, above the preview toggle) and `/storage` (both), and nothing
+  when no bin is set. It is informational only: selection, preview figures, deletion, revalidation and automation never
+  read it. The season delete dialog keeps its own read through `GetDeletionPreflightAsync`.
 - Recommendations remain preview-only. The Radarr and Sonarr management services revalidate stable identities and then,
   immediately before each explicitly confirmed deletion request, re-run the ranking eligibility and protection evaluators
   against current manager data, current rules and policy, and TMDb metadata. Watch activity is not re-aggregated: the
@@ -717,10 +725,14 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
 - Keep status response models strict enough to reject missing required fields rather than accepting default JSON values.
 - Season source data (design 06 PR 1): season ranking reads `SonarrSeries.SeriesType`, `SonarrEpisodeFile.SeasonNumber`,
   the Tautulli history fields `ParentMediaIndex` and `MediaIndex`, and `ITautulliClient.GetChildrenMetadataAsync`
-  (only while season candidates are on). `ISonarrClient.GetMediaManagementSettingsAsync` and `GetQueueForSeriesAsync`
-  and the history field `ParentRatingKey` are read but not used yet. `SonarrClient` reduces Sonarr's recycle-bin path to
+  (only while season candidates are on). Season deletion reads `ISonarrClient.GetMediaManagementSettingsAsync` and
+  `GetQueueForSeriesAsync`, and the recycle-bin warning reads the former too. The history field `ParentRatingKey` is
+  read but not used yet. `SonarrClient` reduces Sonarr's recycle-bin path to
   `RecycleBinConfigured` straight away; the path never leaves the client, and `SonarrMediaManagementSettings` must
-  never gain a string member (a test enforces it). The queue read asks for the whole queue (up to 10,000 items) in one response,
+  never gain a string member (a test enforces it). `RadarrClient.GetMediaManagementSettingsAsync` does the same for
+  Radarr (`RadarrMediaManagementSettings`, one `RecycleBinConfigured` flag, no string member, with the same test); it
+  requires `autoUnmonitorPreviouslyDownloadedMovies` only to recognise the resource and fails with fixed text, so no
+  message carries the address. The queue read asks for the whole queue (up to 10,000 items) in one response,
   because separate pages can skip an item, and fails if any record is missing, or on an item with no series ID. Released Sonarr reports one queue item per episode, with its episode and season; its development branch
   reports one item per download with neither, so a caller must treat a queued season number, or an item with neither
   value, as queued too. History season and episode indexes read a missing, empty, negative, or unparsable value as
