@@ -1,8 +1,5 @@
 namespace Cleanarr.Notifications;
 
-/// <summary>The client timeout, registered so the Telegram client can bound its body read with it too.</summary>
-internal sealed record NotificationClientTimeout(TimeSpan Value);
-
 /// <summary>
 ///     Registers the notification clients for the channels a validated <see cref="NotificationConfiguration" /> holds
 ///     (design 10 sections 8.2 and 9). An unconfigured channel registers nothing.
@@ -32,7 +29,6 @@ public static class NotificationServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(telegramBaseAddress);
 
         services.AddSingleton(configuration);
-        services.AddSingleton(new NotificationClientTimeout(configuration.Timeout));
 
         if (configuration.Telegram is { } telegram)
         {

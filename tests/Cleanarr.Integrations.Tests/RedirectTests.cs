@@ -120,6 +120,8 @@ public sealed class RedirectTests
 
         var text = result.ToString();
         Assert.DoesNotContain("redirect-target", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("redirect_test_secret", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(Secret, text, StringComparison.Ordinal);
         Assert.DoesNotContain(server.BaseUri.Authority, text, StringComparison.Ordinal);
 
         var request = Assert.Single(server.RequestLines);

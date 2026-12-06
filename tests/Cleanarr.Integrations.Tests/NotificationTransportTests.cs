@@ -262,8 +262,10 @@ internal static class LoopbackHttp
             var contentLength = 0;
 
             foreach (var line in head.Split("\r\n"))
-                if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
-                    contentLength = int.Parse(line["Content-Length:".Length..].Trim(), CultureInfo.InvariantCulture);
+                if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase) &&
+                    int.TryParse(line["Content-Length:".Length..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture,
+                        out var parsed))
+                    contentLength = parsed;
 
             if (length >= headEnd + contentLength)
                 return Encoding.UTF8.GetString(buffer, 0, headEnd + contentLength);

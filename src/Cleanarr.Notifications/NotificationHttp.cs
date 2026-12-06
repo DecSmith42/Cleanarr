@@ -1,4 +1,5 @@
-using System.Net.Sockets;
+using System.Buffers;
+using System.Diagnostics;
 using System.Security.Authentication;
 
 namespace Cleanarr.Notifications;
@@ -12,6 +13,10 @@ internal static class NotificationHttp
 {
     /// <summary>The most of a response body ever read, where a body is read at all.</summary>
     internal const int MaximumBodyBytes = 64 * 1024;
+
+    private static readonly TimeSpan MinimumBodyReadTime = TimeSpan.FromMilliseconds(100);
+
+    private static readonly TimeSpan MaximumBodyReadTime = TimeSpan.FromSeconds(20);
 
     internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -27,8 +32,9 @@ internal static class NotificationHttp
     internal static async Task<NotificationSendResult> SendAsync(
         HttpClient httpClient,
         HttpRequestMessage request,
-        Func<HttpResponseMessage, Task<NotificationSendResult>>? classifySuccess = null)
+        Func<HttpResponseMessage, TimeSpan, Task<NotificationSendResult>>? classifySuccess = null)
     {
+        var started = Stopwatch.StartNew();
         var sentMethod = request.Method;
         var sentUri = request.RequestUri;
 
@@ -59,7 +65,7 @@ internal static class NotificationHttp
             {
                 >= 200 and <= 299 => classifySuccess is null
                     ? NotificationSendResult.Success(status)
-                    : await classifySuccess(response).ConfigureAwait(false),
+                    : await classifySuccess(response, Remaining(httpClient.Timeout, started.Elapsed)).ConfigureAwait(false),
                 >= 300 and <= 399 => NotificationSendResult.Failure(NotificationFailureCategory.Redirected, status),
                 429 => NotificationSendResult.Failure(NotificationFailureCategory.RateLimited, status),
                 >= 400 and <= 499 => NotificationSendResult.Failure(NotificationFailureCategory.Rejected, status),
@@ -67,6 +73,22 @@ internal static class NotificationHttp
                 _ => NotificationSendResult.Failure(NotificationFailureCategory.Unknown, status),
             };
         }
+    }
+
+    /// <summary>
+    ///     What is left of the client timeout for reading a body, so headers and body together stay within one timeout
+    ///     (which is capped below the host shutdown timeout). Never less than <see cref="MinimumBodyReadTime" />.
+    /// </summary>
+    internal static TimeSpan Remaining(TimeSpan timeout, TimeSpan elapsed)
+    {
+        if (timeout == Timeout.InfiniteTimeSpan)
+            return MaximumBodyReadTime;
+
+        var remaining = timeout - elapsed;
+
+        return remaining < MinimumBodyReadTime
+            ? MinimumBodyReadTime
+            : remaining;
     }
 
     /// <summary>
@@ -102,33 +124,43 @@ internal static class NotificationHttp
         {
             await using var stream = await response.Content.ReadAsStreamAsync(cancellation.Token).ConfigureAwait(false);
 
-            var buffer = new byte[MaximumBodyBytes + 1];
-            var length = 0;
+            var buffer = ArrayPool<byte>.Shared.Rent(MaximumBodyBytes + 1);
 
-            while (length < buffer.Length)
+            try
             {
-                var read = await stream.ReadAsync(buffer.AsMemory(length), cancellation.Token).ConfigureAwait(false);
+                var length = 0;
 
-                if (read == 0)
-                    break;
+                while (length <= MaximumBodyBytes)
+                {
+                    var read = await stream
+                        .ReadAsync(buffer.AsMemory(length, MaximumBodyBytes + 1 - length), cancellation.Token)
+                        .ConfigureAwait(false);
 
-                length += read;
+                    if (read == 0)
+                        break;
+
+                    length += read;
+                }
+
+                if (length > MaximumBodyBytes)
+                    return null;
+
+                using var document = JsonDocument.Parse(buffer.AsMemory(0, length));
+
+                return document.RootElement.ValueKind == JsonValueKind.Object &&
+                       document.RootElement.TryGetProperty("ok", out var ok) &&
+                       ok.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? ok.GetBoolean()
+                    : null;
             }
-
-            if (length > MaximumBodyBytes)
-                return null;
-
-            using var document = JsonDocument.Parse(buffer.AsMemory(0, length));
-
-            return document.RootElement.ValueKind == JsonValueKind.Object &&
-                   document.RootElement.TryGetProperty("ok", out var ok) &&
-                   ok.ValueKind is JsonValueKind.True or JsonValueKind.False
-                ? ok.GetBoolean()
-                : null;
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer, true);
+            }
         }
-        catch (Exception exception) when (exception is JsonException or IOException or HttpRequestException
-                                              or OperationCanceledException or SocketException)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            // Anything that stops the read leaves the outcome unknown; no exception or its text leaves the client.
             return null;
         }
     }

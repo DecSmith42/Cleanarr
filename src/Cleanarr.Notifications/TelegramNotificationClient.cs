@@ -17,8 +17,7 @@ public interface ITelegramNotificationClient
 /// </summary>
 internal sealed class TelegramNotificationClient(
     HttpClient httpClient,
-    TelegramNotificationChannel channel,
-    NotificationClientTimeout timeout) : ITelegramNotificationClient
+    TelegramNotificationChannel channel) : ITelegramNotificationClient
 {
     public Task<NotificationSendResult> SendAsync(NotificationMessage message)
     {
@@ -56,14 +55,15 @@ internal sealed class TelegramNotificationClient(
 
     /// <summary>
     ///     A 2xx counts as sent only when the body's <c>ok</c> is true, read from at most 64 KiB with nothing else
-    ///     parsed or kept (design 10 section 9's fallback, because Telegram does not document that its HTTP status always
-    ///     matches <c>error_code</c>). Anything else is <see cref="NotificationFailureCategory.Unknown" />, never retried.
+    ///     parsed or kept, within what is left of the one client timeout. This is design 10 section 9's fallback,
+    ///     because Telegram does not document that its HTTP status always matches <c>error_code</c>. Anything else is
+    ///     <see cref="NotificationFailureCategory.Unknown" />, never retried.
     /// </summary>
-    private async Task<NotificationSendResult> ClassifySuccessAsync(HttpResponseMessage response)
+    private static async Task<NotificationSendResult> ClassifySuccessAsync(HttpResponseMessage response, TimeSpan remaining)
     {
         var status = (int)response.StatusCode;
 
-        return await NotificationHttp.ReadOkFlagAsync(response, timeout.Value).ConfigureAwait(false) == true
+        return await NotificationHttp.ReadOkFlagAsync(response, remaining).ConfigureAwait(false) == true
             ? NotificationSendResult.Success(status)
             : NotificationSendResult.Failure(NotificationFailureCategory.Unknown, status);
     }

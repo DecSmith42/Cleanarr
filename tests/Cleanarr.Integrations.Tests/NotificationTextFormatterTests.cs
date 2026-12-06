@@ -176,3 +176,16 @@ public sealed class NotificationTextFormatterTests
         Assert.Equal(["Running", "Completed", "Stopped", "Skipped", "Failed", "Interrupted"],
             Enum.GetNames<NotificationRunStatus>());
 }
+
+/// <summary>Design 10 section 6.4: headers and the Telegram body read share one timeout.</summary>
+public sealed class NotificationTimeoutTests
+{
+    [Theory]
+    [InlineData(20, 19, 1000)]
+    [InlineData(20, 5, 15000)]
+    [InlineData(10, 10, 100)]
+    [InlineData(10, 12, 100)]
+    public void TheBodyReadGetsOnlyWhatIsLeftOfTheTimeout(int timeoutSeconds, int elapsedSeconds, int expectedMilliseconds) =>
+        Assert.Equal(TimeSpan.FromMilliseconds(expectedMilliseconds),
+            NotificationHttp.Remaining(TimeSpan.FromSeconds(timeoutSeconds), TimeSpan.FromSeconds(elapsedSeconds)));
+}
