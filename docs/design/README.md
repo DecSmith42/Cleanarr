@@ -68,6 +68,9 @@ Recorded 2026-11-28. These override the matching open decision in each design.
     series deletes those seasons. Once item 6 exists, a season candidate is protected only by a request covering that
     season (or a whole-series request).
   - The rule may be enabled while Seerr is unconfigured, with a warning; deletions are then refused.
+- **Item 3 stage 2 (2026-12-05):** build both remaining Seerr parts, the requester watch signal and clearing the Seerr
+  media record after a deletion (design 09). Design 09's open decisions are recorded here once the owner has reviewed
+  it.
 - **Items 5-8:** every remaining open decision takes the design's recommendation, including the proposals agents made
   in design 06 (10-minute season attempt cap, `Pending -> Refused` transition, `ConditionsChanged` and
   `TimeLimitReached` categories) and design 08 (30-second lock wait, 1 GiB measurement agreement). Any can be revisited
@@ -204,3 +207,6 @@ and 06 both follow this.
     `IVolumeModeIndicator` wired to the registered `StorageLayout`).
 13. Done: 08 PR 4 (execution behind the per-library Execute policy and the `Automation:AllowExecution` master switch,
     with X3-X6 in place; ships item 8). Differences from the design are listed under PR 4 in design 08.
+14. 09 PRs 1-4 (Seerr stage 2). PRs 1-2 (the requester watch signal) can start once the design is reviewed. PR 3
+    (the clearing foundation) builds on 08 PR 4, because both change `DeletionAuditor` and the automated path. PR 4
+    follows PR 3.
