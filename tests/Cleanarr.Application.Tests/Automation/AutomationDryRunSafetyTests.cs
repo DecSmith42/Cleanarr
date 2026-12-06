@@ -898,6 +898,10 @@ public sealed class AutomationDryRunSafetyTests
         public Task<RadarrImportListMovie[]> GetImportListMoviesAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(Array.Empty<RadarrImportListMovie>());
 
+        public Task<RadarrMediaManagementSettings> GetMediaManagementSettingsAsync(
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task DeleteMovieAsync(int movieId, CancellationToken cancellationToken = default)
         {
             DeleteCalls++;

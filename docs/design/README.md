@@ -77,6 +77,8 @@ Recorded 2026-11-28. These override the matching open decision in each design.
   when that item is built.
 - **Remaining item 1 and 2 decisions** (healthcheck, restart policy, base image pinning, sample location, HSTS, origin
   guard) take the design's recommendation.
+- **Recycle-bin warning approved, hardlink detection not (2026-12-05):** design 07 optional PR 7 ships the read-only
+  recycle-bin warning (open decision 7). Open decision 6 stays document only, so optional PR 8 is not built.
 - **Design docs after shipping:** keep each one, marked shipped, as an architecture record. The PR that ships an item
   updates its design to match the code.
 
