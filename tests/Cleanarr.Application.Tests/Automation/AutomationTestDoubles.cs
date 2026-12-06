@@ -92,6 +92,122 @@ internal sealed class FixedVolumeModeIndicator(bool configured) : IVolumeModeInd
     public bool IsVolumeModeConfigured => configured;
 }
 
+internal sealed class FixedMasterSwitch(bool allowExecution) : IAutomationMasterSwitch
+{
+    public bool AllowExecution { get; set; } = allowExecution;
+}
+
+/// <summary>
+///     The application's unresolved-attempt read over an in-memory audit store: the store's raw rows, less Pending rows
+///     held by a live attempt, as <c>DeletionReviewService</c> filters them.
+/// </summary>
+internal sealed class StoreDeletionReviewService(MemoryDeletionAuditStore store, ILiveDeletionAttempts live)
+    : IDeletionReviewService
+{
+    public Exception? Failure { get; set; }
+
+    public async Task<IReadOnlyList<DeletionAuditEntry>> GetUnresolvedAsync(
+        AutomationLibrary? library = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (Failure is not null)
+            throw Failure;
+
+        var entries = await store.GetUnresolvedSentAttemptsAsync(library is { } value
+                ? DeletionAttemptResolution.KindsFor(value)
+                : null,
+            cancellationToken);
+
+        var snapshot = live.Snapshot();
+
+        return [.. entries.Where(entry => entry.Outcome != DeletionAuditOutcome.Pending || !snapshot.Contains(entry.Id))];
+    }
+
+    public Task<IReadOnlyDictionary<Guid, DeletionReviewHint>> GetHintsAsync(
+        IReadOnlyList<DeletionAuditEntry> entries,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    public Task ReviewAsync(
+        Guid auditId,
+        DeletionAuditResolution resolution,
+        CancellationToken cancellationToken = default) =>
+        store.AddReviewAsync(new(auditId, resolution, AutomationTestData.Now), cancellationToken);
+}
+
+/// <summary>
+///     An executor that runs each attempt through the real <see cref="DeletionAuditor.ExecuteAutomatedAsync" />, with the
+///     fake source's revalidator and a DELETE that is counted and, by default, succeeds. It stands in for a management
+///     service's automated entry point, so the runner, the lease and the auditor are tested together.
+/// </summary>
+internal sealed class AuditingExecutor(FakeAutomationSource source, Func<DeletionAuditor> auditor) : IAutomationExecutor
+{
+    private readonly Lock _gate = new();
+
+    public AutomationLibrary Library => source.Library;
+
+    public List<int> Deletes { get; } = [];
+
+    public int Calls { get; private set; }
+
+    /// <summary>Decides each DELETE once it is sent; completes by default.</summary>
+    public Func<AutomationPreviewItem, Task> DeleteHandler { get; set; } = _ => Task.CompletedTask;
+
+    public List<AutomatedAttemptResult> Results { get; } = [];
+
+    public async Task<AutomatedAttemptResult> DeleteAsync(AutomationPreviewItem item, AutomationRunLease lease)
+    {
+        lock (_gate)
+            Calls++;
+
+        var audit = new DeletionAuditContext(source.MediaKind, item.ManagerId, lease.RunId, lease.AutomationPolicyVersion)
+        {
+            TmdbId = item.TmdbId,
+            TvdbId = item.TvdbId,
+            Title = item.Title,
+            Ranking = new()
+            {
+                RunId = lease.RankingRunId,
+                PolicyVersion = lease.RankingPolicyVersion,
+                TotalScore = item.Score,
+            },
+            RevalidationPolicyVersion = lease.RankingPolicyVersion,
+        };
+
+        var result = await auditor()
+            .ExecuteAutomatedAsync(audit,
+                lease,
+                token => source.RevalidateAsync(item, audit, token),
+                () =>
+                {
+                    lock (_gate)
+                        Deletes.Add(item.ManagerId);
+
+                    return DeleteHandler(item);
+                });
+
+        lock (_gate)
+            Results.Add(result);
+
+        return result;
+    }
+}
+
+/// <summary>An executor a dry-run must never call.</summary>
+internal sealed class ThrowingExecutor(AutomationLibrary library) : IAutomationExecutor
+{
+    public AutomationLibrary Library => library;
+
+    public int Calls { get; private set; }
+
+    public Task<AutomatedAttemptResult> DeleteAsync(AutomationPreviewItem item, AutomationRunLease lease)
+    {
+        Calls++;
+
+        throw new InvalidOperationException("A dry-run must never call an executor.");
+    }
+}
+
 /// <summary>An in-memory kill switch that counts its reads and can fail them.</summary>
 internal sealed class MemoryAutomationControlStore : IAutomationControlStore
 {
@@ -152,6 +268,9 @@ internal sealed class MemoryAutomationRunStore : IAutomationRunStore
 
     public int StartCalls { get; private set; }
 
+    /// <summary>Runs inside every StartRunAsync, before the Running row is saved.</summary>
+    public Action<AutomationRunStart>? OnStartRun { get; set; }
+
     public IReadOnlyList<AutomationRunRecord> Runs
     {
         get
@@ -189,6 +308,7 @@ internal sealed class MemoryAutomationRunStore : IAutomationRunStore
         lock (_gate)
         {
             StartCalls++;
+            OnStartRun?.Invoke(start);
 
             if (StartFailure is not null)
                 return Task.FromException<Guid>(StartFailure);
@@ -207,6 +327,16 @@ internal sealed class MemoryAutomationRunStore : IAutomationRunStore
         {
             if (!_items.TryGetValue(runId, out var items))
                 return Task.FromException(new AutomationRunStoreException("The automation run does not exist."));
+
+            if (FailItemsAfter is { } limit && _items.Values.Sum(list => list.Count) >= limit)
+                return Task.FromException(new InvalidOperationException("Synthetic item write failure."));
+
+            if (FailNextItemWrites > 0)
+            {
+                FailNextItemWrites--;
+
+                return Task.FromException(new InvalidOperationException("Synthetic item write failure."));
+            }
 
             if (items.Any(existing => existing.Position == item.Position))
                 return Task.FromException(new AutomationRunStoreException("Already recorded."));
@@ -228,6 +358,9 @@ internal sealed class MemoryAutomationRunStore : IAutomationRunStore
     {
         if (status is AutomationRunStatus.Running or AutomationRunStatus.Skipped)
             return Task.FromException(new ArgumentOutOfRangeException(nameof(status)));
+
+        if (CompleteFailure is not null)
+            return Task.FromException(CompleteFailure);
 
         lock (_gate)
         {
@@ -323,13 +456,62 @@ internal sealed class MemoryAutomationRunStore : IAutomationRunStore
                 .Max());
     }
 
+    public Exception? BlockingRunsFailure { get; set; }
+
+    public int BlockingRunReads { get; private set; }
+
+    /// <summary>Fails every item insert from the given item count on, to simulate a run-store write failing mid-run.</summary>
+    public int? FailItemsAfter { get; set; }
+
+    /// <summary>Fails this many item inserts, the next ones first, then lets them through.</summary>
+    public int FailNextItemWrites { get; set; }
+
+    public Exception? CompleteFailure { get; set; }
+
     public Task<IReadOnlyList<AutomationRunRecord>> GetUnacknowledgedBlockingRunsAsync(
         AutomationLibrary library,
-        CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException("A dry-run never reads latched execute runs.");
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            BlockingRunReads++;
 
-    public Task AcknowledgeAsync(Guid runId, DateTimeOffset utc, CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException();
+            if (BlockingRunsFailure is not null)
+                return Task.FromException<IReadOnlyList<AutomationRunRecord>>(BlockingRunsFailure);
+
+            return Task.FromResult<IReadOnlyList<AutomationRunRecord>>(_runs
+                .Where(run => run.Library == library &&
+                              run.Mode == AutomationMode.Execute &&
+                              run.AcknowledgedUtc is null &&
+                              (run.Status is AutomationRunStatus.Interrupted or AutomationRunStatus.Failed
+                                   or AutomationRunStatus.Running ||
+                               (run.Status == AutomationRunStatus.Stopped &&
+                                run.StopReason is { } reason &&
+                                AutomationStopRules.Latches(reason))))
+                .ToList());
+        }
+    }
+
+    public Task AcknowledgeAsync(Guid runId, DateTimeOffset utc, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            var index = _runs.FindIndex(run => run.Id == runId);
+
+            if (index < 0)
+                return Task.FromException(new AutomationRunStoreException("The automation run does not exist."));
+
+            if (_runs[index].AcknowledgedUtc is not null)
+                return Task.FromException(new AutomationRunStoreException("Already acknowledged."));
+
+            _runs[index] = _runs[index] with
+            {
+                AcknowledgedUtc = utc,
+            };
+        }
+
+        return Task.CompletedTask;
+    }
 
     public Task<IReadOnlyList<AutomationRunRecord>> GetRecentAsync(
         int limit,
@@ -378,7 +560,7 @@ internal sealed class MemoryAutomationRunStore : IAutomationRunStore
     private static AutomationRunRecord ToRecord(AutomationRunStart start, AutomationRunStatus status) =>
         new()
         {
-            Id = Guid.NewGuid(),
+            Id = start.Id ?? Guid.NewGuid(),
             Library = start.Library,
             Mode = start.Mode,
             Trigger = start.Trigger,
@@ -558,15 +740,69 @@ internal sealed class RunnerHarness
 
     public MutableClock Clock { get; } = new(AutomationTestData.Now);
 
+    public FixedMasterSwitch MasterSwitch { get; } = new(false);
+
+    public LiveDeletionAttempts Live { get; } = new();
+
+    public DeletionTargetLocks Locks { get; set; } = new();
+
+    public StoreDeletionReviewService Reviews => _reviews ??= new(Audits, Live);
+
+    private StoreDeletionReviewService? _reviews;
+
+    /// <summary>Executors that throw: a dry-run must never call one. Execute tests replace them.</summary>
+    public IAutomationExecutor MovieExecutor { get; set; } = new ThrowingExecutor(AutomationLibrary.Movies);
+
+    public IAutomationExecutor TelevisionExecutor { get; set; } = new ThrowingExecutor(AutomationLibrary.Television);
+
+    /// <summary>Every settle wait, in order. The wait advances the clock instead of sleeping.</summary>
+    public List<TimeSpan> Waits { get; } = [];
+
+    /// <summary>Runs inside each settle wait, before the clock moves.</summary>
+    public Func<TimeSpan, CancellationToken, Task>? OnWait { get; set; }
+
+    public DeletionAuditor CreateAuditor() =>
+        new(Audits,
+            new AllowingDeletionSessionGate(),
+            Locks,
+            Live,
+            Clock,
+            NullLogger<DeletionAuditor>.Instance);
+
+    /// <summary>Uses real auditing executors for both libraries and returns the movie one.</summary>
+    public AuditingExecutor UseAuditingExecutors()
+    {
+        var movies = new AuditingExecutor(Movies, CreateAuditor);
+        MovieExecutor = movies;
+        TelevisionExecutor = new AuditingExecutor(Television, CreateAuditor);
+
+        return movies;
+    }
+
     public AutomationRunner CreateRunner() =>
         new([Movies, Television],
+            [MovieExecutor, TelevisionExecutor],
             Runs,
             Control,
             RunControl,
             Audits,
+            Reviews,
+            MasterSwitch,
             new FixedVolumeModeIndicator(VolumeMode),
             Clock,
-            NullLogger<AutomationRunner>.Instance);
+            NullLogger<AutomationRunner>.Instance)
+        {
+            Delay = async (delay, token) =>
+            {
+                Waits.Add(delay);
+
+                if (OnWait is { } hook)
+                    await hook(delay, token);
+
+                token.ThrowIfCancellationRequested();
+                Clock.UtcNow += delay;
+            },
+        };
 
     /// <summary>Runs movie automation. A scheduled run's cycle starts an hour before now by default.</summary>
     public Task<AutomationRunOutcome> RunAsync(

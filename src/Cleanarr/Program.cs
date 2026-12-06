@@ -45,6 +45,9 @@ builder.Services.AddCleanarrSeerr(builder.Configuration);
 var connectionString = builder.Configuration.GetConnectionString("Cleanarr") ?? "Data Source=cleanarr.db";
 builder.Services.AddCleanarrPersistence(connectionString);
 
+// The automation master switch: read once here, pinned, off by default. A non-boolean value stops startup.
+builder.Services.AddCleanarrAutomation(builder.Configuration);
+
 // Validates the Storage section and stops startup on a structural error. Must come before AddCleanarrApplication,
 // whose fallback registers a legacy layout.
 var storageWarnings = builder.Services.AddCleanarrStorage(builder.Configuration);

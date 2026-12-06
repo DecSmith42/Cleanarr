@@ -15,6 +15,9 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Cleanarr.Application.Tests" />
+    <!-- The browser and host tests start a scheduled cycle on demand, the only way an execute run starts. -->
+    <InternalsVisibleTo Include="Cleanarr.E2E.Tests" />
+    <InternalsVisibleTo Include="Cleanarr.E2EHost.Tests" />
   </ItemGroup>
 
 </Project>
