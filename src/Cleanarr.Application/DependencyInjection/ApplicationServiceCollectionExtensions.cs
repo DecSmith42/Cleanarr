@@ -36,6 +36,8 @@ public static class ApplicationServiceCollectionExtensions
         // The host's AddSeerrClient wins when it is called first.
         services.TryAddSingleton<ISeerrClient, UnconfiguredSeerrClient>();
         services.AddScoped<ISeerrRequestHistoryProvider, SeerrRequestHistoryProvider>();
+        // Read only while a library's requester rule is on (design 09).
+        services.AddScoped<IRequesterAccountSource, RequesterAccountSource>();
         // A singleton, so the latest completed run's requester names are shared by every circuit until a restart.
         services.TryAddSingleton<ISeerrRequesterDirectory, SeerrRequesterDirectory>();
         services.AddScoped<ISonarrInventoryProvider, SonarrInventoryProvider>();
@@ -107,7 +109,9 @@ public static class ApplicationServiceCollectionExtensions
             sp.GetRequiredService<ITmdbMovieMetadataProvider>(),
             sp.GetRequiredService<ISeerrRequestHistoryProvider>(),
             options.DebugItemLimit,
-            sp.GetRequiredService<IRankingProgressReporter>()));
+            sp.GetRequiredService<IRankingProgressReporter>(),
+            sp.GetRequiredService<IRequesterAccountSource>(),
+            sp.GetRequiredService<ILogger<RankingInputGatherer>>()));
 
         // Safe default until the host supplies a real storage measurement source.
         services.TryAddSingleton<IStorageMeasurementProvider, NullStorageMeasurementProvider>();
@@ -166,5 +170,6 @@ public static class ApplicationServiceCollectionExtensions
             ServiceDescriptor.Singleton<IScoringRule, DistinctViewersScoringRule>(),
             ServiceDescriptor.Singleton<IScoringRule, TimeSinceAddedScoringRule>(),
             ServiceDescriptor.Singleton<IScoringRule, StorageImpactScoringRule>(),
+            ServiceDescriptor.Singleton<IScoringRule, RequesterUnwatchedScoringRule>(),
         ]);
 }

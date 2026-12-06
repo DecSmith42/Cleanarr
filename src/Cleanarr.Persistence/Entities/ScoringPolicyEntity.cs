@@ -27,6 +27,10 @@ public sealed class ScoringPolicyEntity
     public long RecentlyRequestedGracePeriodTicks { get; set; } = TimeSpan.FromDays(90)
         .Ticks;
 
+    /// <summary>The requester rule's minimum request age (design 09). Rows stored before it existed read 30 days.</summary>
+    public long RequesterWatchMinimumRequestAgeTicks { get; set; } = TimeSpan.FromDays(30)
+        .Ticks;
+
     public DateTimeOffset CreatedUtc { get; set; }
 
     public List<ScoringRuleWeightEntity> RuleWeights { get; set; } = [];

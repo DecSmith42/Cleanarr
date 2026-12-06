@@ -16,6 +16,12 @@ public sealed record TvPolicySettings
     /// <summary>How long after the latest counted Seerr request a series stays protected. 90 days by default.</summary>
     public TimeSpan RecentlyRequestedGracePeriod { get; init; } = TimeSpan.FromDays(90);
 
+    /// <summary>
+    ///     How old a requester's latest counted Seerr request must be before the requester rule counts it. From 0 to 3650
+    ///     days; 30 days by default, and for every version stored before the field existed.
+    /// </summary>
+    public TimeSpan RequesterWatchMinimumRequestAge { get; init; } = RequesterWatchLimits.DefaultMinimumRequestAge;
+
     public TimeSpan LatestAiringGracePeriod { get; init; } = TimeSpan.FromDays(30);
 
     public TimeSpan RecentlyAddedGracePeriod { get; init; } = TimeSpan.FromDays(30);
@@ -42,15 +48,26 @@ public sealed record TvPolicySettings
 
     public long StorageImpactNormalizationCapBytes { get; init; } = 50_000_000_000;
 
-    public IReadOnlyList<TvRuleSetting> RuleSettings { get; init; } =
-    [
-        new(SeriesRuleIds.AudienceRating, "Audience rating"),
-        new(SeriesRuleIds.EpisodePlays, "Episode plays"),
-        new(SeriesRuleIds.DistinctViewers, "Distinct viewers"),
-        new(SeriesRuleIds.WatchRecency, "Watch recency"),
-        new(SeriesRuleIds.TimeSinceAdded, "Time since latest addition"),
-        new(SeriesRuleIds.StorageImpact, "Whole-series storage impact"),
-    ];
+    /// <summary>
+    ///     Every series rule, in <see cref="SeriesRuleIds.All" /> order: enabled with weight 1, except the requester rule,
+    ///     which a new policy creates disabled (design 09 D5).
+    /// </summary>
+    public IReadOnlyList<TvRuleSetting> RuleSettings { get; init; } = SeriesRuleIds
+        .All
+        .Select(id => new TvRuleSetting(id, DefaultDisplayNames[id], 1, !SeriesRuleIds.DisabledByDefault.Contains(id)))
+        .ToArray();
+
+    /// <summary>The default display name of each series rule, in <see cref="SeriesRuleIds.All" /> order.</summary>
+    public static IReadOnlyDictionary<string, string> DefaultDisplayNames { get; } = new Dictionary<string, string>
+    {
+        [SeriesRuleIds.AudienceRating] = "Audience rating",
+        [SeriesRuleIds.EpisodePlays] = "Episode plays",
+        [SeriesRuleIds.DistinctViewers] = "Distinct viewers",
+        [SeriesRuleIds.WatchRecency] = "Watch recency",
+        [SeriesRuleIds.TimeSinceAdded] = "Time since latest addition",
+        [SeriesRuleIds.StorageImpact] = "Whole-series storage impact",
+        [SeriesRuleIds.RequesterUnwatched] = "Requester has not watched",
+    };
 
     /// <summary>Season-candidate settings; off by default.</summary>
     public TvSeasonPolicySettings Season { get; init; } = new();

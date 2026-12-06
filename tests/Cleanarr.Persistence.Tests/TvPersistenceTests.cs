@@ -43,6 +43,7 @@ public sealed class TvPersistenceTests : IDisposable
             ProtectContinuingSeries = false,
             ProtectRecentlyRequestedSeries = true,
             RecentlyRequestedGracePeriod = TimeSpan.FromTicks(888),
+            RequesterWatchMinimumRequestAge = TimeSpan.FromTicks(999),
             LatestAiringGracePeriod = TimeSpan.FromTicks(111),
             RecentlyAddedGracePeriod = TimeSpan.FromTicks(222),
             WatchLookbackWindow = TimeSpan.FromTicks(333),
@@ -86,7 +87,8 @@ public sealed class TvPersistenceTests : IDisposable
 
         Assert.True(old.ProtectContinuingSeries);
         Assert.Equal(20, old.EpisodePlaysNormalizationCap);
-        Assert.All(old.RuleWeights, r => Assert.True(r.IsEnabled));
+        Assert.All(old.RuleWeights, r => Assert.Equal(r.RuleId != SeriesRuleIds.RequesterUnwatched, r.IsEnabled));
+        Assert.Equal(TimeSpan.FromDays(30).Ticks, old.RequesterWatchMinimumRequestAgeTicks);
     }
 
     [Fact]

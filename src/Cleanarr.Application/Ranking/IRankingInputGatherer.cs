@@ -9,8 +9,17 @@ namespace Cleanarr.Application.Ranking;
 /// </summary>
 public interface IRankingInputGatherer
 {
+    /// <summary>Gathers every movie's scoring input.</summary>
+    /// <param name="policy">The run's policy.</param>
+    /// <param name="asOfUtc">The run's pinned instant.</param>
+    /// <param name="requesterWatchEnabled">
+    ///     Whether the policy enables the requester rule (design 09). Only then are the Seerr and Tautulli user lists read
+    ///     and <see cref="MovieScoringInput.RequesterWatch" /> built; otherwise every summary is null.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the gather.</param>
     Task<RankingInputGatheringResult> GatherAsync(
         ScoringPolicyContext policy,
         DateTimeOffset asOfUtc,
+        bool requesterWatchEnabled = false,
         CancellationToken cancellationToken = default);
 }

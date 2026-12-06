@@ -74,7 +74,10 @@ public sealed class RankingWorkflow(
         try
         {
             var gathered = await inputGatherer
-                .GatherAsync(policy, asOfUtc, cancellationToken)
+                .GatherAsync(policy,
+                    asOfUtc,
+                    enabledRuleWeights.Any(weight => weight.RuleId == ScoringRuleIds.RequesterUnwatched),
+                    cancellationToken)
                 .ConfigureAwait(false);
 
             if (!gathered.InventoryAvailable)

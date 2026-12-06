@@ -152,7 +152,7 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
     [Theory]
     [InlineData(Viewport.Desktop)]
     [InlineData(Viewport.Mobile)]
-    public Task TvSettings_HasSixRulesAndExplicitImportListLimitation(Viewport viewport) =>
+    public Task TvSettings_HasSevenRulesAndExplicitImportListLimitation(Viewport viewport) =>
         RunAsync(viewport,
             AppRoutes.TvRankingSettings,
             async session =>
@@ -160,11 +160,16 @@ public sealed class TvPopulatedScenarioTests(PopulatedScenarioFixture fixture)
                 var page = session.Page;
                 var table = page.GetByTestId("tv-scoring-rules-table");
 
+                // Six whole-series rules plus the requester rule (design 09), which is off by default.
                 await Expect(Ui.CellsFor(table, "Rule"))
-                    .ToHaveCountAsync(6);
+                    .ToHaveCountAsync(7);
 
                 await Expect(table)
                     .ToContainTextAsync("Episode plays");
+
+                await Expect(page.GetByLabel("Enable Requester has not watched"))
+                    .Not
+                    .ToBeCheckedAsync();
 
                 await Expect(table)
                     .Not

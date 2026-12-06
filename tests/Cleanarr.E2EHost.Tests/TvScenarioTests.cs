@@ -1,5 +1,6 @@
 using Cleanarr.Application.Settings;
 using Cleanarr.Application.Television;
+using Cleanarr.Domain.Television;
 using Cleanarr.E2EHost.Fakes;
 using Cleanarr.E2EHost.Scenarios;
 using Cleanarr.Sonarr;
@@ -161,7 +162,11 @@ public sealed class TvScenarioTests
         Assert.Equal(1, policy.PolicyVersion);
         Assert.True(policy.ProtectContinuingSeries);
         Assert.Equal(TimeSpan.FromDays(30), policy.LatestAiringGracePeriod);
-        Assert.Equal(6, policy.RuleSettings.Count);
+        Assert.Equal(7, policy.RuleSettings.Count);
+
+        Assert.False(Assert.Single(policy.RuleSettings, r => r.RuleId == SeriesRuleIds.RequesterUnwatched)
+            .IsEnabled);
+
         Assert.NotNull(overview.LatestRun);
         Assert.Equal(RankingRunStatus.Completed, overview.LatestRun.Status);
         Assert.Empty(overview.Snapshots);

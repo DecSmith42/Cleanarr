@@ -52,6 +52,8 @@ preview-only storage recommendations. Movies and TV have independent policies, p
   season with an unaired episode still protected.
 - Optionally protect movies and whole series requested in Seerr within a configurable window, and see the latest
   request date, requester and request count in the ranking details.
+- Optionally add cleanup pressure to movies and whole series that the people who requested them in Seerr have not
+  played, matched to Tautulli through their Plex accounts.
 - Preview TV storage recommendations against a separately configured storage volume.
 - Optionally spread the libraries over several storage volumes: each movie and series is assigned to a volume at
   ranking time, each volume gets its own preview, and the storage page shows every volume with both libraries' previews.
@@ -88,7 +90,8 @@ a phone a **Settings section** select replaces the tab bar.
 ## Ranking behavior
 
 - A higher score means a stronger cleanup candidate.
-- All built-in rules are enabled with weight `1` by default. Saving settings creates a new immutable policy version.
+- All built-in rules are enabled with weight `1` by default, except the requester rule below, which is off. Saving
+  settings creates a new immutable policy version.
 - Distinct-viewer breadth and repeat plays are separate factors.
 - Missing or stale required watch, identity, credit, release, or storage data never grants cleanup permission.
 - Tautulli movie history that cannot be matched to a stable identity is not treated as zero plays. Every library movie
@@ -113,6 +116,33 @@ a phone a **Settings section** select replaces the tab bar.
   "Seerr user #id" when that name is blank or an email address. Names are kept in memory only, never stored, so after a
   restart the details show the date and count and say the requester is shown after the next ranking run. If the run
   could not read Seerr, the details say request history was unavailable.
+- The **Requester has not watched** rule is off by default; turn it on, and set its weight, in the ranking settings'
+  rule list. It adds cleanup pressure when the people who requested a movie in Seerr have not played it. Its value is
+  the share of the movie's requesters who have not watched it, from 0 to 1, so it only ever adds pressure: a movie
+  nobody requested scores 0, the same as one every requester watched. Requesters are the distinct Seerr users behind
+  the movie's counted requests (every request except a declined one, of any age). Each requester is matched to a
+  Tautulli user through the Plex account linked in Seerr, never by name or email, and counts as **not watched** only
+  when all of these hold:
+  - they have no play of the movie in the watch lookback window (any play in the window counts as watched, even one
+    before the request);
+  - their earliest request is inside the lookback window;
+  - their latest request is older than the **Minimum request age** (0 to 3650 days, 30 by default; a setting next to
+    the rule, saved with the policy version).
+
+  A requester who cannot be matched (no Plex account linked in Seerr, a Plex account shared by two Seerr users, not in
+  Tautulli, or a Tautulli user whose history is not kept), whose request predates the window, or whose request is too
+  recent counts as having watched, so it lowers the value and never raises it. The score breakdown explains the value
+  with one of a fixed set of sentences that name nobody and contain no counts or dates. If Seerr request history or the
+  movie's watch data is unavailable, the movie has insufficient data and is not ranked. If either user list cannot be
+  read, every movie with a request has insufficient data, while a movie with no request still scores 0; the run
+  records the failure, and the ranking page lists the movies it affected. A requested movie with a play in the window
+  that Tautulli recorded with no user, or under its built-in Local user (unauthenticated sessions), has insufficient
+  data too, because that play could be a requester's; the run records it under the Tautulli user list. While the rule is on, a Seerr that is not
+  configured leaves every movie with insufficient data, and the settings page warns. Each user list is read once
+  per run, only while the rule is on, and kept in memory for that run only. The rule's value is stored with the
+  ranking like every other rule, so with one requester it shows whether that Seerr user played the movie; nothing else
+  about requesters or their plays is stored, logged, or shown. The deletion audit trail leaves the rule out entirely:
+  the audited score and breakdown are the ranked ones without the requester rule's contribution.
 - Ranking and storage selection are separate: ranking orders eligible movies, then selection stops after the configured
   free-space buffer would be reached.
 - Scheduled and manual runs are serialized. A scheduled run is skipped rather than queued when another run is active.
@@ -121,7 +151,8 @@ a phone a **Settings section** select replaces the tab bar.
   and protection rules against live Radarr/Sonarr data. A protected or ineligible item, or one whose protection cannot be
   verified (for example stale ranking data or an unavailable import list), is refused and nothing is deleted.
 - Every deletion attempt is audited in SQLite: the Radarr/Sonarr ID and stable TMDb/TVDb IDs, title, single-row or bulk
-  action, UTC time, the latest ranking's run, policy version, score, and weighted contributions, the policy version used
+  action, UTC time, the latest ranking's run, policy version, score, and weighted contributions (both leave out the
+  requester rule, so the audited score is the sum of the audited contributions), the policy version used
   for revalidation, and the outcome (deleted, refused with its reasons, identity changed, or failed with a coarse error
   category). Raw error text, URLs, and keys are never stored. The audit entry is saved before the delete request is
   sent; if it cannot be saved, the deletion is blocked. If the result of a sent request cannot be recorded, the entry
@@ -239,6 +270,16 @@ once toward reclaimable bytes. Continuing shows are protected by default; TV set
 grace period uses the latest aired episode, and the added grace period uses the later of the series-added date and latest
 episode-file addition. Unknown identities, lifecycle status, required timestamps, or incomplete watch/source data are
 explicit findings, never favorable cleanup signals.
+
+TV has its own **Requester has not watched** rule and minimum request age, off by default and configured on the TV
+settings tab independently of movies. It works as the movie rule does, for the whole series: a request for any season
+counts for the series, and any play of any episode in the lookback window counts as watched. A series has insufficient
+data for the rule when a Seerr request of any age (not only one inside the request window, which request protection
+uses) has TVDb and TMDb TV identities that point at different series, one of them this one, or could belong to it but
+cannot be verified against it (the series has no TMDb TV ID and the request has no TVDb ID), or when a requested
+series has an episode play by Tautulli's Local user. When a user list fails, the TV ranking page lists the requested
+series the rule could not score whose Seerr and watch data were read.
+Season candidates have no requester rule.
 
 #### Season ranking and the season preview
 
@@ -413,14 +454,15 @@ a list very recently may not be protected yet. Check by hand that every enabled 
 | Service | Implemented use |
 |---|---|
 | Radarr | Authenticated status, inventory, import-list membership, metadata, whether a recycle bin is set (read only), and explicit movie deletion |
-| Tautulli | Authenticated status, paginated movie/episode history, viewer aggregates, movie/show GUIDs, show season/episode listings for season ranking, and a recheck of current activity and episode history before a season deletion |
+| Tautulli | Authenticated status, paginated movie/episode history, viewer aggregates, movie/show GUIDs, show season/episode listings for season ranking, a recheck of current activity and episode history before a season deletion, and the user list (Plex account and whether history is kept) for the requester rule |
 | TMDb | Movie and TV details, credits, creators, production companies, and stable IDs |
 | Plex | Public server-identity probe |
 | Sonarr | Authenticated status, series/episode/file inventory, whole-series and season ranking, media-management settings and the download queue for season deletion (read only), and explicit series and season deletion |
-| Seerr | Optional. Authenticated status and paginated request history (read only), used by request protection |
+| Seerr | Optional. Authenticated status, paginated request history and the user list's Plex account links (read only), used by request protection and the requester rule |
 
 The `/status` page currently checks Radarr, Sonarr, Plex, and Tautulli. It also checks Seerr, which reads "Not
-configured" when the `Seerr` section is unset, and "Unavailable" when the API key cannot view every request. TMDb is used by the ranking workflow but does not
+configured" when the `Seerr` section is unset, and "Unavailable" when the API key cannot view every request. While
+either library's requester rule is on, the Seerr card also says whether the key can read users' Plex accounts. TMDb is used by the ranking workflow but does not
 have a status card. Plex identity confirms reachability, not credential validity.
 
 Integration clients use typed options and typed `HttpClient` registrations. Each implemented client validates its base
@@ -558,7 +600,7 @@ The application reads these configuration sections:
 | `Seerr:BaseUrl`, `Seerr:ApiKey` | Optional Seerr address and API key; leave both empty to leave Seerr unconfigured |
 | `Seerr:PageSize` | Items per page for both the request history and the user list (1-500, default 100) |
 | `Seerr:MaxRequests` | Safety cap on the request history only (1-1,000,000, default 50,000) |
-| `Seerr:MaxUsers` | Safety cap on the Seerr user list (1-1,000,000, default 10,000), for the planned requester watch signal; more users fails the read |
+| `Seerr:MaxUsers` | Safety cap on the Seerr user list (1-1,000,000, default 10,000), read by the requester rule; more users fails the read |
 | `Seerr:MaxRateLimitRetries`, `Seerr:Timeout` | Retries after HTTP 429 (0-5, default 2) and the request timeout (default 30 seconds) |
 | `Ranking:ScheduleInterval` | Scheduled recalculation interval; defaults to six hours |
 | `Ranking:RunOnStartup` | Whether to run ranking when the application starts; defaults to `false` |
@@ -579,6 +621,15 @@ The application reads these configuration sections:
 Seerr is optional. Once either `Seerr:BaseUrl` or `Seerr:ApiKey` is set, both are required and startup fails until
 they are valid. The key needs the Admin, Manage Requests, or View Requests permission, or the status card reports that
 request history would be incomplete. Keep the key in user secrets or the `Seerr__ApiKey` environment variable.
+
+The requester rule (movies or TV) also needs the Seerr key to have the Admin or Manage Users permission, because
+without either Seerr leaves out every user's Plex account link; the run then records "Seerr API key cannot read users'
+Plex accounts" and every requested item has insufficient data. It also needs a Tautulli API key that can read the user
+list (`get_users`), which Tautulli allows only for its admin key. The `/status` Seerr card shows whether the key can
+read users' Plex accounts while either rule is on. Tautulli's per-user "keep history" setting is honoured: a requester
+whose history Tautulli does not keep counts as unmatched. A library-level "keep history" setting cannot be seen per
+user, so if a Plex library's history is off in Tautulli, its requesters look as if they never played anything, which
+adds pressure; the other watch rules have the same gap.
 
 To protect requested media without connecting Seerr, turn on "Tag Requests" in Seerr's Radarr and Sonarr settings. Seerr
 then tags each requested item with its requester, and a Radarr-tag or Sonarr-tag protection rule for that tag protects
@@ -1021,7 +1072,7 @@ Cleanarr is not ready to manage a production library automatically. Movie and wh
 recommendations, explicitly confirmed deletion through Radarr or Sonarr, an audit trail of deletion attempts, and
 automated cleanup (a dry run, or deletion behind a per-library policy and a configuration master switch) are implemented. Seasons can be ranked, previewed, protected, and deleted, singly
 or through a rank of the season preview. Per-episode ranking, per-episode deletion, Sonarr import-list protection, automated cleanup of seasons or across several volumes,
-a Seerr requester watch signal, and clearing Seerr records after a deletion remain unimplemented. Access control is a single admin login by design; additional users,
+and clearing Seerr records after a deletion remain unimplemented. Access control is a single admin login by design; additional users,
 roles, or viewer accounts are not planned.
 
 See [`ROADMAP.md`](ROADMAP.md) for planned work and what is deliberately out of scope.

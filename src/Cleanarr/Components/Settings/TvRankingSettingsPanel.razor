@@ -1,5 +1,6 @@
 @using System.Globalization
 @using Cleanarr.Application.Television
+@using Cleanarr.Domain.Television
 @implements IDisposable
 @inject ITvRankingSettingsService SettingsService
 @inject ISnackbar Snackbar
@@ -140,6 +141,31 @@
                         </MudTd>
                     </RowTemplate>
                 </MudTable>
+
+                <MudText Typo="Typo.subtitle1" Class="mt-4">Requester has not watched</MudText>
+                <MudText Typo="Typo.body2" Color="Color.Secondary">
+                    Off by default. Adds cleanup pressure when the people who requested a series in Seerr have not
+                    played any of its episodes in the watch lookback window, matched through their Plex accounts in
+                    Tautulli. A requester who cannot be matched, whose request predates the lookback window, or whose
+                    latest request is newer than the minimum request age counts as having watched. It needs a Seerr API
+                    key with the Admin or Manage Users permission and a Tautulli admin API key; if either user list
+                    cannot be read, every requested series has insufficient data. Season candidates have no requester
+                    rule.
+                </MudText>
+                @if (!_seerrConfigured && RequesterRuleEnabled)
+                {
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-2"
+                              data-testid="tv-requester-watch-seerr-warning">
+                        Seerr is not configured, so every series will have insufficient data while this rule is on.
+                    </MudAlert>
+                }
+                <MudGrid Class="mt-2">
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="double" Label="Minimum request age (days)"
+                                         @bind-Value="_model.RequesterWatchMinimumRequestAgeDays" Min="0" Max="3650"
+                                         Step="1" Required="true" data-testid="tv-requester-watch-minimum-age"/>
+                    </MudItem>
+                </MudGrid>
 
                 <MudText Typo="Typo.h6" Class="mt-6 mb-2">TV normalization</MudText>
                 <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
@@ -411,6 +437,7 @@
             ProtectContinuingSeries = policy.ProtectContinuingSeries,
             ProtectRecentlyRequestedSeries = policy.ProtectRecentlyRequestedSeries,
             RecentlyRequestedWindowDays = policy.RecentlyRequestedGracePeriod.TotalDays,
+            RequesterWatchMinimumRequestAgeDays = policy.RequesterWatchMinimumRequestAge.TotalDays,
             LatestAiringGraceDays = policy.LatestAiringGracePeriod.TotalDays,
             RecentlyAddedGraceDays = policy.RecentlyAddedGracePeriod.TotalDays,
             WatchLookbackDays = policy.WatchLookbackWindow.TotalDays,
@@ -480,6 +507,7 @@
                 ProtectContinuingSeries = _model.ProtectContinuingSeries,
                 ProtectRecentlyRequestedSeries = _model.ProtectRecentlyRequestedSeries,
                 RecentlyRequestedGracePeriod = TimeSpan.FromDays(_model.RecentlyRequestedWindowDays),
+                RequesterWatchMinimumRequestAge = TimeSpan.FromDays(_model.RequesterWatchMinimumRequestAgeDays),
                 LatestAiringGracePeriod = TimeSpan.FromDays(_model.LatestAiringGraceDays),
                 RecentlyAddedGracePeriod = TimeSpan.FromDays(_model.RecentlyAddedGraceDays),
                 WatchLookbackWindow = TimeSpan.FromDays(_model.WatchLookbackDays),
@@ -638,6 +666,9 @@
             ? "Sonarr tag"
             : kind.ToString();
 
+    private bool RequesterRuleEnabled =>
+        _model.Rules.Any(rule => rule.RuleId == SeriesRuleIds.RequesterUnwatched && rule.IsEnabled);
+
     private sealed class PolicyModel
     {
         public bool ProtectContinuingSeries { get; set; }
@@ -645,6 +676,8 @@
         public bool ProtectRecentlyRequestedSeries { get; set; }
 
         public double RecentlyRequestedWindowDays { get; set; }
+
+        public double RequesterWatchMinimumRequestAgeDays { get; set; }
 
         public double LatestAiringGraceDays { get; set; }
 

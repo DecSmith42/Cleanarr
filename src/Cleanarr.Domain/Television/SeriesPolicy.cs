@@ -9,10 +9,22 @@ public static class SeriesRuleIds
     public const string TimeSinceAdded = "tv-time-since-added";
     public const string StorageImpact = "tv-storage-impact";
 
+    /// <summary>
+    ///     The requester watch signal (design 09). Appended last; off by default in a new policy and when appended to a
+    ///     stored one at load (README X7). No code depends on its position (X8).
+    /// </summary>
+    public const string RequesterUnwatched = "tv-requester-unwatched";
+
     public static IReadOnlyList<string> All { get; } =
     [
-        AudienceRating, EpisodePlays, DistinctViewers, WatchRecency, TimeSinceAdded, StorageImpact,
+        AudienceRating, EpisodePlays, DistinctViewers, WatchRecency, TimeSinceAdded, StorageImpact, RequesterUnwatched,
     ];
+
+    /// <summary>The rules a new policy creates disabled. Every other rule starts enabled.</summary>
+    public static IReadOnlySet<string> DisabledByDefault { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        RequesterUnwatched,
+    };
 }
 
 public sealed record SeriesRuleSetting(string RuleId, double Weight = 1, bool IsEnabled = true);
@@ -31,6 +43,12 @@ public record SeriesPolicy
 
     /// <summary>How long after the latest counted Seerr request a series stays protected. 90 days by default.</summary>
     public TimeSpan RecentlyRequestedGracePeriod { get; init; } = TimeSpan.FromDays(90);
+
+    /// <summary>
+    ///     How old a requester's latest counted Seerr request must be before an unplayed request adds pressure through the
+    ///     requester rule. From 0 to 3650 days; 30 days by default.
+    /// </summary>
+    public TimeSpan RequesterWatchMinimumRequestAge { get; init; } = RequesterWatchLimits.DefaultMinimumRequestAge;
 
     public TimeSpan LatestAiringGracePeriod { get; init; } = TimeSpan.FromDays(30);
 
@@ -60,7 +78,7 @@ public record SeriesPolicy
 
     public IReadOnlyList<SeriesRuleSetting> RuleSettings { get; init; } = SeriesRuleIds
         .All
-        .Select(id => new SeriesRuleSetting(id))
+        .Select(id => new SeriesRuleSetting(id, IsEnabled: !SeriesRuleIds.DisabledByDefault.Contains(id)))
         .ToArray();
 
     /// <summary>Season-candidate settings, validated with the series policy but against their own rule list.</summary>
@@ -75,6 +93,7 @@ public record SeriesPolicy
             LatestAiringGracePeriod < TimeSpan.Zero ||
             RecentlyAddedGracePeriod < TimeSpan.Zero ||
             RecentlyRequestedGracePeriod <= TimeSpan.Zero ||
+            !RequesterWatchLimits.IsValid(RequesterWatchMinimumRequestAge) ||
             WatchLookbackWindow <= TimeSpan.Zero ||
             DataFreshnessThreshold <= TimeSpan.Zero ||
             StorageMeasurementFreshnessThreshold <= TimeSpan.Zero ||

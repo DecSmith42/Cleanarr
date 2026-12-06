@@ -5,7 +5,7 @@ namespace Cleanarr.Application.Watch;
 ///     per-movie <see cref="MovieWatchAggregate" /> values keyed by stable TMDb ID. History records carry
 ///     only a Plex rating key, so each distinct rating key is correlated to a stable identity through
 ///     <see cref="IMovieIdentityCorrelator" /> (which is called at most once per distinct key). Aggregation
-///     records total plays, distinct anonymous viewers (by numeric Plex user ID, never a username), and
+///     records total plays, distinct viewers (by numeric Plex user ID, never a username), and
 ///     the most recent watch instant. Records without a rating key, or whose rating key cannot be
 ///     correlated, are never guessed at or dropped: they are reported as
 ///     <see cref="MovieWatchAggregation.UnresolvedHistory" /> so the movies they could belong to are treated
@@ -30,6 +30,21 @@ public sealed record MovieWatchAggregation
 
     /// <summary>Distinct descriptions of the uncorrelated history; empty when every record was correlated.</summary>
     public required IReadOnlyList<UnresolvedMovieWatchHistory> UnresolvedHistory { get; init; }
+
+    /// <summary>
+    ///     The Plex accounts with at least one play of each correlated movie inside <c>[asOf - lookback, asOf]</c>, keyed
+    ///     by TMDb ID; a movie absent here had no plays. Account 0 is never listed. User activity data for the requester watch signal (design 09 §4.5): it stays in
+    ///     memory for one ranking run and is never logged or persisted.
+    /// </summary>
+    public IReadOnlyDictionary<int, IReadOnlySet<long>> ViewerAccounts { get; init; } =
+        new Dictionary<int, IReadOnlySet<long>>();
+
+    /// <summary>
+    ///     The TMDb IDs of movies with a play in the window that carries no Plex account: no <c>user_id</c>, or Tautulli's
+    ///     built-in Local user (0). Whether a requester played such a movie cannot be known, so a requested movie's
+    ///     requester summary is unavailable.
+    /// </summary>
+    public IReadOnlySet<int> UnattributedPlayTmdbIds { get; init; } = new HashSet<int>();
 }
 
 /// <summary>Default <see cref="ITautulliWatchAggregator" /> backed by Tautulli history and the identity correlator.</summary>
@@ -89,7 +104,7 @@ public sealed partial class TautulliWatchAggregator(ITautulliClient client, IMov
 
             if (!accumulators.TryGetValue(tmdbId, out var accumulator))
             {
-                accumulator = new();
+                accumulator = new(windowStartUtc, asOfUtc);
                 accumulators[tmdbId] = accumulator;
             }
 
@@ -100,6 +115,11 @@ public sealed partial class TautulliWatchAggregator(ITautulliClient client, IMov
         {
             Aggregates = accumulators.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.Build(windowStartUtc, asOfUtc)),
             UnresolvedHistory = [.. unresolved.Distinct()],
+            ViewerAccounts = accumulators.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.ViewerAccounts),
+            UnattributedPlayTmdbIds = accumulators
+                .Where(kvp => kvp.Value.HasUnattributedPlay)
+                .Select(kvp => kvp.Key)
+                .ToHashSet(),
         };
     }
 
@@ -162,11 +182,22 @@ public sealed partial class TautulliWatchAggregator(ITautulliClient client, IMov
     [GeneratedRegex("^tt[0-9]+$", RegexOptions.IgnoreCase)]
     private static partial Regex ImdbIdPattern();
 
-    private sealed class WatchAccumulator
+    /// <summary>
+    ///     Accumulates one movie's plays. The play aggregate keeps its day-granular history bounds. The viewing accounts
+    ///     for the requester watch signal count only plays inside <c>[windowStart, asOf]</c>, as TV does; a play there by
+    ///     no user or by Tautulli's built-in Local user (<c>user_id</c> 0, unauthenticated sessions, never a Seerr
+    ///     requester's account) is unattributed, because it could be anyone's.
+    /// </summary>
+    private sealed class WatchAccumulator(DateTimeOffset windowStartUtc, DateTimeOffset asOfUtc)
     {
         private readonly HashSet<int> _distinctViewers = [];
+        private readonly HashSet<long> _viewerAccounts = [];
         private DateTimeOffset? _lastWatchedUtc;
         private int _totalPlays;
+
+        public bool HasUnattributedPlay { get; private set; }
+
+        public IReadOnlySet<long> ViewerAccounts => _viewerAccounts;
 
         public void Add(TautulliHistoryRecord record)
         {
@@ -176,6 +207,14 @@ public sealed partial class TautulliWatchAggregator(ITautulliClient client, IMov
                 _distinctViewers.Add(userId);
 
             var watchedUtc = DateTimeOffset.FromUnixTimeSeconds(record.Date);
+
+            if (watchedUtc >= windowStartUtc && watchedUtc <= asOfUtc)
+            {
+                if (record.UserId is > 0 and var account)
+                    _viewerAccounts.Add(account);
+                else
+                    HasUnattributedPlay = true;
+            }
 
             if (_lastWatchedUtc is null || watchedUtc > _lastWatchedUtc.Value)
                 _lastWatchedUtc = watchedUtc;

@@ -23,6 +23,7 @@ public sealed class TvRankingSettingsService(
             .Validate();
 
         RecentlyRequestedWindowLimits.Validate(policy.RecentlyRequestedGracePeriod, nameof(policy));
+        RequesterWatchAgeLimits.Validate(policy.RequesterWatchMinimumRequestAge, nameof(policy));
 
         return await policies
             .SaveNewVersionAsync(policy, cancellationToken)

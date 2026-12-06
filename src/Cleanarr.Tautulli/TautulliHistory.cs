@@ -31,8 +31,9 @@ public sealed class TautulliHistoryRecord
     public int PlayDuration { get; init; }
 
     /// <summary>
-    ///     The Plex user's numeric identifier. This is not personally identifying on its own and is
-    ///     used only to count distinct viewers; usernames and friendly names are intentionally not exposed.
+    ///     The Plex user's numeric identifier: the plex.tv account ID. It is user activity data, used to count distinct
+    ///     viewers and, in memory for one ranking run only, to match Seerr requesters to their plays (design 09). Never
+    ///     log, persist or display it. Usernames and friendly names are intentionally not exposed.
     /// </summary>
     [JsonPropertyName("user_id")]
     [JsonConverter(typeof(TautulliNullableIntConverter))]

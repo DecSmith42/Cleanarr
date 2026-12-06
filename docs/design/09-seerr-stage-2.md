@@ -1,7 +1,7 @@
 # Design: Seerr stage 2, the requester watch signal and clearing Seerr records
 
-Status: accepted on 2026-12-06, with every open decision taking its recommendation; being implemented (PR 1 in
-progress). This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 3's two remaining parts. The
+Status: accepted on 2026-12-06, with every open decision taking its recommendation; being implemented (PR 1 merged,
+PR 2 in progress). This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 3's two remaining parts. The
 owner approved building both on 2026-12-05:
 
 - **A. Requester watch signal.** A scored rule, off by default, for movies and whole series. It adds cleanup pressure

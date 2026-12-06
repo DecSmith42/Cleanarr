@@ -156,7 +156,8 @@ public sealed class SeriesEvaluatorTests
                     1,
                     id is not (SeriesRuleIds.EpisodePlays
                         or SeriesRuleIds.DistinctViewers
-                        or SeriesRuleIds.WatchRecency)))
+                        or SeriesRuleIds.WatchRecency
+                        or SeriesRuleIds.RequesterUnwatched)))
                 .ToArray(),
         };
 
@@ -183,7 +184,7 @@ public sealed class SeriesEvaluatorTests
             MinimumVoteCountForRatingConfidence = 200,
             RuleSettings = SeriesRuleIds
                 .All
-                .Select(id => new SeriesRuleSetting(id, 2))
+                .Select(id => new SeriesRuleSetting(id, 2, id != SeriesRuleIds.RequesterUnwatched))
                 .ToArray(),
         };
 

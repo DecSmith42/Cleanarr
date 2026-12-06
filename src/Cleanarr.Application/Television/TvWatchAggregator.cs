@@ -17,6 +17,21 @@ public sealed record TvWatchResult(
     ///     they are never added to <see cref="Findings" />, so whole-series ranking is unchanged.
     /// </summary>
     public IReadOnlyDictionary<int, TvSeasonWatch> Seasons { get; init; } = new Dictionary<int, TvSeasonWatch>();
+
+    /// <summary>
+    ///     The Plex accounts with at least one episode play of each series in the window, keyed by Sonarr ID, for exactly
+    ///     the series in <see cref="Aggregates" />. User activity data for the requester watch signal (design 09 §4.5):
+    ///     it stays in memory for one ranking run and is never logged or persisted.
+    /// </summary>
+    public IReadOnlyDictionary<int, IReadOnlySet<long>> ViewerAccounts { get; init; } =
+        new Dictionary<int, IReadOnlySet<long>>();
+
+    /// <summary>
+    ///     The series in <see cref="ViewerAccounts" /> with an episode play in the window by Tautulli's built-in Local user
+    ///     (<c>user_id</c> 0, unauthenticated sessions), which could be anyone's, so a requested series' requester summary
+    ///     is unavailable. Account 0 is never listed in <see cref="ViewerAccounts" />.
+    /// </summary>
+    public IReadOnlySet<int> UnattributedPlaySonarrIds { get; init; } = new HashSet<int>();
 }
 
 public interface ITvWatchAggregator
@@ -227,6 +242,18 @@ public sealed class TvWatchAggregator(
             failures)
         {
             Seasons = seasons,
+            ViewerAccounts = rows
+                .Where(p => !findings.ContainsKey(p.Key))
+                .ToDictionary(p => p.Key,
+                    IReadOnlySet<long> (p) => p
+                        .Value
+                        .Where(r => r.UserId is > 0)
+                        .Select(r => (long)r.UserId!.Value)
+                        .ToHashSet()),
+            UnattributedPlaySonarrIds = rows
+                .Where(p => !findings.ContainsKey(p.Key) && p.Value.Any(r => r.UserId == 0))
+                .Select(p => p.Key)
+                .ToHashSet(),
         };
     }
 

@@ -7,6 +7,8 @@ using Cleanarr.E2EHost;
 using Cleanarr.E2EHost.Fakes;
 using Cleanarr.Radarr;
 using Cleanarr.Seerr;
+using Cleanarr.Seerr.Models;
+using Cleanarr.Tautulli;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
@@ -720,6 +722,196 @@ public sealed class IsolatedStateChangeTests(IsolatedHostFixture fixture) : E2ET
                 await Expect(warning)
                     .ToHaveCountAsync(0);
             });
+
+    /// <summary>
+    ///     Design 09 §10: the requester rule is in the rule list, off by default, beside a minimum request age of 30
+    ///     days. With Seerr unconfigured, turning it on warns before anything is saved.
+    /// </summary>
+    [Theory]
+    [InlineData(Viewport.Desktop)]
+    [InlineData(Viewport.Mobile)]
+    public Task RequesterRule_WithoutSeerr_WarnsThatEveryMovieWillHaveInsufficientData(Viewport viewport) =>
+        RunIsolatedAsync(E2EScenario.Empty,
+            viewport,
+            AppRoutes.RankingSettings,
+            async session =>
+            {
+                var page = session.Page;
+                var warning = page.GetByTestId("requester-watch-seerr-warning");
+                var rule = page.GetByLabel("Enable Requester has not watched");
+
+                await Expect(page.GetByLabel("Minimum request age (days)"))
+                    .ToHaveValueAsync("30");
+
+                await Expect(rule)
+                    .Not
+                    .ToBeCheckedAsync();
+
+                await Expect(warning)
+                    .ToHaveCountAsync(0);
+
+                await rule.CheckAsync();
+
+                await Expect(warning)
+                    .ToHaveTextAsync("Seerr is not configured, so every movie will have insufficient data while this " +
+                                     "rule is on.");
+
+                await rule.UncheckAsync();
+
+                await Expect(warning)
+                    .ToHaveCountAsync(0);
+            });
+
+    /// <summary>
+    ///     Design 09 §5 and §10, with synthetic users only: Silent Foundry has a requester who never played it and one
+    ///     whose request predates the lookback window, so the rule contributes half its weight with fixed texts that name
+    ///     nobody. <c>/status</c> then reports that the key can read users' Plex accounts.
+    /// </summary>
+    [Fact]
+    public Task RequesterRule_ScoresAnUnplayedRequest_WithAFixedExplanation() =>
+        RunIsolatedWithHostAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.Status,
+            async (session, host) =>
+            {
+                var page = session.Page;
+
+                // The rule is off, so the Seerr card shows no permission line.
+                await Expect(page.GetByTestId("service-status-seerr"))
+                    .ToContainTextAsync("API key can view all requests");
+
+                await Expect(page.GetByTestId("service-status-seerr-note"))
+                    .ToHaveCountAsync(0);
+
+                var seerr = Assert.IsType<FakeSeerrClient>(host.Services.GetRequiredService<ISeerrClient>());
+                var tautulli = Assert.IsType<FakeTautulliClient>(host.Services.GetRequiredService<ITautulliClient>());
+
+                // Requester B asked for Silent Foundry 60 days ago; the email-shaped requester's request is 400 days old.
+                seerr.AddRequest(new(90_001,
+                    SeerrMediaKind.Movie,
+                    100_002,
+                    null,
+                    SeerrRequestState.Approved,
+                    false,
+                    false,
+                    host.Services.GetRequiredService<Cleanarr.Domain.Time.IClock>().UtcNow.AddDays(-60),
+                    7_002,
+                    "Synthetic Requester B"));
+
+                seerr.SetUsers([
+                    new(7_002, SeerrUserKind.Plex, 990_002),
+                    new(7_003, SeerrUserKind.Plex, 990_003),
+                ]);
+
+                tautulli.Users = [new(990_002, true), new(990_003, true)];
+
+                await session.GotoAsync(AppRoutes.RankingSettings);
+                var originalVersion = await ReadPolicyVersionAsync(page);
+
+                await page
+                    .GetByLabel("Enable Requester has not watched")
+                    .CheckAsync();
+
+                await Ui
+                    .Button(page, "Save policy")
+                    .ClickAsync();
+
+                await Expect(PolicyVersionChip(page))
+                    .ToContainTextAsync($"Current version: v{originalVersion + 1}");
+
+                await Expect(page.GetByTestId("requester-watch-seerr-warning"))
+                    .ToHaveCountAsync(0);
+
+                await session.GotoAsync(AppRoutes.Status);
+
+                await Expect(page.GetByTestId("service-status-seerr-note"))
+                    .ToHaveTextAsync("Can read users' Plex accounts: yes");
+
+                await session.GotoAsync(AppRoutes.Ranking);
+                await RunMovieRankingFromThePageAsync(page, host, originalVersion + 1);
+
+                var details = await Ui.ExpandRankingRowAsync(page, 100_002);
+
+                var row = details
+                    .Locator("tr")
+                    .Filter(new()
+                    {
+                        HasText = "Requester has not watched",
+                    });
+
+                await Expect(row)
+                    .ToContainTextAsync("0.50");
+
+                await Expect(row)
+                    .ToContainTextAsync(RequesterWatchExplanation);
+
+                await Expect(details)
+                    .Not
+                    .ToContainTextAsync("990002");
+
+                await Expect(row)
+                    .Not
+                    .ToContainTextAsync("Synthetic Requester");
+            });
+
+    /// <summary>
+    ///     Design 09 §6.3: a Seerr key that cannot read users' Plex accounts is a <c>SeerrUsers</c> failure with fixed
+    ///     text, and the warning lists exactly the requested movies, whose requester summaries it left unavailable.
+    /// </summary>
+    [Fact]
+    public Task RequesterRule_SeerrUserListFailure_ListsTheRequestedMovies() =>
+        RunIsolatedWithHostAsync(E2EScenario.Populated,
+            Viewport.Desktop,
+            AppRoutes.RankingSettings,
+            async (session, host) =>
+            {
+                var page = session.Page;
+                var seerr = Assert.IsType<FakeSeerrClient>(host.Services.GetRequiredService<ISeerrClient>());
+                var tautulli = Assert.IsType<FakeTautulliClient>(host.Services.GetRequiredService<ITautulliClient>());
+
+                seerr.SetUsersException(new InvalidDataException(SeerrMessages.CannotReadUserPlexAccounts));
+                tautulli.Users = [new(990_002, true)];
+
+                var originalVersion = await ReadPolicyVersionAsync(page);
+
+                await page
+                    .GetByLabel("Enable Requester has not watched")
+                    .CheckAsync();
+
+                await Ui
+                    .Button(page, "Save policy")
+                    .ClickAsync();
+
+                await Expect(PolicyVersionChip(page))
+                    .ToContainTextAsync($"Current version: v{originalVersion + 1}");
+
+                await session.GotoAsync(AppRoutes.Ranking);
+                await RunMovieRankingFromThePageAsync(page, host, originalVersion + 1);
+
+                var warning = page
+                    .GetByTestId("ranking-run-warning")
+                    .Filter(new()
+                    {
+                        HasText = "SeerrUsers: Seerr API key cannot read users' Plex accounts; it needs the Admin or " +
+                                  "Manage Users permission.",
+                    });
+
+                await Expect(warning)
+                    .ToHaveCountAsync(1);
+
+                await warning
+                    .GetByText("SeerrUsers:")
+                    .ClickAsync();
+
+                // The Populated scenario requests Harbor Signal and Silent Foundry, and nothing else: exactly those two
+                // movies are listed, in label order.
+                await Expect(warning.Locator(".mud-expand-panel-content .mud-typography-body2"))
+                    .ToHaveTextAsync(["Harbor Signal (2021)", "Silent Foundry (2020)"]);
+            });
+
+    private const string RequesterWatchExplanation =
+        "Some requesters have not played this in the lookback window. A request predates the lookback window, so is " +
+        "treated as having watched for scoring.";
 
     /// <summary>
     ///     Drives a real ranking run end to end. Desktop only: the run is viewport-independent and takes

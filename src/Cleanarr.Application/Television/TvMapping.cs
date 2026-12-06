@@ -11,6 +11,7 @@ public static class TvMapping
             ProtectContinuingSeries = settings.ProtectContinuingSeries,
             ProtectRecentlyRequestedSeries = settings.ProtectRecentlyRequestedSeries,
             RecentlyRequestedGracePeriod = settings.RecentlyRequestedGracePeriod,
+            RequesterWatchMinimumRequestAge = settings.RequesterWatchMinimumRequestAge,
             LatestAiringGracePeriod = settings.LatestAiringGracePeriod,
             RecentlyAddedGracePeriod = settings.RecentlyAddedGracePeriod,
             WatchLookbackWindow = settings.WatchLookbackWindow,

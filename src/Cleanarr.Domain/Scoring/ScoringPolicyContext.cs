@@ -29,6 +29,22 @@ public sealed record ScoringPolicyContext
                     "Recently requested grace period must be positive.");
     } = TimeSpan.FromDays(90);
 
+    /// <summary>
+    ///     How old a requester's latest counted Seerr request must be before an unplayed request adds pressure through the
+    ///     requester rule (design 09). From 0 to 3650 days; 30 days by default.
+    /// </summary>
+    public TimeSpan RequesterWatchMinimumRequestAge
+    {
+        get;
+
+        init =>
+            field = value >= TimeSpan.Zero && value <= RequesterWatchLimits.MaximumRequestAge
+                ? value
+                : throw new ArgumentOutOfRangeException(nameof(RequesterWatchMinimumRequestAge),
+                    value,
+                    "Requester watch minimum request age must be from 0 to 3650 days.");
+    } = RequesterWatchLimits.DefaultMinimumRequestAge;
+
     public required int PolicyVersion
     {
         get;

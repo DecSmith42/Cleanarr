@@ -25,6 +25,7 @@ public sealed class ScoringPolicyRepositoryTests : IDisposable
                 ScoringRuleIds.AudienceRating,
                 ScoringRuleIds.CriticRating,
                 ScoringRuleIds.DistinctViewers,
+                ScoringRuleIds.RequesterUnwatched,
                 ScoringRuleIds.StorageImpact,
                 ScoringRuleIds.TimeSinceAdded,
                 ScoringRuleIds.TimeSinceLastWatched,
@@ -36,12 +37,15 @@ public sealed class ScoringPolicyRepositoryTests : IDisposable
                 .Order()
                 .ToArray());
 
+        // Every rule has weight 1; only the requester rule (design 09 D5) starts disabled.
         Assert.All(definition.RuleSettings,
             static setting =>
             {
-                Assert.True(setting.IsEnabled);
+                Assert.Equal(setting.RuleId != ScoringRuleIds.RequesterUnwatched, setting.IsEnabled);
                 Assert.Equal(1d, setting.Weight);
             });
+
+        Assert.Equal(TimeSpan.FromDays(30), definition.Policy.RequesterWatchMinimumRequestAge);
     }
 
     [Fact]
@@ -84,12 +88,27 @@ public sealed class ScoringPolicyRepositoryTests : IDisposable
         var freshRepository = CreateRepository();
         var definition = await freshRepository.GetCurrentDefinitionAsync();
 
-        Assert.Equal(2, definition.RuleSettings.Count);
+        // The stored rows come first; every known rule with no stored row is appended disabled.
+        Assert.Equal(ScoringRuleIds.All.Count, definition.RuleSettings.Count);
+
+        Assert.Equal(["audience-rating", "critic-rating"],
+            definition
+                .RuleSettings
+                .Take(2)
+                .Select(s => s.RuleId)
+                .Order());
         var critic = Assert.Single(definition.RuleSettings, s => s.RuleId == "critic-rating");
         Assert.Equal(1.5, critic.Weight);
         Assert.True(critic.IsEnabled);
         var audience = Assert.Single(definition.RuleSettings, s => s.RuleId == "audience-rating");
         Assert.False(audience.IsEnabled);
+
+        Assert.All(definition.RuleSettings.Skip(2),
+            static setting =>
+            {
+                Assert.False(setting.IsEnabled);
+                Assert.Equal(1d, setting.Weight);
+            });
     }
 
     [Fact]

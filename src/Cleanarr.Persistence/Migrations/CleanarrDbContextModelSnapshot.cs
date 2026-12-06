@@ -15,7 +15,7 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261205132943_AddSeasonCandidatesInActiveSeries";
+    public override string LastMigrationId => "20261206052821_AddRequesterWatchSignal";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -902,6 +902,9 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("RecentlyRequestedGracePeriodTicks")
                     .HasColumnType("INTEGER");
 
+                b.Property<long>("RequesterWatchMinimumRequestAgeTicks")
+                    .HasColumnType("INTEGER");
+
                 b.Property<long>("WatchLookbackWindowTicks")
                     .HasColumnType("INTEGER");
 
@@ -1239,6 +1242,9 @@ partial class CleanarrDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.Property<long>("RecentlyRequestedGracePeriodTicks")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("RequesterWatchMinimumRequestAgeTicks")
                     .HasColumnType("INTEGER");
 
                 b.Property<bool>("SeasonCandidatesInActiveSeries")

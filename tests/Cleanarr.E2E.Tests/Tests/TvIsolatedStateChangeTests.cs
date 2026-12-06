@@ -681,6 +681,58 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                     .ToHaveCountAsync(0);
             });
 
+    /// <summary>
+    ///     Design 09 §10: the TV requester rule is in the rule list, off by default, beside a minimum request age of 30
+    ///     days that saves as a new version. With Seerr unconfigured, turning the rule on warns before anything is saved.
+    /// </summary>
+    [Fact]
+    public Task TvRequesterRule_WithoutSeerr_WarnsAndSavesTheMinimumRequestAge() =>
+        RunTvIsolatedAsync(E2EScenario.Empty,
+            Viewport.Desktop,
+            AppRoutes.TvRankingSettings,
+            async (session, _) =>
+            {
+                var page = session.Page;
+                var warning = page.GetByTestId("tv-requester-watch-seerr-warning");
+                var rule = page.GetByLabel("Enable Requester has not watched");
+                var age = page.GetByLabel("Minimum request age (days)");
+
+                await Expect(age)
+                    .ToHaveValueAsync("30");
+
+                await Expect(rule)
+                    .Not
+                    .ToBeCheckedAsync();
+
+                await Expect(warning)
+                    .ToHaveCountAsync(0);
+
+                await rule.CheckAsync();
+
+                await Expect(warning)
+                    .ToHaveTextAsync("Seerr is not configured, so every series will have insufficient data while this " +
+                                     "rule is on.");
+
+                await rule.UncheckAsync();
+
+                await Expect(warning)
+                    .ToHaveCountAsync(0);
+
+                await Ui.FillFieldAsync(age, "45");
+
+                await Ui
+                    .Button(page, "Save TV policy")
+                    .ClickAsync();
+
+                await Expect(page.GetByTestId("tv-policy-version"))
+                    .ToContainTextAsync("v2");
+
+                await session.GotoAsync(AppRoutes.TvRankingSettings);
+
+                await Expect(page.GetByLabel("Minimum request age (days)"))
+                    .ToHaveValueAsync("45");
+            });
+
     /// <summary>Turns the TV request rule on from the settings page and returns the new TV policy version.</summary>
     private static async Task<int> EnableTvRequestRuleAsync(IPage page)
     {

@@ -288,6 +288,29 @@ public sealed class SeriesStorageImpactRule : SeriesScoringRule
     }
 }
 
+/// <summary>
+///     Adds cleanup pressure when the people who requested a series in Seerr have not played any of its episodes
+///     (design 09 §5). The value is the share of requesters in the <c>NotWatched</c> bucket of
+///     <see cref="SeriesScoringInput.RequesterWatch" />; a series nobody requested scores 0. A null or inconsistent
+///     summary throws <see cref="ScoringDataUnavailableException" />, which the evaluator records as the
+///     <c>scoring-tv-requester-unwatched</c> finding. The explanation is one of the fixed texts in
+///     <see cref="RequesterWatchText" />.
+/// </summary>
+public sealed class SeriesRequesterUnwatchedRule : SeriesScoringRule
+{
+    public override string RuleId => SeriesRuleIds.RequesterUnwatched;
+
+    public override string DisplayName => "Requester has not watched";
+
+    public override ScoreContribution Evaluate(SeriesScoringInput input, SeriesPolicy policy, DateTimeOffset now)
+    {
+        if (input.RequesterWatch is not { IsConsistent: true } summary)
+            throw new ScoringDataUnavailableException(RuleId, RequesterWatchText.Unavailable);
+
+        return Contribution(summary.NormalizedValue, RequesterWatchText.For(summary));
+    }
+}
+
 public sealed class SeriesEvaluator
 {
     private static readonly ISeriesScoringRule[] Rules =
@@ -298,6 +321,7 @@ public sealed class SeriesEvaluator
         new SeriesWatchRecencyRule(),
         new SeriesTimeSinceAddedRule(),
         new SeriesStorageImpactRule(),
+        new SeriesRequesterUnwatchedRule(),
     ];
 
     public SeriesEvaluation Evaluate(
@@ -334,7 +358,7 @@ public sealed class SeriesEvaluator
                     Weight = setting.Weight,
                 });
             }
-            catch (InvalidOperationException ex)
+            catch (Exception ex) when (ex is InvalidOperationException or ScoringDataUnavailableException)
             {
                 scoringFindings.Add(new($"scoring-{rule.RuleId}", ex.Message));
             }
