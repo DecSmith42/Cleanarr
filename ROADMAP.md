@@ -64,7 +64,7 @@ documents it as a limitation of the storage previews (design 07 open decision 6,
 ### 6. Per-episode TV cleanup
 
 **Today:** seasons can be ranked, previewed, protected, and deleted one at a time from their rows (see the README).
-A season deletion rechecks Tautulli for plays of that season since the ranking first. Episodes are never candidates,
+A season deletion rechecks Tautulli for plays of that season since the ranking, and for one in progress, first. Episodes are never candidates,
 and there is no bulk season deletion.
 
 **Not yet decided:** episode-level candidates, only if seasons prove insufficient. The TV run records aggregate season

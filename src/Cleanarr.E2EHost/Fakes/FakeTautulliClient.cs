@@ -62,6 +62,20 @@ public sealed class FakeTautulliClient(
             : throw new InvalidDataException($"No synthetic children metadata configured for {parent} key {ratingKey}.");
     }
 
+    /// <summary>The current sessions; none by default.</summary>
+    public IReadOnlyList<TautulliActivitySession> Activity { get; set; } = [];
+
+    public async Task<IReadOnlyList<TautulliActivitySession>> GetActivityAsync(
+        CancellationToken cancellationToken = default)
+    {
+        await DelayAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return Activity;
+    }
+
     public async Task<TautulliShowMetadata> GetShowMetadataAsync(
         int ratingKey,
         CancellationToken cancellationToken = default)

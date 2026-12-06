@@ -968,6 +968,134 @@ public sealed class SonarrSeasonManagementServiceTests
         Assert.Contains(exception.Reasons, reason => reason.StartsWith("season-download-queued:", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenTheSeasonIsPlayingNow_RefusesWithNothingSent()
+    {
+        var harness = new Harness();
+        WithPlexShow(harness);
+
+        // A session in progress is not in history until it stops. Its state is not read, so a paused one counts too.
+        harness.Tautulli.Activity = [LiveEpisode(season: 1, episode: 3)];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.WatchedReason, exception.Reasons);
+        Assert.Equal(1, harness.Tautulli.ActivityCalls);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_ReadsActivityBeforeHistory()
+    {
+        var harness = new Harness();
+
+        var result = await harness
+            .CreateService()
+            .DeleteSeasonAsync(Request());
+
+        Assert.Equal(DeletionAuditOutcome.Deleted, result.Outcome);
+        Assert.Equal(1, harness.Tautulli.ActivityCalls);
+        Assert.Equal(0, harness.Tautulli.HistoryCallsBeforeLastActivity);
+        Assert.Equal(1, harness.Tautulli.HistoryCalls);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenAnotherSeasonIsPlayingNow_Deletes()
+    {
+        var harness = new Harness();
+        WithPlexShow(harness);
+        harness.Tautulli.Activity = [LiveEpisode(season: 2, episode: 1)];
+
+        var result = await harness
+            .CreateService()
+            .DeleteSeasonAsync(Request());
+
+        Assert.Equal(DeletionAuditOutcome.Deleted, result.Outcome);
+        Assert.True(harness.Tautulli.ChildrenCalls > 0);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenAnotherShowIsPlayingNow_Deletes()
+    {
+        var harness = new Harness();
+        harness.Tautulli.Shows[60] = TvTestData.Show(60, tmdbId: 999);
+        harness.Tautulli.Activity = [LiveEpisode(season: 1, episode: 1, key: 60)];
+
+        var result = await harness
+            .CreateService()
+            .DeleteSeasonAsync(Request());
+
+        Assert.Equal(DeletionAuditOutcome.Deleted, result.Outcome);
+        Assert.Equal(0, harness.Tautulli.ChildrenCalls);
+    }
+
+    [Theory]
+    [InlineData("movie")]
+    [InlineData("track")]
+    public async Task DeleteSeasonAsync_WhenOnlyOtherMediaIsPlayingNow_Deletes(string mediaType)
+    {
+        var harness = new Harness();
+
+        harness.Tautulli.Activity =
+        [
+            new()
+            {
+                MediaType = mediaType,
+                UserId = 1,
+                RatingKey = 901,
+            },
+        ];
+
+        var result = await harness
+            .CreateService()
+            .DeleteSeasonAsync(Request());
+
+        Assert.Equal(DeletionAuditOutcome.Deleted, result.Outcome);
+        Assert.Equal(0, harness.Tautulli.MetadataCalls);
+    }
+
+    [Fact]
+    public async Task DeleteSeasonAsync_WhenActivityCannotBeRead_RefusesAsUnavailable()
+    {
+        var harness = new Harness();
+        harness.Tautulli.ActivityFailure = new InvalidDataException("Synthetic activity failure.");
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.UnavailableReason, exception.Reasons);
+        Assert.Equal(0, harness.Tautulli.HistoryCalls);
+    }
+
+    [Theory]
+    [InlineData(null, 1, 3)]
+    [InlineData(50, null, 3)]
+    [InlineData(50, 1, null)]
+    public async Task DeleteSeasonAsync_WhenALiveEpisodeCannotBeAttributed_RefusesAsUnresolved(
+        int? key,
+        int? season,
+        int? episode)
+    {
+        var harness = new Harness();
+        WithPlexShow(harness);
+        harness.Tautulli.Activity = [LiveEpisode(season, episode) with { GrandparentRatingKey = key }];
+
+        var exception = await AssertRefusedAsync(harness);
+
+        Assert.Contains(SeasonWatchRecheck.UnresolvedReason, exception.Reasons);
+        Assert.DoesNotContain(SeasonWatchRecheck.WatchedReason, exception.Reasons);
+    }
+
+    /// <summary>A live episode session of Plex show <paramref name="key" />.</summary>
+    private static TautulliActivitySession LiveEpisode(int? season, int? episode, int key = 50) =>
+        new()
+        {
+            MediaType = "episode",
+            UserId = 1,
+            RatingKey = 9000,
+            GrandparentRatingKey = key,
+            ParentMediaIndex = season,
+            MediaIndex = episode,
+        };
+
     /// <summary>Every (season, episode) the harness series has with a file, as Plex lists them when numbering agrees.</summary>
     private static readonly (int Season, int Episode)[] StoredEpisodes = [(1, 1), (1, 2), (1, 3), (1, 4), (2, 1), (2, 2)];
 

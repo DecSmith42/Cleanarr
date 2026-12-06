@@ -1170,12 +1170,14 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
             });
 
     /// <summary>
-    ///     Design 06 O5 (PR 6c): a play of the season recorded in Tautulli after the ranking refuses the deletion at
-    ///     revalidation. The dialog's confirm reports the refusal, nothing reaches Sonarr, and <c>/deletions</c> records
-    ///     the refused attempt.
+    ///     Design 06 O5 (PR 6c): a play of the season recorded in Tautulli after the ranking, or one still in progress,
+    ///     refuses the deletion at revalidation. The dialog's confirm reports the refusal, nothing reaches Sonarr, and
+    ///     <c>/deletions</c> records the refused attempt.
     /// </summary>
-    [Fact]
-    public Task TvSeasonDeletion_APlayOfTheSeasonSinceTheRankingRefusesWithNothingSent() =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task TvSeasonDeletion_APlayOfTheSeasonSinceTheRankingRefusesWithNothingSent(bool inProgress) =>
         RunTvIsolatedAsync(E2EScenario.Populated,
             Viewport.Desktop,
             AppRoutes.TvRanking,
@@ -1183,7 +1185,7 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
             {
                 var page = session.Page;
                 await PrepareSeasonDeletionAsync(host);
-                AddSeasonPlaySinceRanking(host);
+                AddSeasonPlaySinceRanking(host, inProgress);
 
                 var details = await ExpandSeasonAsync(page);
 
@@ -1212,9 +1214,10 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
 
     /// <summary>
     ///     Gives the target series a Plex show whose numbering matches Sonarr's, and records one play of the target
-    ///     season at the host clock's current instant, after the ranking's watch as-of time.
+    ///     season at the host clock's current instant, after the ranking's watch as-of time: a history row, or, when
+    ///     <paramref name="inProgress" /> is set, a live session that is not in history yet.
     /// </summary>
-    private static void AddSeasonPlaySinceRanking(CleanarrE2EHost host)
+    private static void AddSeasonPlaySinceRanking(CleanarrE2EHost host, bool inProgress)
     {
         const int showKey = 7_700;
         var sonarr = Sonarr(host);
@@ -1270,6 +1273,24 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
             .UtcNow;
 
         var episode = stored.First(e => e.SeasonNumber == SeasonNumber);
+
+        if (inProgress)
+        {
+            tautulli.Activity =
+            [
+                new()
+                {
+                    MediaType = "episode",
+                    UserId = 1,
+                    RatingKey = 9_002,
+                    GrandparentRatingKey = showKey,
+                    ParentMediaIndex = SeasonNumber,
+                    MediaIndex = episode.EpisodeNumber,
+                },
+            ];
+
+            return;
+        }
 
         tautulli.EpisodeHistory =
         [

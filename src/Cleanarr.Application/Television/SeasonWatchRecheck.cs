@@ -3,10 +3,11 @@ using Cleanarr.Domain.Television;
 namespace Cleanarr.Application.Television;
 
 /// <summary>
-///     The targeted watch recheck before a season deletion (design 06 O5, PR 6c). It reads Tautulli episode history since
-///     the ranking's watch as-of time, resolves each Plex show key by the ranking's own rules, and attributes the
-///     series' rows to seasons through <see cref="TvSeasonWatchAttribution" />, so the same numbering proof applies. A
-///     play of the season refuses; so does anything that cannot be read or proven, never read as no plays.
+///     The targeted watch recheck before a season deletion (design 06 O5, PR 6c). It reads Tautulli's current activity
+///     and then its episode history since the ranking's watch as-of time, resolves each Plex show key by the ranking's
+///     own rules, and attributes the series' rows and live episode sessions to seasons through
+///     <see cref="TvSeasonWatchAttribution" />, so the same numbering proof applies. A play of the season, finished or
+///     still in progress, refuses; so does anything that cannot be read or proven, never read as no plays.
 /// </summary>
 internal sealed class SeasonWatchRecheck(ITautulliClient client)
 {
@@ -15,8 +16,8 @@ internal sealed class SeasonWatchRecheck(ITautulliClient client)
         "again before deleting.";
 
     public const string UnavailableReason =
-        "season-watch-recheck-unavailable: Tautulli episode history since the TV ranking could not be read " +
-        "completely, so new plays of this season cannot be ruled out.";
+        "season-watch-recheck-unavailable: Tautulli episode history since the TV ranking, or its current activity, " +
+        "could not be read completely, so new plays of this season cannot be ruled out.";
 
     public const string UnresolvedReason =
         "season-watch-recheck-unresolved: Episode activity since the TV ranking could not be matched safely to a " +
@@ -45,10 +46,16 @@ internal sealed class SeasonWatchRecheck(ITautulliClient client)
     {
         var asOf = rankedAsOfUtc.ToUniversalTime();
         var readFrom = asOf - SpanningSessionMargin;
+        IReadOnlyList<TautulliActivitySession> activity;
         IReadOnlyList<TautulliEpisodeHistoryRecord> history;
 
         try
         {
+            // Activity first: a session that stops between the two reads is then in the history read, not in neither.
+            activity = await client
+                .GetActivityAsync(cancellationToken)
+                .ConfigureAwait(false);
+
             history = await client
                 .GetEpisodeHistoryAsync(readFrom, cancellationToken)
                 .ConfigureAwait(false);
@@ -74,16 +81,25 @@ internal sealed class SeasonWatchRecheck(ITautulliClient client)
                           (row.Date >= asOfUnix || row.Stopped is not { } stopped || stopped >= stoppedCutoffUnix))
             .ToArray();
 
-        if (fresh.Length == 0)
+        if (fresh
+                .GroupBy(row => row.RowId)
+                .Any(group => group
+                                  .Distinct()
+                                  .Count() >
+                              1))
+            return [UnavailableReason];
+
+        // A live session is a play in progress: Tautulli adds it to history only when it stops. Only episodes count;
+        // a movie or track playing says nothing about the season.
+        var live = activity
+            .Where(session => string.Equals(session.MediaType, "episode", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+
+        if (fresh.Length == 0 && live.Length == 0)
             return [];
 
-        if (fresh
-            .GroupBy(row => row.RowId)
-            .Any(group => group
-                              .Distinct()
-                              .Count() >
-                          1))
-            return [UnavailableReason];
+        if (live.Any(session => session.GrandparentRatingKey is not > 0))
+            return [UnresolvedReason];
 
         fresh = fresh
             .DistinctBy(row => row.RowId)
@@ -94,11 +110,32 @@ internal sealed class SeasonWatchRecheck(ITautulliClient client)
                              !string.Equals(row.MediaType, "episode", StringComparison.OrdinalIgnoreCase)))
             return [UnresolvedReason];
 
+        var nowUnix = now
+            .ToUniversalTime()
+            .ToUnixTimeSeconds();
+
+        // Live sessions join the rows dated now, still running. Attribution reads their indexes, user and date only.
+        var rows = fresh
+            .Concat(live.Select(session => new TautulliEpisodeHistoryRecord
+            {
+                Date = nowUnix,
+                Started = nowUnix,
+                UserId = session.UserId,
+                RatingKey = session.RatingKey,
+                GrandparentRatingKey = session.GrandparentRatingKey,
+                ParentMediaIndex = session.ParentMediaIndex,
+                MediaIndex = session.MediaIndex,
+                GrandparentTitle = session.GrandparentTitle,
+                Guid = session.Guid,
+                MediaType = session.MediaType,
+            }))
+            .ToArray();
+
         var sonarrId = series.Identity.SonarrId;
         List<TautulliEpisodeHistoryRecord> seriesRows = [];
         HashSet<int> showKeys = [];
 
-        foreach (var group in fresh.GroupBy(row => row.GrandparentRatingKey!.Value))
+        foreach (var group in rows.GroupBy(row => row.GrandparentRatingKey!.Value))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
