@@ -1,14 +1,15 @@
 # Design: Automation notifications
 
-Status: proposal, not implemented. The owner asked for this design on 2026-12-05 so they can review it before deciding
-whether to build it. It is design 08's optional PR 5 and settles open decision O8 of
-[`08-automated-cleanup.md`](08-automated-cleanup.md), which deferred external notifications (08 D19) to a separate
-design for the channel, the secret handling and the payload privacy.
+Status: accepted, not implemented. The owner asked for this design on 2026-12-05 and answered its open decisions on
+2026-12-06 (section 17). Every answer took the recommendation except O2, the channels: v1 builds a **Telegram** channel
+and the **generic JSON webhook**, and ntfy and Apprise become possible later channels. It is design 08's optional PR 5
+and settles open decision O8 of [`08-automated-cleanup.md`](08-automated-cleanup.md), which deferred external
+notifications (08 D19) to a separate design for the channel, the secret handling and the payload privacy.
 
 Line and symbol references are to `main` at commit `e836c47`, where automation is dry-run only. Section 4.2 lists what
-arrives with 08 PR 4 (execution), which was in progress when this was written. This design does not depend on PR 4's
-exact code, only on what design 08 already specifies: execute runs, latching stops and run acknowledgement. The PR that
-builds it uses whatever names PR 4 shipped.
+arrives with 08 PR 4 (execution), which was in progress when this was written and has since shipped. This design does
+not depend on PR 4's exact code, only on what design 08 already specifies: execute runs, latching stops and run
+acknowledgement. The PR that builds it uses whatever names PR 4 shipped.
 
 ## Contents
 
@@ -28,7 +29,7 @@ builds it uses whatever names PR 4 shipped.
 14. [PR breakdown](#14-pr-breakdown)
 15. [Documentation updates](#15-documentation-updates)
 16. [Risks](#16-risks)
-17. [Open decisions for the owner](#17-open-decisions-for-the-owner)
+17. [Owner decisions](#17-owner-decisions)
 18. [Out of scope and interactions](#18-out-of-scope-and-interactions)
 
 ## 1. Summary of decisions
@@ -37,7 +38,7 @@ builds it uses whatever names PR 4 shipped.
 |---|---|---|
 | N1 | Notifications are an **observer of persisted records**. A separate hosted service, `NotificationDispatcher`, polls rows that are already final: finished automation runs, kill-switch events, and the unresolved-attempt set. The automation runner, `DeletionAuditor`, the management services and the revalidators never reference notifications. | Delivery then happens after the run's final audit write by construction, and no notification code runs inside a deletion attempt. A notification failure cannot block, delay or change a deletion, or turn into permission to delete. |
 | N2 | Six event kinds (section 5): an execute run that deleted something, a run that stopped on an attention stop rule or failed, an interrupted run, a kill-switch change, new unresolved deletion attempts, and (off by default) a scheduled dry run with results. **Skipped runs never notify.** | These are what the admin must see without opening `/automation`. A skip such as `RankingNotClean` or `LatchedStop` repeats every cycle and is a consequence of a state the admin was already told about. |
-| N3 | v1 channels: a **generic JSON webhook**, **ntfy**, and **Apprise API** (a saved configuration key). Discord, Telegram, Gotify and email are reached through Apprise in v1 and are not built in. | Three small HTTP POSTs cover the self-hosted push options on a home LAN. Apprise reaches 100+ services, so Cleanarr never holds a Discord or Telegram token (both carry it in the URL path) or SMTP credentials. |
+| N3 | v1 channels: a built-in **Telegram** channel (a bot token and a chat ID, sent to the fixed `https://api.telegram.org` host) and a **generic JSON webhook** (O2, answered 2026-12-06). ntfy, Apprise, Discord, Gotify and email are possible later channels, not rejected (section 3.4). | The owner's server already sends its alerts to one shared Telegram bot by calling the Bot API directly, with no relay service such as Apprise or ntfy, so Cleanarr sends to the same bot and chat. The webhook is the escape hatch for anything else. The Telegram token sits in the URL path, so section 8.3 and section 12 keep it out of every log, exception, trace, record and page. |
 | N4 | Channel endpoints and secrets come **only from configuration** (environment, user secrets, the Compose `cleanarr.env`), never from the UI or the database. Setting any key of a channel registers it, and startup validation then checks all of its keys, naming the key and never the value. | The same model as Seerr (`SeerrRegistration.AddCleanarrSeerr`). Someone with the admin session cannot point notifications at a new address, and nothing secret is stored in SQLite. |
 | N5 | The UI owns only **what** is sent: per-event toggles, per-channel enable, in a versioned, insert-only settings table. The title opt-in is a configuration switch (`Notifications:AllowTitles`) and a UI toggle, both needed (O3). | The same split as 08 D4: a hijacked admin session can turn notifications down, but cannot widen what leaves the host. |
 | N6 | The payload is built from a **closed allowlist** of fields: kinds, library, mode, trigger, status, stop reason as an enum name with fixed text, counts, byte figures, UTC timestamps, the run ID and a link. Titles only with the opt-in. Never paths, requester names or IDs, Seerr IDs, external media IDs, refusal reasons, `SkipDetail`, or exception text. | Refusal reasons and skip details can name people, companies or titles. Fixed text from enums cannot. |
@@ -58,7 +59,7 @@ activity or secrets to a third party by default.
 ### 2.2 In scope
 
 - The events, their per-event settings, deduplication and rate limiting (section 5).
-- Three channels: a generic webhook, ntfy and Apprise API (section 3).
+- Two channels: Telegram and a generic webhook (section 3).
 - Configuration, secret handling and startup validation (section 8).
 - The payload allowlist and the title opt-in (section 7).
 - Delivery, retries and failure records (section 6).
@@ -68,24 +69,61 @@ activity or secrets to a third party by default.
 
 - Notifications for anything other than automation and deletion review: ranking runs, `/status` failures, manual
   deletions that succeed. Manual attempts appear only through the unresolved-attempt event.
-- Built-in Discord, Telegram, Gotify and SMTP channels (section 3.3, O2).
-- Inbound actions from a notification (for example "Pause" buttons through ntfy actions). Every control stays in the
-  signed-in UI.
+- ntfy, Apprise, Discord, Gotify and SMTP channels (section 3.4, O2). Each is a possible later channel.
+- A local Telegram Bot API server, Telegram channel usernames (`@name`) as the chat, and forum topics
+  (`message_thread_id`) (section 3.1).
+- Inbound actions from a notification (for example Telegram inline buttons or ntfy actions). Every control stays in
+  the signed-in UI.
 - Reminders for unresolved attempts that stay unresolved (O4).
 - Liveness monitoring (N10).
 
 ## 3. Channel options
 
-### 3.1 Facts
+### 3.1 Facts for the v1 channels
 
-Facts were checked against each project's own documentation on 2026-12-05. Anything not confirmed there is marked
-**assumed**, as in design 03 section 3; the PR that adds a channel confirms it against a recorded response.
+Facts were checked against each project's own documentation: the webhook convention on 2026-12-05, and Telegram on
+2026-12-06 against the [Bot API](https://core.telegram.org/bots/api) (its "Making requests", `sendMessage`,
+`ResponseParameters`, formatting and `LinkPreviewOptions` sections) and the [bot FAQ](https://core.telegram.org/bots/faq).
+Anything not confirmed there is marked **assumed**, as in design 03 section 3; PR 1 confirms it against a recorded
+response.
 
 **Generic webhook.** There is no standard. The convention that Radarr's own Webhook connection follows is a JSON body
 sent by POST (or PUT, chosen by a setting) with an `eventType` discriminator, plus optional basic auth and custom
 headers ([`WebhookProxy.cs`](https://github.com/Radarr/Radarr/blob/baf55ead2b6f83022897346f7fc9d9445ffaec47/src/NzbDrone.Core/Notifications/Webhook/WebhookProxy.cs),
 `WebhookMethod.cs` and `WebhookPayload.cs` in the same folder). The receiver (Home Assistant, n8n, Node-RED, a script)
 decides what to do with it.
+
+**Telegram Bot API:**
+
+- Requests go to `https://api.telegram.org/bot<token>/<METHOD_NAME>`, so **the bot token is in the URL path**. All
+  queries must use HTTPS. GET and POST are accepted, and parameters may be sent as `application/json` (except file
+  uploads), form data or a query string. The token "looks something like" `123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11`;
+  that is an example, and no format is stated (**assumed**: digits, a colon, then letters, digits, `_` and `-`).
+- Every response is a JSON object with a boolean `ok`, a `result` on success, and on failure an optional
+  human-readable `description`, an integer `error_code` whose "contents are subject to change", and optional
+  `parameters`. `ResponseParameters.retry_after` is, when flood control is exceeded, the seconds to wait before the
+  request can be repeated; `migrate_to_chat_id` says the group became a supergroup with a new ID. The docs do not say
+  that the HTTP status equals `error_code`, nor which status flood control uses; the FAQ says a bot over the limits
+  "will begin receiving 429 errors" (**assumed**: the HTTP status carries the error, and flood control is HTTP 429).
+- `sendMessage` takes `chat_id` (required: an integer chat ID, or `@username` of a bot, supergroup or channel) and
+  `text`, "1-4096 characters after entities parsing". Optional fields include `parse_mode` (`MarkdownV2`, `HTML`, or
+  legacy `Markdown`), `entities`, `link_preview_options` (`is_disabled` turns the preview off), `disable_notification`
+  (sends the message silently), `protect_content` and `message_thread_id` (forum topics only). The docs do not say
+  what unit the 4,096 limit counts, nor state that text with no `parse_mode` is sent unparsed (**assumed**: no parsing
+  without `parse_mode`, and the limit counts UTF-16 code units, the unit Telegram uses for entity offsets).
+- Formatting, if a parse mode were used: HTML needs `<`, `>` and `&` escaped as entities; MarkdownV2 needs a backslash
+  before each of ``_ * [ ] ( ) ~ ` > # + - = | { } . !`` and before a backslash. Cleanarr uses neither (section 9).
+- Chat identifiers have at most 52 significant bits, so "a signed 64-bit integer or double-precision float type is
+  safe". The docs do not state that group and supergroup IDs are negative (**assumed**, as every published example
+  shows).
+- The FAQ advises avoiding more than one message a second to one chat, says a bot cannot send more than 20 messages a
+  minute to a group, and gives about 30 messages a second in bulk. These limits are per bot, not per sender.
+- It is a cloud service only: every message, and the token, go to Telegram's servers. A local Bot API server can take
+  the requests instead of `https://api.telegram.org`; the docs do not give its URL form, and v1 does not support it.
+
+### 3.2 Facts for possible later channels
+
+Checked on 2026-12-05. None is built in v1 (section 3.4); the facts are kept so a later channel starts from them.
 
 **ntfy** ([publishing](https://docs.ntfy.sh/publish/), [FAQ](https://docs.ntfy.sh/faq/)):
 
@@ -95,14 +133,13 @@ decides what to do with it.
   `click`.
 - Protected topics accept an access token as `Authorization: Bearer <token>`, or basic auth. The docs warn that basic
   auth is only base64 and needs HTTPS. Every token in the docs starts `tk_`; the docs do not state that as a rule
-  (**assumed**, and never validated by Cleanarr).
+  (**assumed**).
 - The server is open source and self-hostable. On the public `ntfy.sh` there is no sign-up and no access control by
   default, so **the topic name works as a password**: anyone who knows it can read and publish. Cached messages are kept
   12 hours by default.
 - Limits, from the publishing page's Limitations section: a message is at most 4,096 bytes (longer ones become
   attachments). By default a visitor may send a burst of 60 requests, refilled at one every 5 seconds, and `ntfy.sh`
-  allows 250 messages a day. These three figures came from a summary of the page, not a verbatim quote (**assumed**
-  until PR 1 confirms them; Cleanarr's own limits in section 5.4 are far below them).
+  allows 250 messages a day. These three figures came from a summary of the page, not a verbatim quote (**assumed**).
 
 **Apprise API** ([caronc/apprise-api](https://github.com/caronc/apprise-api), MIT):
 
@@ -111,9 +148,10 @@ decides what to do with it.
   (`info`, `success`, `warning` or `failure`, default `info`), `tag` and `format` (`text`, `markdown` or `html`). It
   accepts JSON when the request has `Content-Type: application/json`.
 - The saved configuration holds service URLs, which carry their own credentials (for example `discord://<id>/<token>`,
-  `mailto://<user>:<pass>@<host>`). With a saved key, **those credentials stay in Apprise**, and Cleanarr holds only the
-  Apprise address and the key.
-- The stateless `POST /notify` takes the service URLs in the request. Cleanarr does not use it (section 3.3).
+  `mailto://<user>:<pass>@<host>`). With a saved key, **those credentials stay in Apprise**, and Cleanarr would hold only
+  the Apprise address and the key.
+- The stateless `POST /notify` takes the service URLs in the request. A later Apprise channel would not use it, because
+  it would put every service's credentials in Cleanarr's configuration and request bodies.
 
 **Discord** ([webhook resource](https://docs.discord.com/developers/resources/webhook),
 [message limits](https://docs.discord.com/developers/resources/message),
@@ -125,13 +163,6 @@ decides what to do with it.
   characters. `allowed_mentions: {"parse": []}` suppresses every ping.
 - A 429 carries `Retry-After` and a `retry_after` body field. The docs say to read the rate-limit headers rather than
   hard-code limits.
-
-**Telegram** ([Bot API](https://core.telegram.org/bots/api), [bot FAQ](https://core.telegram.org/bots/faq)):
-
-- Requests go to `https://api.telegram.org/bot<token>/<method>`, so **the token is in the URL path**. HTTPS only.
-- `sendMessage` text is 1 to 4,096 characters after entity parsing. Flood control returns 429 with `retry_after`.
-- The FAQ advises at most about one message a second to one chat and 20 a minute to a group.
-- It is a cloud service only: every message goes to Telegram's servers.
 
 **Email (SMTP)**:
 
@@ -151,32 +182,36 @@ decides what to do with it.
   `token` query parameter. JSON fields are `title`, `message` (the only required one), `priority` and `extras`.
 - A self-hosted server with its own Android client. No hosted service was found (**assumed**).
 
-### 3.2 Comparison
+### 3.3 Comparison
 
 | Channel | Transport | Where the secret sits | Data leaves the LAN | Cleanarr code | Reaches the phone |
 |---|---|---|---|---|---|
-| Generic webhook | HTTP POST, JSON | Optional header value | Only if the receiver is outside | Smallest | Through the receiver |
-| ntfy | HTTP POST, JSON | Topic name, optional token header | Only with `ntfy.sh` | Small | Yes, ntfy app |
-| Apprise API | HTTP POST, JSON | Key in the URL path, service credentials stay in Apprise | Depends on the services configured in Apprise | Small | Through its services |
-| Discord | HTTP POST, JSON | Token in the URL path | Always | Small, plus rate-limit handling | Yes |
-| Telegram | HTTPS POST | Token in the URL path | Always | Small, plus rate-limit handling | Yes |
-| Gotify | HTTP POST, JSON | Header value | No (self-hosted) | Small | Android only |
-| Email | SMTP | User and password | Usually | New dependency, TLS modes | Yes |
+| Telegram (v1) | HTTPS POST, JSON | Token in the URL path | Always | Small, plus token redaction | Yes, Telegram app |
+| Generic webhook (v1) | HTTP POST, JSON | Optional header value, or the URL | Only if the receiver is outside | Smallest | Through the receiver |
+| ntfy (later) | HTTP POST, JSON | Topic name, optional token header | Only with `ntfy.sh` | Small | Yes, ntfy app |
+| Apprise API (later) | HTTP POST, JSON | Key in the URL path, service credentials stay in Apprise | Depends on the services configured in Apprise | Small | Through its services |
+| Discord (later) | HTTP POST, JSON | Token in the URL path | Always | Small, plus rate-limit handling | Yes |
+| Gotify (later) | HTTP POST, JSON | Header value | No (self-hosted) | Small | Android only |
+| Email (later) | SMTP | User and password | Usually | New dependency, TLS modes | Yes |
 
-### 3.3 Recommendation (O2)
+### 3.4 Decision (O2, answered 2026-12-06)
 
-Build three channels in v1: the **generic webhook**, **ntfy**, and **Apprise API with a saved key**.
+v1 builds two channels: **Telegram** and the **generic webhook**. This changes the original recommendation (webhook,
+ntfy and Apprise with a saved key).
 
-- The webhook is the escape hatch: anything that takes JSON can consume it, and it adds almost no code.
-- ntfy is the simplest real push to a phone. It can be self-hosted on the LAN, and its token goes in a header.
-- Apprise reaches Discord, Telegram, email, Gotify and 100+ more through one small client. The service credentials
-  live in Apprise's own saved configuration, never in Cleanarr. Using the saved key rather than stateless `/notify`
-  is what keeps them out: the stateless form would put service URLs, with their tokens, in Cleanarr's configuration
-  and in every request body.
-- Discord and Telegram put their token in the URL path, the one place every layer (exception text, telemetry, proxy
-  logs) treats as not secret. Through Apprise, that URL never exists in Cleanarr. Gotify would be easy to add, but
-  Apprise covers it. Email is the largest surface (a new dependency, TLS modes, credentials) for the least gain on a
-  LAN. Any of them can be added later as its own channel without changing the event model.
+- The owner's server already has a notification setup: other tools on it post to one shared Telegram bot by calling
+  the Bot API directly. There is no relay service such as Apprise or ntfy. Cleanarr sends to the same bot and chat, so
+  its alerts arrive where the owner already looks, with no new service to run.
+- Configuration is a bot token and a chat ID (section 8.1). Cleanarr does not parse a Shoutrrr `telegram://` URL; the
+  token key's character rule refuses one (section 8.2).
+- The original objection was that the token sits in the URL path, which exception text, telemetry and logs treat as
+  not secret. The design meets it head on instead of avoiding it: the host is fixed and HTTPS only, so on the network a
+  proxy or observer sees only `api.telegram.org`; the token is never in a log, exception message, trace, delivery record
+  or page (section 8.3); the HTTP client spans for that host are dropped (section 12); and tests use distinctive token
+  values to prove each of those (section 13).
+- The webhook stays as the escape hatch: anything that takes JSON can consume it, and it adds almost no code.
+- ntfy, Apprise (with a saved key), Discord, Gotify and email are possible later channels, not rejected. Each can be
+  added as its own channel without changing the event model.
 
 ## 4. Current state
 
@@ -228,15 +263,15 @@ Build three channels in v1: the **generic webhook**, **ntfy**, and **Apprise API
   ([database errors](https://learn.microsoft.com/dotnet/standard/data/sqlite/database-errors)).
 - No configuration key holds the URL Cleanarr is reached at. `AllowedHosts` lists host names only.
 
-### 4.2 Arrives with 08 PR 4
+### 4.2 Arrived with 08 PR 4 (since shipped)
 
 - Execute runs, whose items record `Deleted`, `Refused`, `Failed` and `Busy` with audit links, so latching stops can
   actually happen.
 - The **Acknowledge** action on `/automation` (the store side is already on `main`, section 4.1).
 - The `Automation:AllowExecution` master switch, added to the Compose template and `ComposeSampleTests`.
 
-Notifications PR 2 (section 14) lands after 08 PR 4. If the owner wants notifications for dry runs only before then,
-PR 2 can land first and the execute events simply never occur until PR 4 does.
+Notifications PR 2 (section 14) lands after 08 PR 4, which has shipped, so the execute events can be tested against
+real execute runs.
 
 ## 5. Events
 
@@ -258,7 +293,8 @@ first match in this order names the message, and the others' facts ride in it: `
 one `RunInterrupted` message with its deleted count. The message is sent if any matching kind is enabled.
 
 An execute run is **latched** (08 D17) when it stopped on a latching reason (section 5.2) or ended `Failed` or
-`Interrupted`. Its message says "latched: acknowledge on `/automation`" and uses the higher priority (section 9). The
+`Interrupted`. Its message opens with "Latched: acknowledge on `/automation`", is never sent silently, and carries
+`"latched": true` in the webhook body (section 9). The
 latched variants of `RunNeedsAttention` and `RunInterrupted` cannot be turned off while their channel is enabled
 (O1): a latch blocks automation until the admin acts.
 
@@ -392,8 +428,8 @@ The cost is up to 60 seconds of latency, which is fine for a once-a-day run.
 |---|---|---|
 | 2xx | `Sent` | No |
 | DNS failure, connection refused, TLS handshake failure (no request byte was sent) | `Failed` with `Unreachable` or `Tls` | Yes |
-| 429 | `Failed` with `RateLimited` | No: a proxy or receiver may already have acted on it. The hourly cap keeps Cleanarr far below every documented limit |
-| Other 4xx | `Failed` with `Rejected` and the status code | No |
+| 429 | `Failed` with `RateLimited` | No: a proxy or receiver may already have acted on it. Telegram's `retry_after` is not read: the send is final, and its event is not re-sent later. The hourly cap keeps Cleanarr's own traffic far below every documented limit, but Telegram's limits are per bot, so other senders sharing the bot can still cause one (section 16) |
+| Other 4xx | `Failed` with `Rejected` and the status code | No. For Telegram this covers a wrong token (401, **assumed**), a bot that cannot post to the chat (403, **assumed**) and a bad or migrated chat ID (400, **assumed**; `migrate_to_chat_id` is not followed, because the configuration is pinned). Each is fixed by changing configuration and restarting |
 | 5xx, 503 included | `Failed` with `ServerError` and the status code | No |
 | 3xx | `Failed` with `Redirected` | No |
 | Timeout after the request was sent | `Failed` with `Unknown` | No: the receiver may have it |
@@ -459,7 +495,8 @@ notifications too. Long reads (the delivery history page) use `AsNoTracking` and
 | `Link` | absolute URI, optional | The run page |
 | `Titles` | list of strings, optional | Only with the opt-in (section 7.2) |
 
-The human-readable text (the ntfy message, the Apprise body) is composed only from these fields and fixed strings.
+The human-readable text (the Telegram message, and the `text` field of the webhook body) is composed only from these
+fields and fixed strings, by one shared formatter (section 7.4).
 
 **Never included**, and enforced by tests (section 13): file or folder paths, volume labels, requester names, Seerr user
 IDs, Seerr request data, TMDb, TVDb, IMDb or manager IDs, refusal reasons, `SkipDetail`, finding codes or text,
@@ -478,9 +515,8 @@ IDs are excluded because each one identifies a title as surely as the title does
   switch is read once at startup and pinned, like `Automation:AllowExecution`. Without it the toggle is shown disabled
   with the key to set.
 - The settings tab states the risk next to the toggle: "Titles reveal what is in your library and what you delete. They
-  are sent to every enabled channel, and from there to whatever service it forwards to. ntfy.sh topics can be read by
-  anyone who knows the topic name. Apprise may forward to Discord, Telegram or email, which keep the message on their
-  servers."
+  are sent to every enabled channel, and from there to whatever service it forwards to. Telegram messages always leave
+  your network and are kept on Telegram's servers, and anyone who can read the chat can read them."
 - The titles come from `AutomationRunItemRecord.Title`, already stored. Nothing new is persisted.
 
 ### 7.3 The link
@@ -493,6 +529,22 @@ IDs are excluded because each one identifies a title as surely as the title does
   derived from a request's `Host` header (the dispatcher has no request) or from `X-Forwarded-*`.
 - With no base set, messages carry no link, and the text names the page ("Open Automation in Cleanarr").
 - Every linked page still requires the admin session. A link reveals the run ID, nothing else.
+- Telegram messages turn link previews off (`link_preview_options.is_disabled`, section 9), so Telegram's servers
+  never try to fetch the link.
+
+### 7.4 Message text
+
+- **Plain text.** The Telegram message is sent with no `parse_mode` and no `entities`, so nothing is parsed as
+  formatting and no character needs escaping: a title with `<`, `&`, `*` or `_` arrives as typed. That text with no
+  `parse_mode` is not parsed is **assumed** (section 3.1); PR 1 confirms it with a recorded request whose text holds
+  every HTML and MarkdownV2 special character. Plain text also means a cut can never split a tag or an escape sequence.
+- **Layout.** A first line that names the event (for a latched run, "Latched: acknowledge on `/automation`"), then one
+  line per run, counts and byte figures in fixed wording, the optional titles, and the link (or the page name) last.
+- **Length.** The limit is 4,096 characters after entity parsing; its unit is **assumed** to be UTF-16 code units
+  (section 3.1). The formatter caps the whole text at 3,500 UTF-16 code units, well under the limit whatever the unit
+  turns out to be for the characters Cleanarr writes. Titles are already capped (section 7.2), and a message that would
+  still be longer drops whole lines from the end of the run and title lines and adds "and N more lines", keeping the
+  first line and the link. A cut never splits a surrogate pair. The same text goes in the webhook body's `text` field.
 
 ## 8. Configuration and secrets
 
@@ -500,96 +552,132 @@ IDs are excluded because each one identifies a title as surely as the title does
 
 | Key | Required when the channel is configured | Secret | Notes |
 |---|---|---|---|
-| `Notifications:Webhook:Url` | Yes | Yes | Absolute HTTP or HTTPS. May carry a token in its path, so the whole URL is treated as secret |
+| `Notifications:Telegram:BotToken` | Yes | Yes | The bot's token. It is put in the URL path of every request, so section 8.3 applies in full |
+| `Notifications:Telegram:ChatId` | Yes | Not a credential, handled as one | The numeric chat ID (section 8.2). It cannot post on its own, but it identifies the owner's chat, so it is never logged, persisted or shown, and the Compose template leaves it empty |
+| `Notifications:Webhook:Url` | Yes | Yes | Absolute HTTP or HTTPS. May carry a token in its path or query, so the whole URL is treated as secret |
 | `Notifications:Webhook:AuthorizationHeader` | No | Yes | Sent verbatim as `Authorization`; no line breaks |
-| `Notifications:Ntfy:BaseUrl` | Yes | No | The ntfy server root, for example `https://ntfy.sh/` or a LAN server |
-| `Notifications:Ntfy:Topic` | Yes | Yes | On a public server the topic is the password (section 3.1) |
-| `Notifications:Ntfy:AccessToken` | No | Yes | Sent as `Authorization: Bearer` |
-| `Notifications:Apprise:BaseUrl` | Yes | No | The Apprise API root |
-| `Notifications:Apprise:Key` | Yes | Yes | The saved-configuration key; it is in the URL path |
 | `Notifications:Timeout` | No | No | Default 10 seconds, 1 to 20 seconds (section 6.4) |
 | `Notifications:LinkBaseUrl` | No | No | Section 7.3 |
 | `Notifications:AllowTitles` | No | No | `true` or `false`; anything else stops startup |
 
-They enter through the same providers as every other key: environment variables (`Notifications__Ntfy__Topic`), user
-secrets for `src/Cleanarr` during development, and in the Compose sample `cleanarr.env`. They never go in
+There is no Telegram base URL key: the host is fixed at `https://api.telegram.org/` in code (section 3.4), so the
+token only ever travels over HTTPS to that host, and the telemetry filter can match a constant (section 12). A local
+Bot API server would need its own key and rules, and is out of scope (section 2.3).
+
+They enter through the same providers as every other key: environment variables (`Notifications__Telegram__BotToken`),
+user secrets for `src/Cleanarr` during development, and in the Compose sample `cleanarr.env`. They never go in
 `appsettings.json` or `appsettings.Development.json` in the repository, and the settings UI cannot set them.
 
 ### 8.2 Startup validation
 
 `CleanarrNotificationConfiguration.Validate(configuration)` in `src/Cleanarr/Services` throws before `Build()`, like
 `CleanarrAuthConfiguration.Validate` and the storage configuration, so the message can name the configuration key
-(`Notifications:Ntfy:BaseUrl`). `AddCleanarrNotifications` then registers the validated, pinned options, the way
+(`Notifications:Telegram:ChatId`). `AddCleanarrNotifications` then registers the validated, pinned options, the way
 `AddCleanarrSeerr` registers only when Seerr is configured. (Seerr's own checks are `ValidateOnStart`, which runs after
 `Build()` and names the option, not the key; this design does not copy that.)
 
 - A channel is configured when any of its keys is set to a non-blank value, as `AddCleanarrSeerr` decides for Seerr. An
-  empty `Notifications__Ntfy__Topic=` line in `cleanarr.env` therefore configures nothing. Once a channel is configured,
-  every required key of that channel must be non-blank and valid, or startup fails. No channel configured registers no
-  dispatcher and no client.
+  empty `Notifications__Telegram__BotToken=` line in `cleanarr.env` therefore configures nothing. Once a channel is
+  configured, every required key of that channel must be non-blank and valid, or startup fails. No channel configured
+  registers no dispatcher and no client.
 - `Notifications:Timeout`, `Notifications:LinkBaseUrl` and `Notifications:AllowTitles` are validated whenever they are
   set, with or without a channel, so a mistake is caught before a channel is added.
-- Each failure message names the key and the rule ("`Notifications:Ntfy:BaseUrl` must be an absolute HTTP or HTTPS URL
-  without a query or fragment"), never the value. A test sets distinctive values and asserts none appears in the
-  exception.
-- URL rules: absolute HTTP or HTTPS; no user info; base URLs (`Ntfy:BaseUrl`, `Apprise:BaseUrl`, `LinkBaseUrl`) have no
-  query or fragment and are normalized with a trailing slash; the topic and key are single path segments of letters,
-  digits, `-` and `_`; `Webhook:Url` may have a path but no fragment, and may have a query only because some receivers
-  take their token there. Its query, like its path, is then never logged or shown (section 9).
+- Each failure message names the key and the rule ("`Notifications:Telegram:ChatId` must be a non-zero whole number"),
+  never the value. A test sets distinctive values and asserts none appears in the exception.
+- **Bot token:** 1 to 256 characters (**assumed** bound), each a letter, digit, `:`, `_` or `-`. This is the hard rule,
+  and it exists so the value can never change the request path: no `/`, `?`, `#`, `%`, `.`, space or line break can
+  reach it. The documented shape (digits, a colon, then the secret) is only an example in the docs (section 3.1), so
+  Cleanarr does not require it. A Shoutrrr `telegram://` URL, or a full `api.telegram.org` URL, fails the character rule
+  and is refused with a message saying to set the token alone.
+- **Chat ID:** an optional leading `-` and 1 to 19 ASCII digits, parsed with the invariant culture as a signed 64-bit
+  integer, not zero, with no spaces, `+` sign or other characters. The docs make a signed 64-bit integer safe for any
+  chat ID (section 3.1). Group and supergroup IDs are **assumed** negative, which this accepts. A channel username
+  (`@name`) is refused in v1 with a message saying to use the numeric ID; the owner's existing setup uses a numeric
+  chat. The value is sent as a JSON number.
+- **URL rules:** `LinkBaseUrl` is an absolute HTTP or HTTPS URL with no user info, query or fragment, normalized with a
+  trailing slash (section 7.3). `Webhook:Url` is absolute HTTP or HTTPS with no user info and no fragment; it may have
+  a path, and a query only because some receivers take their token there. Its path and query are never logged or shown
+  (section 8.3).
 - Header values reject line breaks, as every client does.
-- Plain `http` is allowed, because a LAN ntfy or Apprise often has no TLS. When a channel with a token uses `http`,
-  startup logs a warning naming the key, and the settings tab shows it. The README says that tokens over plain HTTP are
+- **Plain `http` (O8, answered 2026-12-06):** allowed for the webhook, because a LAN receiver often has no TLS. Telegram
+  is HTTPS only by construction, so this never applies to the bot token. A webhook URL that uses `http` always logs a
+  startup warning naming the key, because the whole URL is secret and so is any `AuthorizationHeader` sent with it, and
+  the settings tab shows the same warning. The README says that a webhook URL and header sent over plain HTTP are
   readable on the network.
 - The validated values are pinned into a singleton at startup: a configuration reload cannot change where
   notifications go. A change needs a restart.
 
 ### 8.3 Secrets are never logged, persisted, shown or put in exception text
 
-- **Logs:** HTTP client loggers removed (`RemoveAllLoggers`); log lines carry the channel kind, event kind, category and
-  status only.
-- **Persistence:** the entities hold the channel kind, never an address, topic, key or token. `EntitySafetyTests`
+The bot token is in the URL path of every Telegram request, so every surface that can carry a request URI is covered,
+not only the obvious ones.
+
+- **Logs:** HTTP client loggers removed (`RemoveAllLoggers`), as for Tautulli, whose key is in the query string. Log
+  lines carry the channel kind, event kind, category and status only. No code logs, formats or stores an
+  `HttpRequestMessage`, an `HttpResponseMessage`, `response.RequestMessage` or a request URI: their `ToString` prints
+  the URI.
+- **Building the request:** the client's `BaseAddress` is the fixed `https://api.telegram.org/`, with no token. Each
+  send builds its relative URI (`bot{token}/sendMessage`) from the pinned options, uses it for that one request, and
+  keeps it nowhere else. The options and pinned configuration types are sealed classes, not records, whose `ToString`
+  prints no value, so a debugger display, a log template or an exception that formats them cannot show the token, chat
+  ID or webhook URL.
+- **Response bodies:** never logged, stored or shown. Telegram's `description` and `parameters` are not read
+  (section 9).
+- **Persistence:** the entities hold the channel kind, never an address, token, chat ID or header. `EntitySafetyTests`
   gains the new entities; their names avoid the forbidden fragments.
-- **UI:** the settings tab shows each channel as "Configured" or "Not configured" and, for ntfy and Apprise, the
-  server's scheme and host only (never the path, topic or key). The webhook shows only "Configured", because its whole
-  URL is secret.
+- **UI:** the settings tab shows each channel as "Configured" or "Not configured" and nothing else from its
+  configuration: never the token, chat ID, webhook URL or any part of it.
 - **Exceptions:** each client catches transport and HTTP exceptions and throws its own with fixed text and the
   category. The .NET connect failure message includes the host and port
-  ([`ConnectHelper.cs`](https://github.com/dotnet/runtime/blob/6d574553e558082e62acb45eec182efb57f44762/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/ConnectHelper.cs));
-  the client never copies an inner exception's message, and logs only its type name.
-- **Telemetry:** section 12.
+  ([`ConnectHelper.cs`](https://github.com/dotnet/runtime/blob/6d574553e558082e62acb45eec182efb57f44762/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/ConnectHelper.cs)),
+  which for Telegram is only `api.telegram.org`; the client never copies an inner exception's message or its
+  `ToString`, and logs only its type name. The final-request check (section 9) names no address. Startup validation
+  messages name keys only (section 8.2).
+- **Telemetry:** section 12. No HTTP client span is created for the Telegram host or the webhook host, and no metric
+  carries a URL.
+- **On the network:** Telegram requests are HTTPS only, so an HTTP proxy (for example one set through `HTTPS_PROXY`)
+  sees a `CONNECT` to `api.telegram.org` and never the path; DNS sees the host only. Telegram itself necessarily sees
+  the token.
 - **Delivery history:** stores status codes and categories only, never response bodies.
 
 ### 8.4 The Compose sample
 
-The template gets a commented "Notifications (optional)" block with every key in section 8.1 and placeholder values only
-(`https://ntfy.home.example/`, an empty topic and token). The Compose invariants hold: configuration enters only
-through `cleanarr.env` and the `environment:` block, nothing is baked into the image, and the template has no real
-values. `ComposeSampleTests` changes:
+The template gets a commented "Notifications (optional)" block with every key in section 8.1 and empty or placeholder
+values only (an empty token and chat ID, `https://receiver.home.example/hook` for the webhook). The Compose invariants
+hold: configuration enters only through `cleanarr.env` and the `environment:` block, nothing is baked into the image,
+and the template has no real values. `ComposeSampleTests` changes:
 
 - `CleanarrEnvTemplate_ListsOnlyKeysTheApplicationReads` learns the notification keys. Its `OptionKeys<T>(section)`
   helper reads only top-level properties, so each channel's options class is added with its own section
-  (`Notifications:Ntfy` and so on), and the top-level keys come from the shared options class or `DirectlyReadKeys`.
-- `CleanarrEnvTemplate_HasNoValuesForSecrets` adds `Notifications:Webhook:Url`, `Notifications:Webhook:AuthorizationHeader`,
-  `Notifications:Ntfy:Topic`, `Notifications:Ntfy:AccessToken` and `Notifications:Apprise:Key`.
+  (`Notifications:Telegram`, `Notifications:Webhook`), and the top-level keys come from the shared options class or
+  `DirectlyReadKeys`.
+- `CleanarrEnvTemplate_HasNoValuesForSecrets` adds `Notifications:Telegram:BotToken`, `Notifications:Telegram:ChatId`,
+  `Notifications:Webhook:Url` and `Notifications:Webhook:AuthorizationHeader`, so the webhook placeholder is a comment,
+  not a value.
 - `atom TestDockerImage` must pass. The image needs no new network access: a notification is an ordinary outbound
   request from the container.
 
 ## 9. HTTP rules
 
-A new project, `src/Cleanarr.Notifications`, holds the three clients, independent of the web application and of every
+A new project, `src/Cleanarr.Notifications`, holds the two clients, independent of the web application and of every
 other integration, like the existing clients. Each is a typed `HttpClient` registered with:
 
 - `UseSocketsHttpHandler(handler => handler.AllowAutoRedirect = false)`, and a 3xx answer is `Redirected`, never success.
-  A followed redirect would send the token header to the address it names, and `SocketsHttpHandler` only clears
+  A followed redirect would send the webhook's header to the address it names, and `SocketsHttpHandler` only clears
   `Authorization` on a redirect ([AllowAutoRedirect](https://learn.microsoft.com/dotnet/api/system.net.http.socketshttphandler.allowautoredirect)).
-  `RedirectTests` adds all three.
+  `RedirectTests` adds both.
 - A final-request check, as AGENTS.md requires of every write: if the response's request has another method or
   address than the one sent (a handler that follows redirects was wired in), the send is `Redirected`. No message or
   log names the address or the `Location` header.
 - `RemoveAllLoggers()`.
-- `HttpClient.Timeout` from `Notifications:Timeout`, plus a bounded read of at most 4 KiB of the response body, which is
-  discarded. The body is never parsed beyond what a channel needs to classify (none of the three needs it).
-- Relative request paths with no leading slash, so a reverse-proxy prefix in the base URL is kept.
+- `HttpClient.Timeout` from `Notifications:Timeout`. Each send is classified by the HTTP status alone; the response body
+  is never read, parsed, logged or stored, and the response is disposed. This holds for Telegram too: a successful
+  `sendMessage` echoes the sent message, which can be several kilobytes, and a failure's `description` is free text, so
+  Cleanarr reads neither. That a Telegram failure always comes with a non-2xx status matching its `error_code` is
+  **assumed** (section 3.1); PR 1 confirms it against recorded answers, and if it does not hold, the client reads the
+  `ok` field only, from a body capped at 64 KiB.
+- Relative request paths with no leading slash, so a reverse-proxy prefix in the webhook URL's base is kept. The
+  Telegram base is fixed and has no prefix.
 - Exactly one request per send. No Polly or standard resilience handler: retries are the dispatcher's, under section
   6.4's rules.
 - `HttpClient.SendAsync` takes one token for the whole operation and has no point after the request is written at
@@ -601,21 +689,22 @@ other integration, like the existing clients. Each is a typed `HttpClient` regis
 
 Formats:
 
+- **Telegram:** `POST bot{token}/sendMessage` to `https://api.telegram.org/` with `Content-Type: application/json` and
+  the body `chat_id` (a JSON number), `text` (section 7.4), `link_preview_options: {"is_disabled": true}` and
+  `disable_notification`. Messages are silent (`disable_notification: true`) for `DryRunResults`, `Test`, and a digest
+  that carries no latched event; every other message, and every latched one, notifies. No `parse_mode`, `entities`,
+  `reply_markup`, `protect_content` or `message_thread_id` is sent. The token is in the path only, never in the body or
+  a query string.
 - **Webhook:** `POST` with `Content-Type: application/json` and the serialized `NotificationMessage` under a
   versioned schema name, `"schema": "cleanarr.notification.v1"`, plus `eventType` (the kind) to match the Radarr
-  convention.
-- **ntfy:** JSON publish to the server root with `topic`, `title`, `message`, `priority` (4 for a latched run, 3
-  otherwise), `tags`, and `click` set to the link when there is one. The message is cut to fit
-  4,096 bytes.
-- **Apprise:** `POST notify/{key}` with JSON `title`, `body`, `type` (`failure` for a latched run, `warning` for other
-  attention events and interrupted dry runs, `success` for `RunDeleted`, `info` otherwise) and `format: "text"`.
+  convention, `latched` (true when any run it carries is latched) and `text` (section 7.4).
 
 ## 10. Data model
 
 One migration, `AddNotifications`:
 
 - **`NotificationSettings`** (insert-only, like the automation policies): `Version`, `CreatedUtc`, one bool per event
-  toggle, one bool per channel kind (`WebhookEnabled`, `NtfyEnabled`, `AppriseEnabled`) and `IncludeTitles`. A missing
+  toggle, one bool per channel kind (`TelegramEnabled`, `WebhookEnabled`) and `IncludeTitles`. A missing
   row reads as the default: every configured channel enabled, the defaults in section 5.1, no titles.
 - **`NotificationChannels`**: `Channel` (enum, key) and `FirstEnabledUtc`, written once: the start time of the first
   process in which the channel was configured and enabled, captured before any hosted service starts. It is the start of the backlog limit (section 5.4).
@@ -651,9 +740,9 @@ adds no endpoint, so the anonymous allowlist is unchanged.
 
 The tab shows:
 
-- **Channels:** each of the three, "Configured" or "Not configured", the scheme and host for ntfy and Apprise, a plain
-  HTTP warning where it applies, an enable switch, and a **Send test** button. Unconfigured channels list the keys to set
-  and link to the README.
+- **Channels:** Telegram and the webhook, each "Configured" or "Not configured" and nothing more from its
+  configuration (section 8.3), the plain HTTP warning for a webhook that uses `http`, an enable switch, and a **Send
+  test** button. Unconfigured channels list the keys to set and link to the README.
 - **Events:** a switch per event kind (section 5.1), with the dry-run variants indented. The latched variants are
   shown on and fixed, with the reason.
 - **Titles:** the switch and the risk text (section 7.2), disabled unless `Notifications:AllowTitles` is true.
@@ -682,28 +771,48 @@ Saving creates a new `NotificationSettings` version. With no channel configured,
 ## 12. Logging and telemetry
 
 - Log lines: dispatcher tick summaries at Debug, failures at Warning, with channel kind, event kind, category, status
-  code, run ID and exception type names only.
+  code, run ID and exception type names only. Never a request, response, URI, token, chat ID or response body
+  (section 8.3).
 - Metrics in `CleanarrTelemetry`: `cleanarr.notifications.sent`, `.failed` and `.suppressed` (expired, digested,
-  disabled), tagged with `channel`, `kind` and `category`.
-- Traces: `AddHttpClientInstrumentation`'s filter excludes the notification hosts as it does Tautulli's, because the
-  host of a LAN ntfy or Apprise names a machine and the URL path may carry a key or token. The dispatcher's own
+  disabled), tagged with `channel`, `kind` and `category`. The metrics pipeline registers no HTTP client
+  instrumentation today; PR 1 keeps it that way, so no metric carries a URL.
+- Traces: `AddHttpClientInstrumentation`'s filter (`FilterHttpRequestMessage`, which today excludes only the Tautulli
+  host) also excludes every request to the fixed host `api.telegram.org` and to the configured webhook host, so no
+  span is created for a notification request at all. For Telegram this matters most: the span's `url.full` and
+  `url.path` would hold the token. `PrivacyActivityProcessor` already clears those tags on any span that does exist,
+  as a second layer, and `RecordException` stays off, so no exception event carries a message. The dispatcher's own
   activity, `cleanarr.notifications.tick`, carries counts only.
-- `PrivacyActivityProcessor` is unchanged; `TelemetryPrivacyTests` adds a case proving that no notification request
-  produces a span and no tag carries a configured value.
+- `PrivacyActivityProcessor` is unchanged; `TelemetryPrivacyTests` adds cases proving that no Telegram or webhook
+  request produces a span, and that no tag on any recorded span carries a configured value.
 
 ## 13. Tests
 
-All tests use simulated HTTP or E2E host fakes, never a live ntfy, Apprise or webhook.
+All tests use simulated HTTP or E2E host fakes, never the real Telegram API or a live webhook receiver. Secret tests use
+distinctive values that cannot appear by chance, for example a token `987654321:CLEANARR-TEST-TOKEN_zz9q`, a chat ID
+`-1009876543210123` and a webhook URL with a distinctive path and query, and assert each is absent.
 
 ### 13.1 `Cleanarr.Integrations.Tests`
 
-- Each client: request method, path, headers and JSON body against a recorded shape; a reverse-proxy prefix kept; a
-  2xx, 4xx, 5xx (503 as `ServerError`), 429, timeout, DNS, connection and TLS failure each mapped to its category, with only the
-  failures before the request was written marked retryable; one request per send, never a retry inside the client.
-- `RedirectTests` adds the three clients through their real registration.
-- No exception message, log line or category contains the configured URL, path, topic, key or token (distinctive
-  values, asserted absent).
-- Options validation: each rule in section 8.2, with messages that name the key and not the value.
+- Each client: request method, path, headers and JSON body against a recorded shape; for the webhook, a reverse-proxy
+  prefix kept; a 2xx, 4xx, 5xx (503 as `ServerError`), 429, timeout, DNS, connection and TLS failure each mapped to its
+  category, with only the failures before the request was written marked retryable; one request per send, never a
+  retry inside the client.
+- Telegram: the request goes to `https://api.telegram.org/bot{token}/sendMessage` with the token in the path only (not
+  the body, a query or a header); `chat_id` is a JSON number; `text` is the formatter's output with no `parse_mode`
+  or `entities`; link previews are off; `disable_notification` follows section 9. A 429 with a `retry_after` body is
+  `RateLimited`, final, and is never retried by the client or the dispatcher; 400, 401 and 403 answers, one with a
+  `migrate_to_chat_id` body, are `Rejected` and send nothing more. A `description` in an error body never appears in
+  an exception, log line or category.
+- Message text (section 7.4): a title holding every HTML and MarkdownV2 special character is sent unchanged; a message
+  over the cap drops whole lines, keeps the first line and the link, and never splits a surrogate pair.
+- `RedirectTests` adds both clients through their real registration.
+- No exception message, exception `ToString`, log line (through a capturing logger provider, with HTTP client logging
+  at its most verbose) or category contains the token, chat ID, webhook URL, its path or query, or the authorization
+  header. The options types' `ToString` prints none of them.
+- Options validation: each rule in section 8.2, with messages that name the key and not the value. Token values with
+  `/`, `?`, `#`, `%`, `.`, a space or a line break are refused, and so are a Shoutrrr `telegram://` URL and a full
+  `api.telegram.org` URL. Chat IDs `0`, `+5`, ` 5`, `5.0`, `1e3`, a number past 64 bits and `@channel` are refused;
+  `123456789` and `-1001234567890` are accepted.
 
 ### 13.2 `Cleanarr.Application.Tests`
 
@@ -728,12 +837,14 @@ All tests use simulated HTTP or E2E host fakes, never a live ntfy, Apprise or we
   startup becomes `Failed` with `Unknown`.
 - Kill switch: a row that repeats the previous state sends nothing; a pause and then a resume send two messages.
 - One message per run: an interrupted execute run with deleted items sends one `RunInterrupted` message; latched
-  variants are sent with their toggle off.
+  variants are sent with their toggle off, and are never silent on Telegram.
 - No tick work while `ActiveRunId` is set.
 - Payload allowlist: a reflection test that `NotificationMessage` has exactly the fields in section 7.1; for every event
   kind, the composed text of each channel contains no configured title unless both opt-ins are on, and never a path,
   refusal reason, skip detail, finding code, external ID or exception text taken from seeded data with distinctive
   values.
+- Delivery records: after sends that succeed, fail with each category and carry a Telegram error body, no
+  `NotificationSends` or `NotificationEvents` row holds the token, chat ID, webhook URL or any response text.
 - Independence: `AutomationRunner`, `DeletionAuditor`, the three management services (`RadarrMovieManagementService`,
   `SonarrSeriesManagementService`, `SonarrSeasonManagementService`) and both revalidators have no
   dependency on any type in `Cleanarr.Application.Notifications` or `Cleanarr.Notifications` (a reflection test over
@@ -756,18 +867,24 @@ All tests use simulated HTTP or E2E host fakes, never a live ntfy, Apprise or we
 - The E2E host gets a recording notification sink (an in-process fake channel, non-required, unconfigured by default,
   per X8) and an `Automation` scenario variant with it configured.
 - The settings tab renders configured and unconfigured channels, saves toggles, sends a test, and shows the history.
+  With a distinctive Telegram token and chat ID configured in the host, the tab's HTML and the delivery history contain
+  neither.
 - A dry run completed in the scenario with `DryRunResults` on appears in the sink and the history; with it off, nothing
   is sent.
 
 ## 14. PR breakdown
 
-### PR 1: `Cleanarr.Notifications` clients and configuration
+### PR 1: `Cleanarr.Notifications` Telegram and webhook clients and configuration
 
-- The three typed clients, their options, validation and registration (section 8.2), no dispatcher and no UI.
-- Integration tests, `RedirectTests`, startup validation tests, telemetry filter and its test.
+- The Telegram and webhook typed clients, the shared message formatter (section 7.4), their options, validation and
+  registration (section 8.2), no dispatcher and no UI.
+- Integration tests, `RedirectTests`, startup validation tests, the telemetry filter for the Telegram and webhook hosts
+  and its test, and the distinctive-value secret tests of section 13.1.
+- Confirms each Telegram fact marked **assumed** in section 3.1 that the client relies on (status codes for errors and
+  flood control, plain text without `parse_mode`, the length unit) against recorded answers, and records the result in
+  this design.
 - No README or AGENTS.md change yet: a configured channel sends nothing until PR 2, and the docs land with PR 3.
-- Can land at any time, before or after 08 PR 4. Done when the clients pass their tests and a configured channel only
-  validates and registers.
+- Can land at any time. Done when the clients pass their tests and a configured channel only validates and registers.
 
 ### PR 2: Events, dispatcher and persistence
 
@@ -775,8 +892,8 @@ All tests use simulated HTTP or E2E host fakes, never a live ntfy, Apprise or we
   `GetFinishedSinceAsync` and `GetEventsSinceAsync` (section 6.1); event detection, classification, payload
   building, the dispatcher, deduplication, backlog, digest, retries, retention, metrics.
 - Application, persistence and independence tests.
-- After 08 PR 4, so the execute events are tested against real execute runs. Done when every section 13.2 test passes
-  and the runner tests are unchanged.
+- After 08 PR 4 (shipped), so the execute events are tested against real execute runs. Done when every section 13.2
+  test passes and the runner tests are unchanged.
 
 ### PR 3: Settings tab, test send, history, and docs
 
@@ -786,15 +903,18 @@ All tests use simulated HTTP or E2E host fakes, never a live ntfy, Apprise or we
 
 ## 15. Documentation updates
 
-- **README.md (PR 3):** a "Notifications" section: what notifies and when, the three channels and how to configure
-  each (with `cleanarr.env` examples using placeholders), the title opt-in and its risk, the plain-HTTP warning, the
-  ntfy.sh topic warning, that delivery is at most once and may miss a message, and that notifications are not a
+- **README.md (PR 3):** a "Notifications" section: what notifies and when, the two channels and how to configure each
+  (with `cleanarr.env` examples using placeholders: creating a bot, finding the numeric chat ID, and that a Shoutrrr
+  URL is not accepted), the title opt-in and its risk, that Telegram messages always leave the network, the plain-HTTP
+  warning for the webhook, that delivery is at most once and may miss a message, and that notifications are not a
   liveness monitor (N10). Pages: the new settings tab.
 - **AGENTS.md (PR 3):** the routes table gains `/settings/notifications`; the architecture section gains the dispatcher
   rules (N1, N7 to N9), the payload allowlist and the independence test; Configuration and security gains the keys and
-  the rule that notification endpoints and secrets come only from configuration; Integration rules gain the three
-  clients under the redirect, logging and telemetry rules; Product context says notifications exist.
-- **ROADMAP.md:** this PR records "design under review". PR 3 removes the entry, following "Changing this roadmap".
+  the rule that notification endpoints and secrets come only from configuration; Integration rules gain the two
+  clients under the redirect, logging and telemetry rules, and the rule that the Telegram token is in the URL path and
+  must never reach a log, exception, trace, record or page; Product context says notifications exist.
+- **ROADMAP.md:** the design PR recorded "design under review", and the owner-decisions PR records it as accepted and
+  not yet built. PR 3 removes the entry, following "Changing this roadmap".
 - **Design 08:** PR 3 changes PR 5's heading from "optional, not planned" to point at this design, and marks O8 as
   settled by it.
 - **This design:** PR 3 marks it shipped and lists differences, per the owner decision on design docs.
@@ -803,31 +923,36 @@ All tests use simulated HTTP or E2E host fakes, never a live ntfy, Apprise or we
 
 | Risk | Effect | Mitigation |
 |---|---|---|
-| A topic, key or token leaks through a log, trace, exception or page | Anyone with it can read or post notifications | Section 8.3; tests with distinctive values; whole webhook URL treated as secret; telemetry filter |
-| Titles sent to a third party | Library contents and deletions disclosed | Off by default; needs configuration and UI; risk text; never in review events |
-| Public ntfy.sh topic guessed | Someone reads the notifications | README: use a long random topic, an access token, or a LAN server; payload has no titles by default |
+| The Telegram bot token leaks through a log, trace, exception, record or page | Anyone with it can post as the bot, read updates sent to it, and so reach every chat the bot is in, including the other tools that share it on the owner's server | Fixed HTTPS host; token in the path of a per-send relative URI only; `RemoveAllLoggers`; no request, response or URI ever logged or formatted; options types print no value; fixed-text exceptions; no HTTP client span for the host; nothing persisted or shown (section 8.3); tests with a distinctive token on every surface (section 13) |
+| A webhook URL or header leaks the same ways | Anyone with it can post to the receiver | The whole webhook URL treated as secret, with the same rules and tests |
+| Titles sent to a third party | Library contents and deletions disclosed; on Telegram they always leave the network and stay on Telegram's servers | Off by default; needs configuration and UI; risk text; never in review events |
+| The shared bot hits Telegram's per-bot limits | A 429 that Cleanarr's own hourly cap cannot prevent, because other senders use the same bot | 429 is final and recorded (section 6.4); the delivery history and the `/automation` line show the missed message; Cleanarr sends at most 12 messages an hour |
+| Telegram changes its error answers, or the facts marked **assumed** in section 3.1 do not hold | A failure looks like success, or the reverse | PR 1 confirms them against recorded answers; a success needs a 2xx status, and anything Cleanarr cannot place is `Unknown` and not retried |
+| A group chat is upgraded to a supergroup | Its old chat ID is refused (400, `migrate_to_chat_id`) | `Rejected`, shown in the history; the admin sets the new ID and restarts. The new ID is never followed automatically, because configuration is pinned |
 | Dispatcher write contends with an audit write | Audit write delayed by one short statement | Single-row writes, no transaction across a send, ticks skipped while a run is active (best effort), 30-second busy retry; residual risk stated in section 6.5 |
-| Notification client hangs | Dispatcher tick stalls | Client timeout, bounded body read; the dispatcher is its own hosted service and blocks nothing else |
+| Notification client hangs | Dispatcher tick stalls | Client timeout; the body is never read; the dispatcher is its own hosted service and blocks nothing else |
 | Missed notification (timeout, process stopped mid-send) | Admin not told | At most once by design; the delivery history and the `/automation` line show it; the pages remain the source of truth |
-| Duplicate notification | Nuisance | Retries only when no request byte was sent; `SendId` lets a receiver drop one anyway |
+| Duplicate notification | Nuisance | Retries only when no request byte was sent; `SendId` lets a webhook receiver drop one anyway |
 | Silence mistaken for health | Admin assumes all is well | N10, README, OTLP metrics for alerting on absence |
 | False "needs review" alarm | Admin checks an attempt that was fine | Second sighting required (section 5.3) |
-| Alert fatigue | Admin ignores messages | Skips never notify; dry-run results off; hourly cap with digest |
+| Alert fatigue | Admin ignores messages | Skips never notify; dry-run results off and silent on Telegram; hourly cap with digest |
 
-## 17. Open decisions for the owner
+## 17. Owner decisions
 
-| # | Question | Recommendation |
+The owner answered every decision on 2026-12-06. Each took the recommendation except O2.
+
+| # | Question | Answer (2026-12-06) |
 |---|---|---|
-| O1 | Event set and defaults (section 5.1)? | As stated: deleted, attention, interrupted, kill switch and review on; dry-run results, dry-run attention and dry-run interrupted off; skips never; latched runs cannot be turned off. |
-| O2 | Channels in v1? | Generic webhook, ntfy, Apprise API with a saved key. Discord, Telegram, Gotify and email through Apprise; build one directly only if Apprise proves a burden. |
-| O3 | Titles opt-in: UI only, configuration only, or both? | Both (N5). A hijacked admin session cannot start sending titles off the host. |
-| O4 | Remind about attempts that stay unresolved? | No in v1. The layout banner already shows them on every page; one message per attempt. Revisit with a daily digest if needed. |
-| O5 | Notify on Resume as well as Pause? | Yes. Resume re-enables deletion, so it is the more important of the two. |
-| O6 | Rate limits and backlog as constants (12 sends an hour, 24-hour event age, 7-day lookback, 60-second tick, 3 attempts)? | Yes, constants with tests; revisit after use. |
-| O7 | Delivery history retention? | 90 days. |
-| O8 | Allow plain `http` endpoints with a token? | Yes, with a startup warning and a settings-tab warning, because LAN servers often have no TLS. |
-| O9 | Sign webhook bodies (HMAC) in v1? | No. The optional `Authorization` header is enough on a LAN; add a signing key later if a receiver needs it. |
-| O10 | `Notifications:LinkBaseUrl` must be in `AllowedHosts`? | Yes, so a link can only point at an address Cleanarr answers on. |
+| O1 | Event set and defaults (section 5.1)? | As recommended: a run that deleted something, an attention stop or failure, an interrupted run, a kill-switch change and a new unresolved attempt are on by default; dry-run results, dry-run attention and dry-run interrupted are off; skipped runs never notify; latched runs cannot be turned off. |
+| O2 | Channels in v1? | **Changed from the recommendation** (webhook, ntfy and Apprise with a saved key): a built-in **Telegram** channel and the **generic JSON webhook**. The owner's server already sends its alerts to one shared Telegram bot through the Bot API, with no relay service, and Cleanarr sends to the same bot and chat, configured as a bot token and a chat ID (no Shoutrrr URL). ntfy, Apprise, Discord, Gotify and email are possible later channels, not rejected (section 3.4). |
+| O3 | Titles opt-in: UI only, configuration only, or both? | Both, as recommended (N5). A hijacked admin session cannot start sending titles off the host. |
+| O4 | Remind about attempts that stay unresolved? | No, as recommended. The layout banner already shows them on every page; one message per attempt. |
+| O5 | Notify on Resume as well as Pause? | Yes, as recommended. Resume re-enables deletion, so it is the more important of the two. |
+| O6 | Rate limits and backlog as constants (12 sends an hour, 24-hour event age, 7-day lookback, 60-second tick, 3 attempts)? | Constants with tests, as recommended. |
+| O7 | Delivery history retention? | 90 days, as recommended. |
+| O8 | Allow plain `http` endpoints? | Yes, with a startup warning and a settings-tab warning, as recommended. This now applies only to the webhook, because Telegram is HTTPS only (section 8.2). |
+| O9 | Sign webhook bodies (HMAC) in v1? | No, as recommended. The optional `Authorization` header is enough on a LAN. |
+| O10 | `Notifications:LinkBaseUrl` must be in `AllowedHosts`? | Yes, as recommended, so a link can only point at an address Cleanarr answers on. |
 
 ## 18. Out of scope and interactions
 

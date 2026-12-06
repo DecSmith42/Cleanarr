@@ -81,8 +81,10 @@ Recorded 2026-11-28. These override the matching open decision in each design.
 - **Remaining item 1 and 2 decisions** (healthcheck, restart policy, base image pinning, sample location, HSTS, origin
   guard) take the design's recommendation.
 - **06 PR 6a-c approved (2026-12-05):** build the three optional design 06 PR 6 items, each its own PR, in order.
-- **08 PR 5 notifications:** design requested (2026-12-05). [Design 10](10-automation-notifications.md) is the
-  proposal, under review; nothing is built until the owner accepts it.
+- **08 PR 5 notifications (2026-12-06):** [design 10](10-automation-notifications.md) is accepted. The owner answered
+  its open decisions O1-O10 with the recommendations except O2: v1 builds a Telegram channel (a bot token and a chat
+  ID, sent to the same shared bot the owner's server already uses) and the generic JSON webhook, and ntfy and Apprise
+  become possible later channels.
 - **Recycle-bin warning approved, hardlink detection not (2026-12-05):** design 07 optional PR 7 ships the read-only
   recycle-bin warning (open decision 7). Open decision 6 stays document only, so optional PR 8 is not built.
 - **Design docs after shipping:** keep each one, marked shipped, as an architecture record. The PR that ships an item
@@ -223,5 +225,6 @@ and 06 both follow this.
 14. 09 PRs 1-4 (Seerr stage 2). In progress: PR 1 (the Seerr and Tautulli user reads). PR 2 follows PR 1. PR 3
     (the clearing foundation) builds on 08 PR 4, because both change `DeletionAuditor` and the automated path. PR 4
     follows PR 3.
-15. Under review: 08 PR 5, notifications ([design 10](10-automation-notifications.md)). If accepted, its three
-    PRs can land in order now that 08 PR 4 has shipped.
+15. 08 PR 5, notifications ([design 10](10-automation-notifications.md), accepted 2026-12-06). Its three PRs land in
+    order: PR 1, the Telegram and webhook clients and configuration; PR 2, events, dispatcher and persistence; PR 3,
+    the settings tab and documentation. 08 PR 4 has shipped, so nothing blocks PR 1.
