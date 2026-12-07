@@ -206,6 +206,13 @@ internal interface IPlaywrightHelper : IBuildAccessor
                 catch (InvalidOperationException) { }
                 catch (Win32Exception) { }
                 catch (NotSupportedException) { }
+                catch (AggregateException exception)
+                {
+                    // Kill(true) collects the children it could not stop; the run's own result must still stand.
+                    Logger.LogWarning("Could not stop every process under Playwright driver (PID {ProcessId}): {Message}",
+                        process.Id,
+                        exception.Message);
+                }
             }
     }
 
