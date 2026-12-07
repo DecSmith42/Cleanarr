@@ -606,7 +606,7 @@
 
     /// <summary>
     ///     Saves the protection form. The service finishes the write even if this panel closes meanwhile, and logs a
-    ///     failure; the panel token only stops the refresh that follows. Disposal disposes <c>_lifetime</c>, so it is
+    ///     failure; it reads the panel token only to log a write that outlived the panel. Disposal disposes <c>_lifetime</c>, so it is
     ///     checked, not read, after the write. Any failure is shown, so a protection that did not save never looks saved.
     /// </summary>
     private async Task SaveProtectionAsync()
@@ -641,7 +641,7 @@
                         ? _rule.SeasonNumber ?? throw new ArgumentException("A season number (0 or more) is required.")
                         : null,
                 },
-                CancellationToken.None);
+                _lifetime.Token);
 
             if (_lifetime.IsCancellationRequested)
                 return;
@@ -669,7 +669,7 @@
 
         try
         {
-            await SettingsService.DeactivateProtectionRuleAsync(id, CancellationToken.None);
+            await SettingsService.DeactivateProtectionRuleAsync(id, _lifetime.Token);
 
             if (_lifetime.IsCancellationRequested)
                 return;

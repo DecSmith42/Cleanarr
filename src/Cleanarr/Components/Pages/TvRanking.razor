@@ -1424,9 +1424,10 @@
 
         try
         {
-            // The service finishes the save even if this page closes meanwhile, and logs a failure; the page token only
-            // stops the refresh that follows. Disposal disposes _lifetime, so it is checked, not read, after the save.
-            await SettingsService.SaveProtectionRuleAsync(rule, CancellationToken.None);
+            // The service finishes the save even if this page closes meanwhile, and logs a failure; it reads the page
+            // token only to log a save that outlived the page. Disposal disposes _lifetime, so it is checked, not read,
+            // after the save.
+            await SettingsService.SaveProtectionRuleAsync(rule, _lifetime.Token);
 
             if (_lifetime.IsCancellationRequested)
                 return;
