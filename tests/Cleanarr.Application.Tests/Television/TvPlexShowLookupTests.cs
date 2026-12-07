@@ -88,7 +88,7 @@ public sealed class TvPlexShowLookupTests
     }
 
     [Fact]
-    public async Task PlexResolvedShowIsCheckedForSeasonNumberingUnderItsCurrentKey()
+    public async Task PlexResolvedHistoryLeavesSeasonNumberingUnverified()
     {
         var tautulli = StaleHistory(TvTestData.SeasonRow(1, 1, 1, StaleKey) with
         {
@@ -100,9 +100,28 @@ public sealed class TvPlexShowLookupTests
         var result = await Watch(tautulli, new(), PlexWithShow("tvdb://101", "tmdb://201"))
             .GatherAsync([TvTestData.SeasonInput()], TvTestData.SeasonsOn, TvTestData.Now);
 
+        // Whole-series activity counts, but historical season numbers predate the rekey, so seasons stay unverified
+        // even though today's numbering under the current key would agree.
         Assert.Equal(1, result.Aggregates[1].EpisodePlays);
-        Assert.Equal(1, result.Seasons[1].Aggregates![1].EpisodePlays);
-        Assert.Empty(result.Seasons[1].Findings);
+        Assert.Null(result.Seasons[1].Aggregates);
+        Assert.Equal(SeasonFindingCodes.WatchSeasonNumberingUnverified, Assert.Single(result.Seasons[1].Findings).Code);
+    }
+
+    [Fact]
+    public async Task ConflictBesideAUniqueIdentifierStillBoundsEverySeries()
+    {
+        // TVDb and TMDb name series 1 alone, but two IMDb IDs also name series 2: neither may be resolved.
+        var noImdb = TvTestData.Input() with
+        {
+            Identity = new(1, 101, 201, null),
+        };
+
+        var result = await Watch(StaleHistory(), new(),
+                PlexWithShow("tvdb://101", "tmdb://201", "imdb://tt9000001", "imdb://tt1002"))
+            .GatherAsync([noImdb, TvTestData.Input(2), TvTestData.Input(3)], new(), TvTestData.Now);
+
+        AssertUnresolved(result, 1, 2);
+        Assert.Equal(0, result.Aggregates[3].EpisodePlays);
     }
 
     [Fact]

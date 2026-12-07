@@ -184,10 +184,11 @@ public sealed class TvWatchAggregator(
                     rows[resolvedId]
                         .AddRange(group);
 
-                    // A show resolved through Plex is checked for season numbering under its current key: Plex no
-                    // longer knows the history's key.
+                    // A show resolved through Plex keeps the history's own key here, which Plex no longer knows, so
+                    // its season numbering stays unverified: the history's season and episode numbers predate the
+                    // rekey and are never checked against today's numbering. Whole-series activity still counts.
                     showKeys[resolvedId]
-                        .Add(state.CurrentShowKey ?? group.Key);
+                        .Add(group.Key);
                 }
                 else if (!state.SafelyOutsideLibrary)
                 {
@@ -315,9 +316,9 @@ public sealed class TvWatchAggregator(
 
             var ids = TvShowAncestry.ParseIds(result.Guids);
 
-            if (ids.HasAnyIdentifier && !ids.HasStableIdentifier)
+            if (ids.HasConflict)
             {
-                // Conflicting identifiers (two of one kind) resolve nothing, but every series they could name, and every
+                // Conflicting identifiers (two of one kind, even beside a unique one of another kind) resolve nothing, but every series they could name, and every
                 // series the title names, may own this history: all of them stay unresolved, none gets zero plays.
                 group.Bounded.AddRange(TvShowAncestry.PossiblyNamedBy(series, ids));
                 group.Bounded.AddRange(TitleBounds(group.Rows, series));
@@ -348,7 +349,6 @@ public sealed class TvWatchAggregator(
             }
 
             resolved++;
-            group.CurrentShowKey = result.ShowKey;
 
             try
             {
@@ -443,9 +443,6 @@ public sealed class TvWatchAggregator(
         public List<int> Bounded { get; } = [];
 
         public bool SafelyOutsideLibrary { get; set; }
-
-        /// <summary>The show's current Plex key, when it was resolved through Plex.</summary>
-        public int? CurrentShowKey { get; set; }
 
         /// <summary>Nothing has resolved, bounded or excluded the show yet.</summary>
         public bool NeedsFallback => Resolved is null && !SafelyOutsideLibrary && Bounded.Count == 0;

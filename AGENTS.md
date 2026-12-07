@@ -1039,16 +1039,18 @@ exception, trace, record or page; the settings tab shows only "Configured" or "N
   Plex can give shows new rating keys (a library move or rescan) while Tautulli history keeps the old ones, whose
   metadata then fails. Before the title step, a show key with nothing resolved, bounded or excluded is looked up in Plex
   (`TvPlexShowLookup`) through up to two of its rows' `plex://episode/` GUIDs, most recent first: the TV sections, then
-  each section filtered by GUID, then the episode's show with `includeGuids=1`. Plex does not document the `guid`
-  filter (python-plexapi uses it), so only exactly one item, the requested GUID, type `episode`, with a show key whose
-  metadata is type `show`, is trusted; anything else falls to the title step, which only bounds. The show's GUIDs
-  then go through `TvShowAncestry.Resolve`; conflicting identifiers (two of one kind) leave every series they could name
-  (including any with no identifier of that kind) and every series the title names unresolved. A resolution is cached under the old show key. On the run that
-  resolves it, season numbering is checked under the current key; later runs resolve it from the cache under the old
-  key. At most three lookups run at once, each limited to 20 seconds; after three failures in a row the rest of the run
-  is not tried, even if a lookup still in flight then succeeds. A failure or timeout leaves the show unresolved; only the caller's cancellation
-  cancels the run. Without a registered `IPlexClient` the step is skipped. One information line per run
-  (`Cleanarr.Application.Television.TvWatchAggregator`) gives outcome counts, with no key, title or GUID.
+  each section filtered by GUID, then the episode's show with `includeGuids=1`. Plex does not document the `guid` filter
+  (python-plexapi uses it), so only exactly one item, the requested GUID, type `episode`, with a show key whose metadata
+  is type `show`, is trusted; anything else falls to the title step, which only bounds. The show's GUIDs then go through
+  `TvShowAncestry.Resolve`; conflicting identifiers (two of one kind, even beside a unique one of another kind) leave
+  every series they could name (including any with no identifier of that kind) and every series the title names
+  unresolved. A resolution is cached under the old show key. Season numbering for that history is checked under the old
+  key, which Plex no longer knows, so its season activity stays unverified: historical season and episode numbers
+  predate the rekey. At most three lookups run at once, each limited to 20 seconds; after three failures in a row the
+  rest of the run is not tried, even if a lookup still in flight then succeeds. A failure or timeout leaves the show
+  unresolved; only the caller's cancellation cancels the run. Without a registered `IPlexClient` the step is skipped.
+  One information line per run (`Cleanarr.Application.Television.TvWatchAggregator`) gives outcome counts, with no key,
+  title or GUID.
 - Season watch activity is attributed by Tautulli's season and episode numbers only after `TvSeasonWatchAttribution`
   proves Plex numbers the show as Sonarr does: every Plex episode of each resolved show key exists in Sonarr, and every
   Sonarr episode with a file is in Plex. A row without indexes, or naming an episode Sonarr lacks, gives

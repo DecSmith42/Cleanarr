@@ -140,5 +140,8 @@ internal static class TvShowAncestry
 
         /// <summary>Whether any identifier was named, including conflicting ones (two of one kind).</summary>
         public bool HasAnyIdentifier => Tvdb.Count > 0 || Tmdb.Count > 0 || Imdb.Count > 0;
+
+        /// <summary>Whether any kind of identifier was named more than once.</summary>
+        public bool HasConflict => Tvdb.Count > 1 || Tmdb.Count > 1 || Imdb.Count > 1;
     }
 }
