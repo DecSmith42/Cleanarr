@@ -677,7 +677,14 @@ Atom wrapper currently filters by scenario, not an arbitrary xUnit test expressi
 Review the generated screenshot, HTML, trace, console/page/request logs, and manifest under
 `artifacts\playwright\<scenario>\<test>_<route>_<viewport>\`. These artifacts are gitignored, must never be committed, and
 are diagnostic captures rather than screenshot baselines. The harness sanitizes secrets, authorization headers, and
-cookies and removes Playwright-owned processes and temporary databases after runs.
+cookies and removes its browser and temporary databases after runs.
+
+Before and after each run, `UiTest` and `UiTestHeadless` stop any Playwright driver still running from this checkout's
+`tests\Cleanarr.E2E.Tests\bin\` folder, with its whole process tree, which holds the Chromium processes, and log each one
+as a warning. Drivers from other checkouts or git worktrees are left alone, so several worktrees can run the suite at
+once. Chromium runs from the machine-wide `ms-playwright` cache, so a browser whose driver has already exited cannot be
+traced to a checkout and is not stopped. The start time is not checked, so a crashed earlier run's driver is stopped
+too, and two runs at once in the same checkout would stop each other.
 
 On Windows, Chromium intermittently gets `net::ERR_NO_BUFFER_SPACE` loading a page, an asset or the Blazor WebSocket,
 about once per 1,500 tests. It happens headed and headless, on CI and locally. A Chromium NetLog of one local failure

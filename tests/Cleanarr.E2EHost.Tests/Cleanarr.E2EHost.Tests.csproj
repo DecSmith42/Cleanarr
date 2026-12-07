@@ -25,6 +25,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Atom's Playwright cleanup selection, unit-tested here; no test project references the build project itself. -->
+    <Compile Include="..\..\_atom\PlaywrightProcessScope.cs" Link="Atom\PlaywrightProcessScope.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Cleanarr.Application\Cleanarr.Application.csproj" />
     <ProjectReference Include="..\..\src\Cleanarr.E2EHost\Cleanarr.E2EHost.csproj" />
   </ItemGroup>

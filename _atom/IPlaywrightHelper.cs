@@ -18,9 +18,10 @@ internal interface IPlaywrightHelper : IBuildAccessor
 
     async Task RunPlaywrightTest(bool headed, CancellationToken cancellationToken)
     {
-        await InstallPlaywright(cancellationToken);
+        // Leftovers from a crashed earlier run in this checkout would otherwise hold files in the build output.
+        StopStrayPlaywrightProcesses();
 
-        var startedAt = DateTime.UtcNow;
+        await InstallPlaywright(cancellationToken);
 
         var testProject = Projects.Cleanarr_E2E_Tests.Path(RootedFileSystem);
 
@@ -74,7 +75,7 @@ internal interface IPlaywrightHelper : IBuildAccessor
         }
         finally
         {
-            StopStrayPlaywrightProcesses(startedAt);
+            StopStrayPlaywrightProcesses();
             ReportNoBufferSpaceRetries(retryLogPath);
         }
     }
@@ -174,34 +175,38 @@ internal interface IPlaywrightHelper : IBuildAccessor
             cancellationToken);
     }
 
-    private void StopStrayPlaywrightProcesses(DateTime startedAt)
+    /// <summary>
+    ///     Stops Playwright drivers left running from this checkout's E2E build output, with their browser processes.
+    ///     Drivers of runs in other checkouts (other git worktrees) are left alone, because their executables lie outside
+    ///     this project's <c>bin</c> folder. Any start time counts, so leftovers from a crashed earlier run are stopped too;
+    ///     the price is that two simultaneous runs in the same checkout would stop each other's browsers.
+    /// </summary>
+    private void StopStrayPlaywrightProcesses()
     {
-        string[] names = ["node", "chrome", "chromium", "msedge"];
+        var testProjectDirectory = Projects.Cleanarr_E2E_Tests.Path(RootedFileSystem).Parent!;
+        var ownedDirectory = RootedFileSystem.Path.GetFullPath(RootedFileSystem.Path.Combine(testProjectDirectory, "bin"));
 
-        foreach (var name in names)
-        foreach (var process in Process.GetProcessesByName(name))
-            try
+        foreach (var process in Process.GetProcessesByName(PlaywrightProcessScope.DriverProcessName))
+            using (process)
             {
-                if (process.StartTime.ToUniversalTime() < startedAt)
-                    continue;
+                try
+                {
+                    if (!PlaywrightProcessScope.IsOwnedDriver(process.MainModule?.FileName,
+                            ownedDirectory,
+                            PlaywrightProcessScope.PlatformIgnoresCase))
+                        continue;
 
-                var path = process.MainModule?.FileName;
+                    // The whole tree: Chromium runs from the shared ms-playwright cache, so only its parentage ties it
+                    // to this checkout.
+                    process.Kill(true);
 
-                if (path is null ||
-                    (!path.Contains("\\ms-playwright\\", StringComparison.OrdinalIgnoreCase) &&
-                     !path.Contains("/ms-playwright/", StringComparison.OrdinalIgnoreCase) &&
-                     !path.Contains("\\.playwright\\", StringComparison.OrdinalIgnoreCase) &&
-                     !path.Contains("/.playwright/", StringComparison.OrdinalIgnoreCase)))
-                    continue;
-
-                process.Kill(true);
-
-                Logger.LogWarning("Stopped stray Playwright process {ProcessName} (PID {ProcessId}).",
-                    process.ProcessName,
-                    process.Id);
+                    Logger.LogWarning("Stopped stray Playwright driver (PID {ProcessId}) and its browser processes.",
+                        process.Id);
+                }
+                catch (InvalidOperationException) { }
+                catch (Win32Exception) { }
+                catch (NotSupportedException) { }
             }
-            catch (InvalidOperationException) { }
-            catch (Win32Exception) { }
     }
 
     private string FindPlaywrightScript(string testProjectDirectory, string configuration)
