@@ -431,7 +431,11 @@ public sealed class RankingInputGatherer(
                 markFailureRecorded();
             }
 
-            var sourceAvailable = ex is not HttpRequestException { StatusCode: HttpStatusCode.Unauthorized };
+            // A rejected key or a timed-out request would fail the same way for every remaining movie, so TMDb is not
+            // asked again in this run.
+            var sourceAvailable = ex is not (HttpRequestException { StatusCode: HttpStatusCode.Unauthorized }
+                or HttpRequestException { InnerException: TimeoutException }
+                or OperationCanceledException);
 
             return (null, null, sourceAvailable);
         }
@@ -451,13 +455,19 @@ public sealed class RankingInputGatherer(
             Source = source,
             ErrorMessage = ex switch
             {
-                OperationCanceledException => $"The {source} request timed out.",
+                OperationCanceledException => $"The {DisplayName(source)} request timed out.",
                 { Message.Length: > 0 } => ex.Message,
                 _ => ex.GetType()
                     .Name,
             },
             OccurredUtc = asOfUtc,
         };
+
+    /// <summary>The source as the product names it; the source names themselves are persisted keys.</summary>
+    private static string DisplayName(string source) =>
+        source == SourceNames.Tmdb
+            ? "TMDb"
+            : source;
 
     public static class SourceNames
     {

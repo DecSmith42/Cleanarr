@@ -205,7 +205,7 @@ public sealed class RankingInputGathererTests
     }
 
     [Fact]
-    public async Task GatherAsync_WhenTmdbTimesOut_RecordsOneTimeoutFailure()
+    public async Task GatherAsync_WhenTmdbTimesOut_RecordsOneTimeoutFailureAndSkipsRemainingMetadataRequests()
     {
         var metadata = new FakeMetadataProvider
         {
@@ -221,9 +221,32 @@ public sealed class RankingInputGathererTests
         var result = await gatherer.GatherAsync(Policy(), WatchAsOfUtc);
 
         Assert.Equal(2, result.Candidates.Count);
+        Assert.Equal([101], metadata.RequestedMovieIds);
         var failure = Assert.Single(result.Failures);
         Assert.Equal(RankingInputGatherer.SourceNames.Tmdb, failure.Source);
-        Assert.Equal("The Tmdb request timed out.", failure.ErrorMessage);
+        Assert.Equal("The TMDb request timed out.", failure.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task GatherAsync_WhenTmdbClientReportsTimeout_SkipsRemainingMetadataRequests()
+    {
+        // TmdbClient turns its own timeout into this exception.
+        var metadata = new FakeMetadataProvider
+        {
+            Failure = new HttpRequestException("The TMDb request timed out.", new TimeoutException()),
+        };
+
+        var gatherer = new RankingInputGatherer(new FakeInventory([Movie(1, 101), Movie(2, 102)]),
+            new FakeImportListProvider(new HashSet<int>()),
+            new FakeWatchAggregator(),
+            metadata,
+            new FakeSeerrRequestHistoryProvider());
+
+        var result = await gatherer.GatherAsync(Policy(), WatchAsOfUtc);
+
+        Assert.Equal(2, result.Candidates.Count);
+        Assert.Equal([101], metadata.RequestedMovieIds);
+        Assert.Equal(RankingInputGatherer.SourceNames.Tmdb, Assert.Single(result.Failures).Source);
     }
 
     [Fact]

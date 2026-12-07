@@ -667,7 +667,7 @@ public sealed class TautulliMovieIdentityCorrelatorTests
 
         Assert.Equal(keys.Count, results.Count);
         Assert.Equal(keys.Count, client.CallCount);
-        Assert.InRange(maxInFlight, 1, IMovieIdentityCorrelator.MaxConcurrentResolutions);
+        Assert.InRange(maxInFlight, 2, IMovieIdentityCorrelator.MaxConcurrentResolutions);
     }
 
     private static void InterlockedMax(ref int target, int value)
