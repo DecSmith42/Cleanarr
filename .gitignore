@@ -411,3 +411,6 @@ deploy/compose/.env
 deploy/compose/cleanarr.env
 deploy/compose/data/
 deploy/compose/Caddyfile
+
+# ASP.NET Core Data Protection key ring, created next to the local database
+data-protection-keys/

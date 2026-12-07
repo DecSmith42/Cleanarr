@@ -694,6 +694,9 @@ has sample Caddy, nginx and Compose configurations and troubleshooting; these ar
 - A session lasts 12 hours and is not extended by activity.
 - Signing out signs out every device.
 - Restarting Cleanarr signs everyone out.
+- The cookies are protected with keys kept on disk (see `DataProtection:KeysPath` in [Configure](#configure)). Those
+  keys survive a restart, so a sign-in page left open across a restart or an image update still submits, but the
+  session itself does not: the admin signs in again after every restart.
 - Open pages return to the sign-in page within about 30 seconds of a session ending, or on the next click. A deletion
   already running stops before its next item, and each refused item is recorded in the audit trail. A delete request
   already sent to Radarr or Sonarr cannot be recalled.
@@ -731,6 +734,7 @@ The application reads these configuration sections:
 | `Storage:MeasurementTimeout` | How long one volume measurement may take before that volume is withheld; defaults to 10 seconds, at most 5 minutes |
 | `Auth`, `AllowedHosts` | Admin login and allowed host names; see [First run](#first-run-set-up-the-admin-login) |
 | `ConnectionStrings:Cleanarr` | SQLite connection string; defaults to `Data Source=cleanarr.db` |
+| `DataProtection:KeysPath` | Directory for the keys that protect the session and antiforgery cookies; defaults to `data-protection-keys` next to the database file. Outside Windows startup sets its permissions to 700 (owner only), leaving a setgid bit inherited from a group-shared data directory in place. Startup fails if it cannot be created, written or given those permissions, and also when it is unset and the connection string names no plain database file (such as `:memory:`) |
 | `Telemetry:Enabled` | Optional OpenTelemetry export switch; export is also enabled when an OTLP endpoint is configured |
 | `Automation:AllowExecution` | Master switch for automated deletion; `false` (the default) or `true`. Read once at startup, so a change needs a restart; any other value stops startup. See [Automated cleanup](#automated-cleanup) |
 | `Notifications` | Optional notification channels (`Notifications:Telegram:*`, `Notifications:Webhook:*`), `Notifications:Timeout`, `Notifications:LinkBaseUrl` and `Notifications:AllowTitles`. Read once at startup; see [Notifications](#notifications) |
@@ -864,6 +868,8 @@ dotnet run --project src\Cleanarr\Cleanarr.csproj
 ```
 
 The development launch profile serves `http://localhost:5158` and `https://localhost:7264`.
+With the default settings, the database and the `data-protection-keys` directory are created in `src\Cleanarr`, and
+Git ignores both. On Windows the keys are encrypted with DPAPI for your user account.
 The application stops at startup with an error naming the missing setting until the admin login is configured.
 
 ### OpenTelemetry
@@ -926,7 +932,9 @@ first, or the container exits with an error naming the missing setting, includin
 The container runs as the non-root user `1654`, which cannot write to `/app`, so the default database path does not
 work there: the container exits at startup. Mount a data directory that user can write, and point the database at it,
 for example `--mount type=bind,source=/srv/cleanarr,target=/data` with
-`ConnectionStrings__Cleanarr="Data Source=/data/cleanarr.db"`.
+`ConnectionStrings__Cleanarr="Data Source=/data/cleanarr.db"`. The keys that protect the session and antiforgery
+cookies are then kept in `/data/data-protection-keys`, where they survive restarts. A restart still signs the admin
+out (see [Sessions](#sessions)).
 Also set `AllowedHosts` to the names you use: the default covers only `localhost`, `127.0.0.1`, and `[::1]`, so the
 container starts normally but answers a LAN IP or host name with a `400` response. Configure integrations, persistence, storage,
 and telemetry through environment variables or another deployment configuration provider; do not put credentials in the
@@ -954,8 +962,9 @@ To set it up:
 2. Copy `deploy/compose/` to a deployment directory. Copy `.env.example` to `.env` and `cleanarr.env.example` to
    `cleanarr.env`, then run `chmod 600 cleanarr.env`.
 3. Create the data directory on a local disk, never a network share, and give it to the image's user:
-   `mkdir data && sudo chown 1654:1654 data && chmod 700 data`. It holds the SQLite database, its journal files, and the
-   deletion audit trail.
+   `mkdir data && sudo chown 1654:1654 data && chmod 700 data`. It holds the SQLite database, its journal files, the
+   deletion audit trail, and the `data-protection-keys` directory, which holds the keys for the session and antiforgery
+   cookies. Outside Windows those keys are stored unencrypted, so keep the directory private to that user.
 4. Generate the password hash with `docker run --rm -it --network none cleanarr:latest hash-password`, and paste it into
    `cleanarr.env`. Do not use `docker compose run`, which would load `cleanarr.env` for no reason.
 5. Fill in `AllowedHosts` and the integration settings in `cleanarr.env`. List every name and address you type in the
@@ -969,7 +978,9 @@ To set it up:
 
 What the sample does:
 
-- It mounts `data/` at `/data` and sets `ConnectionStrings__Cleanarr=Data Source=/data/cleanarr.db`.
+- It mounts `data/` at `/data` and sets `ConnectionStrings__Cleanarr=Data Source=/data/cleanarr.db`, so the cookie keys
+  are kept in `/data/data-protection-keys` and survive restarts and image updates. A restart still signs the admin
+  out; see [Sessions](#sessions).
 - It mounts the movie and TV directories read-only at `/media/movies` and `/media/tv`, with `create_host_path: false`,
   so a mistyped path fails the start instead of creating an empty directory. Cleanarr only measures free space there;
   deletions always go through Radarr and Sonarr.
@@ -998,10 +1009,14 @@ Storage paths:
 
 Operations and limitations:
 
-- Back up by running `docker compose stop` and copying `data/`, including its `-wal` and `-shm` files. Migrations run
+- Back up by running `docker compose stop` and copying `data/`, including its `-wal` and `-shm` files and the
+  `data-protection-keys` directory. If that directory is lost or deleted, the next start creates new keys, and
+  sign-in pages left open from before must be reloaded. Migrations run
   forward only at startup, so back up before loading a newer image; an older image may not start against a migrated
   database.
 - Run one instance per data directory. The ranking lock and the one-at-a-time delete rule are per process.
+- When Cleanarr creates a key, the log warns that no XML encryptor is configured and the key may be stored
+  unencrypted. That is expected outside Windows; the directory's permissions are what protect the key.
 - The images are x64 only.
 - Environment variables, including the password hash and API keys, are visible to anyone who can run `docker inspect`.
   Docker access is already root-equivalent on the host. Keep `cleanarr.env` at mode 600, owned by the deploying user.
