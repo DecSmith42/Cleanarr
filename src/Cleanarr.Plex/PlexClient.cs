@@ -3,6 +3,9 @@ namespace Cleanarr.Plex;
 public sealed class PlexClient : IPlexClient
 {
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
+
+    // Case-sensitive: library metadata has both a "guid" string and a "Guid" array.
+    private static readonly JsonSerializerOptions LibrarySerializerOptions = new();
     private readonly HttpClient _httpClient;
 
     public PlexClient(HttpClient httpClient, IOptions<PlexOptions> options)
@@ -68,12 +71,202 @@ public sealed class PlexClient : IPlexClient
         return new(identity.Size, identity.Claimed, identity.MachineIdentifier, identity.Version);
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<string>> GetShowSectionKeysAsync(CancellationToken cancellationToken = default)
+    {
+        var envelope = await GetAsync<PlexSectionsEnvelope>("library/sections", "sections", cancellationToken)
+            .ConfigureAwait(false);
+
+        var directories = envelope?.MediaContainer?.Directory ?? [];
+        List<string> keys = [];
+
+        foreach (var directory in directories)
+        {
+            if (directory is null || !string.Equals(directory.Type, "show", StringComparison.Ordinal))
+                continue;
+
+            if (!IsDigits(directory.Key))
+                throw new InvalidOperationException("The Plex sections response contained an invalid section key.");
+
+            keys.Add(directory.Key!);
+        }
+
+        return keys
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<PlexEpisodeMatch>> FindEpisodesByGuidAsync(
+        string sectionKey,
+        string episodeGuid,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsDigits(sectionKey))
+            throw new ArgumentException("The Plex section key must contain only digits.", nameof(sectionKey));
+
+        if (!IsEpisodeGuid(episodeGuid))
+            throw new ArgumentException("The Plex episode GUID is not of the form plex://episode/<id>.",
+                nameof(episodeGuid));
+
+        // Two items are enough to tell one match from an ignored or loose filter, without reading a whole library.
+        var envelope = await GetAsync<PlexMetadataEnvelope>(
+                $"library/sections/{sectionKey}/all?type=4&guid={Uri.EscapeDataString(episodeGuid)}" +
+                "&X-Plex-Container-Start=0&X-Plex-Container-Size=2",
+                "episode search",
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        return (envelope?.MediaContainer?.Metadata ?? [])
+            .Select(item => item is null
+                ? new PlexEpisodeMatch(null, null, null)
+                : new(item.Guid, item.Type, ParseKey(item.GrandparentRatingKey)))
+            .ToArray();
+    }
+
+    /// <inheritdoc />
+    public async Task<PlexShowGuids> GetShowGuidsAsync(int ratingKey, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(ratingKey);
+
+        var envelope = await GetAsync<PlexMetadataEnvelope>(
+                $"library/metadata/{ratingKey.ToString(CultureInfo.InvariantCulture)}?includeGuids=1",
+                "metadata",
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        var items = envelope?.MediaContainer?.Metadata ?? [];
+
+        if (items.Count != 1 || items[0] is not { } item || ParseKey(item.RatingKey) is not { } key)
+            throw new InvalidOperationException("The Plex metadata response did not contain exactly one item.");
+
+        var guids = (item.Guids ?? [])
+            .Select(g => g?.Id)
+            .Prepend(item.Guid)
+            .Where(g => !string.IsNullOrWhiteSpace(g))
+            .Select(g => g!)
+            .ToArray();
+
+        return new(key, item.Type, guids);
+    }
+
+    private async Task<T?> GetAsync<T>(string requestUri, string name, CancellationToken cancellationToken)
+        where T : class
+    {
+        using var response = await _httpClient
+            .GetAsync(requestUri, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException(
+                $"The Plex {name} request failed with HTTP status code {(int)response.StatusCode}.",
+                null,
+                response.StatusCode);
+
+        try
+        {
+            await using var content = await response
+                .Content
+                .ReadAsStreamAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            return await JsonSerializer
+                .DeserializeAsync<T>(content, LibrarySerializerOptions, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException($"The Plex {name} response was not valid JSON.");
+        }
+    }
+
+    private static bool IsDigits(string? value) =>
+        !string.IsNullOrEmpty(value) && value.Length <= 10 && value.All(char.IsAsciiDigit);
+
+    private static bool IsEpisodeGuid(string? value) =>
+        value is not null &&
+        Regex.IsMatch(value,
+            "^plex://episode/[A-Za-z0-9]{1,64}$",
+            RegexOptions.CultureInvariant,
+            TimeSpan.FromSeconds(1));
+
+    /// <summary>A positive rating key from a JSON string of digits or a JSON number, otherwise null.</summary>
+    private static int? ParseKey(JsonElement? element) =>
+        element switch
+        {
+            { ValueKind: JsonValueKind.String } e when IsDigits(e.GetString()) &&
+                                                       int.TryParse(e.GetString(),
+                                                           NumberStyles.None,
+                                                           CultureInfo.InvariantCulture,
+                                                           out var key) &&
+                                                       key > 0 => key,
+            { ValueKind: JsonValueKind.Number } e when e.TryGetInt32(out var key) && key > 0 => key,
+            _ => null,
+        };
+
     private void AddHeader(string name, string value)
     {
         if (!_httpClient.DefaultRequestHeaders.TryAddWithoutValidation(name, value))
             throw new OptionsValidationException(nameof(PlexOptions),
                 typeof(PlexOptions),
                 [$"{name} is not a valid HTTP header value."]);
+    }
+
+    private sealed class PlexSectionsEnvelope
+    {
+        [JsonPropertyName("MediaContainer")]
+        public PlexSectionsContainer? MediaContainer { get; init; }
+    }
+
+    private sealed class PlexSectionsContainer
+    {
+        [JsonPropertyName("Directory")]
+        public List<PlexSectionDirectory?>? Directory { get; init; }
+    }
+
+    private sealed class PlexSectionDirectory
+    {
+        [JsonPropertyName("key")]
+        public string? Key { get; init; }
+
+        [JsonPropertyName("type")]
+        public string? Type { get; init; }
+    }
+
+    private sealed class PlexMetadataEnvelope
+    {
+        [JsonPropertyName("MediaContainer")]
+        public PlexMetadataContainer? MediaContainer { get; init; }
+    }
+
+    private sealed class PlexMetadataContainer
+    {
+        [JsonPropertyName("Metadata")]
+        public List<PlexMetadataItem?>? Metadata { get; init; }
+    }
+
+    private sealed class PlexMetadataItem
+    {
+        [JsonPropertyName("ratingKey")]
+        public JsonElement? RatingKey { get; init; }
+
+        [JsonPropertyName("grandparentRatingKey")]
+        public JsonElement? GrandparentRatingKey { get; init; }
+
+        [JsonPropertyName("type")]
+        public string? Type { get; init; }
+
+        [JsonPropertyName("guid")]
+        public string? Guid { get; init; }
+
+        [JsonPropertyName("Guid")]
+        public List<PlexGuid?>? Guids { get; init; }
+    }
+
+    private sealed class PlexGuid
+    {
+        [JsonPropertyName("id")]
+        public string? Id { get; init; }
     }
 
     private sealed class PlexIdentityEnvelope

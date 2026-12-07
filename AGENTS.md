@@ -892,6 +892,12 @@ exception, trace, record or page; the settings tab shows only "Configured" or "N
 - Preserve source service and stable external identifiers when correlating media.
 - Radarr and Sonarr use authenticated `api/v3/system/status` probes. Plex `identity` is public and confirms reachability,
   not credential validity.
+- The Plex library reads (`GetShowSectionKeysAsync`, `FindEpisodesByGuidAsync`, `GetShowGuidsAsync`) serve only the
+  TV watch fallback. `FindEpisodesByGuidAsync` refuses a section key that is not digits or a GUID not of the form
+  `plex://episode/<letters and digits>` before sending, and asks for at most two items. Rating keys must be positive
+  integers (a JSON number or a string of digits). Failures carry fixed text and the HTTP status, never the address. The
+  Plex client's default `HttpClient` logging is off, because the queries carry watch-history GUIDs. The E2E Plex fake
+  has no TV sections.
 - Keep status response models strict enough to reject missing required fields rather than accepting default JSON values.
 - Season source data (design 06 PR 1): season ranking reads `SonarrSeries.SeriesType`, `SonarrEpisodeFile.SeasonNumber`,
   the Tautulli history fields `ParentMediaIndex` and `MediaIndex`, and `ITautulliClient.GetChildrenMetadataAsync`
@@ -1025,6 +1031,20 @@ exception, trace, record or page; the settings tab shows only "Configured" or "N
   Seerr findings and every other series finding are still inherited, and whole-series ranking and deletion never read
   the setting. `SeasonInheritance.ExcludedProtectionCodesFor` and `Inherits` are the one statement of the exclusions,
   used by `SeasonProtectionEvaluator`, the shared revalidator's season entry point and the season service.
+- TV watch correlation (`TvWatchAggregator`) resolves each history show key from the identity cache, then Tautulli show
+  metadata, then the rows' GUIDs, by `TvShowAncestry`'s strict rules; a title only bounds which series stay unresolved.
+  Plex can give shows new rating keys (a library move or rescan) while Tautulli history keeps the old ones, whose
+  metadata then fails. Before the title step, a show key with nothing resolved, bounded or excluded is looked up in Plex
+  (`TvPlexShowLookup`) through up to two of its rows' `plex://episode/` GUIDs, most recent first: the TV sections, then
+  each section filtered by GUID, then the episode's show with `includeGuids=1`. Plex does not document the `guid`
+  filter (python-plexapi uses it), so only exactly one item, the requested GUID, type `episode`, with a show key whose
+  metadata is type `show`, is trusted; anything else falls to the title step, which only bounds. The show's GUIDs
+  then go through `TvShowAncestry.Resolve`, and a resolution is cached under the old show key. On the run that
+  resolves it, season numbering is checked under the current key; later runs resolve it from the cache under the old
+  key. At most three lookups run at once, each limited to 20 seconds; after three failures in a row the rest of the run
+  is not tried. A failure or timeout leaves the show unresolved; only the caller's cancellation
+  cancels the run. Without a registered `IPlexClient` the step is skipped. One debug line per run
+  (`Cleanarr.Application.Television.TvWatchAggregator`) gives outcome counts, with no key, title or GUID.
 - Season watch activity is attributed by Tautulli's season and episode numbers only after `TvSeasonWatchAttribution`
   proves Plex numbers the show as Sonarr does: every Plex episode of each resolved show key exists in Sonarr, and every
   Sonarr episode with a file is in Plex. A row without indexes, or naming an episode Sonarr lacks, gives

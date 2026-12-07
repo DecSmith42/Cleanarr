@@ -82,6 +82,200 @@ public sealed class PlexClientTests
             .CancellationToken.IsCancellationRequested);
     }
 
+    [Fact]
+    public async Task GetShowSectionKeysAsync_ReturnsOnlyShowSections()
+    {
+        const string json = """
+                            {
+                              "MediaContainer": {
+                                "Directory": [
+                                  { "key": "1", "type": "movie" },
+                                  { "key": "2", "type": "show" },
+                                  { "key": "7", "type": "show" },
+                                  { "key": "9", "type": "artist" }
+                                ]
+                              }
+                            }
+                            """;
+
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        var keys = await provider
+            .GetRequiredService<IPlexClient>()
+            .GetShowSectionKeysAsync();
+
+        Assert.Equal(["2", "7"], keys);
+        var request = Assert.Single(handler.Requests);
+        IntegrationTestServices.AssertJsonGet(request, "https://plex.example/proxy/plex/library/sections");
+        Assert.Equal("plex-token", request.Header("X-Plex-Token"));
+    }
+
+    [Theory]
+    [InlineData("""{"MediaContainer":{"Directory":[{"key":"../x","type":"show"}]}}""")]
+    [InlineData("""{"MediaContainer":{"Directory":[{"type":"show"}]}}""")]
+    [InlineData("""{"MediaContainer":""")]
+    public async Task GetShowSectionKeysAsync_RejectsInvalidResponses(string json)
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => provider
+            .GetRequiredService<IPlexClient>()
+            .GetShowSectionKeysAsync());
+
+        Assert.DoesNotContain("plex-token", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("plex.example", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FindEpisodesByGuidAsync_SendsTheFilterAndReadsTheShowKey()
+    {
+        const string json = """
+                            {
+                              "MediaContainer": {
+                                "size": 1,
+                                "Metadata": [
+                                  {
+                                    "ratingKey": "9001",
+                                    "type": "episode",
+                                    "guid": "plex://episode/5d9c0000000000000000aa01",
+                                    "grandparentRatingKey": "777",
+                                    "grandparentTitle": "Synthetic show"
+                                  }
+                                ]
+                              }
+                            }
+                            """;
+
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        var matches = await provider
+            .GetRequiredService<IPlexClient>()
+            .FindEpisodesByGuidAsync("2", "plex://episode/5d9c0000000000000000aa01");
+
+        var match = Assert.Single(matches);
+        Assert.Equal("plex://episode/5d9c0000000000000000aa01", match.Guid);
+        Assert.Equal("episode", match.Type);
+        Assert.Equal(777, match.GrandparentRatingKey);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal("/proxy/plex/library/sections/2/all", request.Uri.AbsolutePath);
+        var query = request.Query();
+        Assert.Equal("4", query["type"]);
+        Assert.Equal("plex://episode/5d9c0000000000000000aa01", query["guid"]);
+        Assert.Equal("2", query["X-Plex-Container-Size"]);
+        Assert.Contains("guid=plex%3A%2F%2Fepisode%2F", request.Uri.Query, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"MediaContainer":{"size":0}}""", null)]
+    [InlineData("""{"MediaContainer":{"Metadata":[{"type":"episode","guid":"plex://episode/a1","grandparentRatingKey":"x7"}]}}""", "none")]
+    [InlineData("""{"MediaContainer":{"Metadata":[{"type":"episode","guid":"plex://episode/a1","grandparentRatingKey":0}]}}""", "none")]
+    [InlineData("""{"MediaContainer":{"Metadata":[{"type":"episode","guid":"plex://episode/a1","grandparentRatingKey":42}]}}""", "42")]
+    public async Task FindEpisodesByGuidAsync_ParsesShowKeysStrictly(string json, string? expectedKey)
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        var matches = await provider
+            .GetRequiredService<IPlexClient>()
+            .FindEpisodesByGuidAsync("2", "plex://episode/a1");
+
+        if (expectedKey is null)
+            Assert.Empty(matches);
+        else
+            Assert.Equal(expectedKey == "none" ? null : int.Parse(expectedKey, System.Globalization.CultureInfo.InvariantCulture),
+                Assert.Single(matches).GrandparentRatingKey);
+    }
+
+    [Theory]
+    [InlineData("2", "plex://show/5d9c")]
+    [InlineData("2", "plex://episode/5d9c&type=1")]
+    [InlineData("2", "tvdb://123")]
+    [InlineData("2/../3", "plex://episode/5d9c")]
+    [InlineData("", "plex://episode/5d9c")]
+    public async Task FindEpisodesByGuidAsync_RefusesMalformedInputBeforeSending(string section, string guid)
+    {
+        var handler = SnapshotHttpMessageHandler.Returning("{}");
+        await using var provider = CreateProvider(handler);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => provider
+            .GetRequiredService<IPlexClient>()
+            .FindEpisodesByGuidAsync(section, guid));
+
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task GetShowGuidsAsync_ReturnsTheShowGuidAndItsExternalGuids()
+    {
+        const string json = """
+                            {
+                              "MediaContainer": {
+                                "Metadata": [
+                                  {
+                                    "ratingKey": "777",
+                                    "type": "show",
+                                    "guid": "plex://show/5d9c0000000000000000bb01",
+                                    "Guid": [
+                                      { "id": "imdb://tt0000001" },
+                                      { "id": "tmdb://201" },
+                                      { "id": "tvdb://101" }
+                                    ]
+                                  }
+                                ]
+                              }
+                            }
+                            """;
+
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        var show = await provider
+            .GetRequiredService<IPlexClient>()
+            .GetShowGuidsAsync(777);
+
+        Assert.Equal(777, show.RatingKey);
+        Assert.Equal("show", show.Type);
+        Assert.Equal(["plex://show/5d9c0000000000000000bb01", "imdb://tt0000001", "tmdb://201", "tvdb://101"],
+            show.Guids);
+
+        IntegrationTestServices.AssertJsonGet(Assert.Single(handler.Requests),
+            "https://plex.example/proxy/plex/library/metadata/777?includeGuids=1");
+    }
+
+    [Theory]
+    [InlineData("""{"MediaContainer":{}}""")]
+    [InlineData("""{"MediaContainer":{"Metadata":[{"type":"show"}]}}""")]
+    [InlineData("""{"MediaContainer":{"Metadata":[{"ratingKey":"1","type":"show"},{"ratingKey":"2","type":"show"}]}}""")]
+    [InlineData("""not json""")]
+    public async Task GetShowGuidsAsync_RejectsAnythingButOneItem(string json)
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => provider
+            .GetRequiredService<IPlexClient>()
+            .GetShowGuidsAsync(777));
+    }
+
+    [Fact]
+    public async Task LibraryRequestsFailWithTheStatusAndNoAddress()
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(HttpStatusCode.NotFound);
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => provider
+            .GetRequiredService<IPlexClient>()
+            .GetShowGuidsAsync(777));
+
+        Assert.Equal(HttpStatusCode.NotFound, exception.StatusCode);
+        Assert.DoesNotContain("plex.example", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("777", exception.Message, StringComparison.Ordinal);
+    }
+
     private static ServiceProvider CreateProvider(SnapshotHttpMessageHandler handler) =>
         IntegrationTestServices.Build<IPlexClient>(handler,
             services => services.AddPlexClient(options =>

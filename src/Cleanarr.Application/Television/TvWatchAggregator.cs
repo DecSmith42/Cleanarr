@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Cleanarr.Domain.Television;
+using Cleanarr.Plex;
 using Cleanarr.Sonarr;
 using Microsoft.Extensions.Options;
 
@@ -43,11 +44,19 @@ public interface ITvWatchAggregator
         CancellationToken cancellationToken = default);
 }
 
+/// <summary>
+///     Correlates Tautulli episode history with Sonarr series by each show's stable identifiers. When Tautulli can no
+///     longer describe a show key and the history GUIDs name no identifier, the show is looked up in Plex through its
+///     episodes' <c>plex://episode/</c> GUIDs (see <see cref="TvPlexShowLookup" />); without a Plex client that step is
+///     skipped.
+/// </summary>
 public sealed class TvWatchAggregator(
     ITautulliClient client,
     ITvIdentityMappingCache cache,
     IOptions<TautulliOptions> tautulliOptions,
-    IOptions<SonarrOptions> sonarrOptions
+    IOptions<SonarrOptions> sonarrOptions,
+    IPlexClient? plex = null,
+    ILogger<TvWatchAggregator>? logger = null
 ) : ITvWatchAggregator
 {
     public async Task<TvWatchResult> GatherAsync(
@@ -94,12 +103,13 @@ public sealed class TvWatchAggregator(
                 .Where(r => ActivityUtc(r) >= since && ActivityUtc(r) <= now)
                 .ToArray();
 
+            List<ShowGroup> groups = [];
+
             foreach (var group in inWindow.GroupBy(r => r.GrandparentRatingKey!.Value))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                int? resolved = null;
-                var bounded = new List<int>();
-                var safelyOutsideLibrary = false;
+                var state = new ShowGroup(group);
+                groups.Add(state);
 
                 try
                 {
@@ -121,10 +131,10 @@ public sealed class TvWatchAggregator(
                             .ToArray();
 
                         if (matches.Length == 1 && matches[0].Identity.SonarrId == cached.SonarrId)
-                            resolved = cached.SonarrId;
+                            state.Resolved = cached.SonarrId;
                     }
 
-                    if (resolved is null)
+                    if (state.Resolved is null)
                     {
                         var metadata = await client
                             .GetShowMetadataAsync(group.Key, cancellationToken)
@@ -134,15 +144,11 @@ public sealed class TvWatchAggregator(
                             throw new InvalidOperationException("Show ancestry identity mismatch.");
 
                         var ids = TvShowAncestry.ParseIds(metadata);
-                        resolved = TvShowAncestry.Resolve(series, ids, bounded, out safelyOutsideLibrary);
+                        state.Resolved = TvShowAncestry.Resolve(series, ids, state.Bounded, out var outside);
+                        state.SafelyOutsideLibrary = outside;
 
-                        if (resolved is { } id &&
-                            instance is not null &&
-                            series.Single(s => s.Identity.SonarrId == id)
-                                .Identity is { TmdbId: { } tmdbId } identity)
-                            await cache
-                                .SaveAsync(new(instance, sourceKey, id, identity.TvdbId, tmdbId, now),
-                                    cancellationToken)
+                        if (state.Resolved is { } id)
+                            await SaveMappingAsync(instance, sourceKey, id, series, now, cancellationToken)
                                 .ConfigureAwait(false);
                     }
                 }
@@ -155,13 +161,22 @@ public sealed class TvWatchAggregator(
                     // Untrusted exception text may contain a credential-bearing Tautulli URI.
                 }
 
-                if (resolved is null && !safelyOutsideLibrary && bounded.Count == 0)
+                if (state.NeedsFallback)
                 {
                     var historyIds = TvShowAncestry.ParseIds(group.Select(r => r.Guid));
-                    resolved = TvShowAncestry.Resolve(series, historyIds, bounded, out safelyOutsideLibrary);
+                    state.Resolved = TvShowAncestry.Resolve(series, historyIds, state.Bounded, out var outside);
+                    state.SafelyOutsideLibrary = outside;
                 }
+            }
 
-                if (resolved is null && !safelyOutsideLibrary && bounded.Count == 0)
+            await ResolveThroughPlexAsync(groups, series, instance, now, cancellationToken)
+                .ConfigureAwait(false);
+
+            foreach (var state in groups)
+            {
+                var group = state.Rows;
+
+                if (state.NeedsFallback)
                 {
                     var titles = group
                         .Select(r => TvShowAncestry.NormalizeTitle(r.GrandparentTitle))
@@ -170,24 +185,26 @@ public sealed class TvWatchAggregator(
                         .ToArray();
 
                     if (titles.Length == 1)
-                        bounded.AddRange(series
+                        state.Bounded.AddRange(series
                             .Where(s => TvShowAncestry.NormalizeTitle(s.Title) == titles[0])
                             .Select(s => s.Identity.SonarrId));
                 }
 
-                if (resolved is { } resolvedId)
+                if (state.Resolved is { } resolvedId)
                 {
                     rows[resolvedId]
                         .AddRange(group);
 
+                    // A show resolved through Plex is checked for season numbering under its current key: Plex no
+                    // longer knows the history's key.
                     showKeys[resolvedId]
-                        .Add(group.Key);
+                        .Add(state.CurrentShowKey ?? group.Key);
                 }
-                else if (!safelyOutsideLibrary)
+                else if (!state.SafelyOutsideLibrary)
                 {
                     hasUnresolvedHistory = true;
 
-                    foreach (var id in bounded.Distinct())
+                    foreach (var id in state.Bounded.Distinct())
                         findings[id] =
                         [
                             new("watch-identity-unresolved",
@@ -257,6 +274,131 @@ public sealed class TvWatchAggregator(
         };
     }
 
+    /// <summary>
+    ///     Looks up in Plex every show that would otherwise fall to the title step, and resolves the GUIDs Plex holds for
+    ///     its current show by the usual strict rules. A resolution is cached under the history's show key, so later runs
+    ///     resolve it from the cache. Logs one debug line of outcome counts, with no key, title or GUID.
+    /// </summary>
+    private async Task ResolveThroughPlexAsync(
+        IReadOnlyList<ShowGroup> groups,
+        IReadOnlyList<SeriesScoringInput> series,
+        string? instance,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (plex is null)
+            return;
+
+        var pending = groups
+            .Where(g => g.NeedsFallback)
+            .Select(g => (Group: g, Guids: TvPlexShowLookup.EpisodeGuids(g.Rows)))
+            .Where(p => p.Guids.Count > 0)
+            .ToArray();
+
+        if (pending.Length == 0)
+            return;
+
+        var results = await new TvPlexShowLookup(plex)
+            .LookupAsync(pending.ToDictionary(p => p.Group.Rows.Key, p => p.Guids), cancellationToken)
+            .ConfigureAwait(false);
+
+        int resolved = 0, notFound = 0, unexpected = 0, noIdentifiers = 0, ambiguous = 0, outsideLibrary = 0, failed = 0;
+
+        foreach (var (group, _) in pending)
+        {
+            var result = results.GetValueOrDefault(group.Rows.Key) ?? TvPlexLookupResult.Of(TvPlexLookupOutcome.Failed);
+
+            switch (result.Outcome)
+            {
+                case TvPlexLookupOutcome.NotFound:
+                    notFound++;
+
+                    continue;
+                case TvPlexLookupOutcome.Unexpected:
+                    unexpected++;
+
+                    continue;
+                case TvPlexLookupOutcome.Failed:
+                    failed++;
+
+                    continue;
+            }
+
+            var ids = TvShowAncestry.ParseIds(result.Guids);
+
+            if (!ids.HasStableIdentifier)
+            {
+                // No single external GUID of any kind: Resolve could not decide, and the title step still bounds it.
+                noIdentifiers++;
+
+                continue;
+            }
+
+            group.Resolved = TvShowAncestry.Resolve(series, ids, group.Bounded, out var outside);
+            group.SafelyOutsideLibrary = outside;
+
+            if (group.Resolved is not { } id)
+            {
+                if (outside)
+                    outsideLibrary++;
+                else
+                    ambiguous++;
+
+                continue;
+            }
+
+            resolved++;
+            group.CurrentShowKey = result.ShowKey;
+
+            try
+            {
+                await SaveMappingAsync(instance,
+                        group.Rows.Key.ToString(CultureInfo.InvariantCulture),
+                        id,
+                        series,
+                        now,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (TvSourceFailure.IsExpected(ex))
+            {
+                // The resolution stands for this run; the next run looks the show up again.
+            }
+        }
+
+        logger?.LogDebug(
+            "Plex show lookup for stale TV history: {Resolved} resolved, {NotFound} not found, {Unexpected} unexpected " +
+            "results, {NoIdentifiers} without a usable identifier, {Ambiguous} ambiguous, {OutsideLibrary} outside the " +
+            "library, {Failed} failed.",
+            resolved,
+            notFound,
+            unexpected,
+            noIdentifiers,
+            ambiguous,
+            outsideLibrary,
+            failed);
+    }
+
+    private async Task SaveMappingAsync(
+        string? instance,
+        string sourceKey,
+        int sonarrId,
+        IReadOnlyList<SeriesScoringInput> series,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (instance is not null &&
+            series.Single(s => s.Identity.SonarrId == sonarrId)
+                .Identity is { TmdbId: { } tmdbId } identity)
+            await cache
+                .SaveAsync(new(instance, sourceKey, sonarrId, identity.TvdbId, tmdbId, now), cancellationToken)
+                .ConfigureAwait(false);
+    }
+
     private static DateTimeOffset ActivityUtc(TautulliEpisodeHistoryRecord row) =>
         DateTimeOffset.FromUnixTimeSeconds(row.Date);
 
@@ -270,6 +412,25 @@ public sealed class TvWatchAggregator(
                     $"sonarr-series:{sonarr.GetLeftPart(UriPartial.Path).TrimEnd('/')}";
 
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
+    }
+
+    /// <summary>One show key's in-window history rows and how far they have been resolved.</summary>
+    private sealed class ShowGroup(IGrouping<int, TautulliEpisodeHistoryRecord> rows)
+    {
+        public IGrouping<int, TautulliEpisodeHistoryRecord> Rows { get; } = rows;
+
+        public int? Resolved { get; set; }
+
+        /// <summary>Every series the show could still be.</summary>
+        public List<int> Bounded { get; } = [];
+
+        public bool SafelyOutsideLibrary { get; set; }
+
+        /// <summary>The show's current Plex key, when it was resolved through Plex.</summary>
+        public int? CurrentShowKey { get; set; }
+
+        /// <summary>Nothing has resolved, bounded or excluded the show yet.</summary>
+        public bool NeedsFallback => Resolved is null && !SafelyOutsideLibrary && Bounded.Count == 0;
     }
 
     private static RankingRunSourceFailure Failure(DateTimeOffset now, string message) =>

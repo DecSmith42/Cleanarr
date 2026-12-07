@@ -23,7 +23,9 @@ public static class PlexServiceCollectionExtensions
             .AddHttpClient<IPlexClient, PlexClient>()
             // Never follow a redirect: it would send the credential to whatever address the redirect names. A 3xx
             // reaches the client instead, which fails it.
-            .UseSocketsHttpHandler(static (handler, _) => handler.AllowAutoRedirect = false);
+            .UseSocketsHttpHandler(static (handler, _) => handler.AllowAutoRedirect = false)
+            // Library lookups carry watch-history GUIDs in the query: keep default request logging off, as for Tautulli.
+            .RemoveAllLoggers();
 
         return services;
     }
