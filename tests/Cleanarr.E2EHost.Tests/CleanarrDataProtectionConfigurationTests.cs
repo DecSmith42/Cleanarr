@@ -86,16 +86,18 @@ public sealed class CleanarrDataProtectionConfigurationTests : IDisposable
                 File.GetUnixFileMode(path));
     }
 
-    [Fact]
-    public void EnsureWritable_ExistingDirectoryOpenToOthers_IsTightenedTo700()
+    [Theory]
+    [InlineData(0b111_111_111)]
+    [InlineData(0b011_000_000)]
+    public void EnsureWritable_ExistingDirectoryWithAnotherMode_IsSetTo700(int mode)
     {
-        // Windows has no Unix modes; the keys there are encrypted with DPAPI instead.
+        // 777 is open to others; 300 lets the owner write but not list the keys. Windows has no Unix modes.
         if (OperatingSystem.IsWindows())
             return;
 
         var path = Path.Combine(_root, "open-keys");
         Directory.CreateDirectory(path);
-        File.SetUnixFileMode(path, (UnixFileMode)0b111_111_111);
+        File.SetUnixFileMode(path, (UnixFileMode)mode);
 
         CleanarrDataProtectionConfiguration.EnsureWritable(path);
 

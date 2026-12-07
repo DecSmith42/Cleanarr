@@ -118,8 +118,9 @@ public static class CleanarrDataProtectionConfiguration
 
     /// <summary>
     ///     Creates <paramref name="path" /> if needed and writes, flushes and deletes a probe file in it, or throws.
-    ///     Outside Windows the directory ends at mode 700: an existing directory open to its group or others is
-    ///     tightened, and refused if it cannot be, because the keys in it are not encrypted.
+    ///     Outside Windows the directory ends at mode 700: an existing directory with any other mode (open to its group or
+    ///     others, or missing an owner permission) is changed, and refused if it cannot be, because the keys in it are
+    ///     not encrypted and Data Protection must list them.
     /// </summary>
     public static void EnsureWritable(string path)
     {
@@ -155,7 +156,7 @@ public static class CleanarrDataProtectionConfiguration
 
         Directory.CreateDirectory(path, Private);
 
-        if ((File.GetUnixFileMode(path) & ~Private) == 0)
+        if (File.GetUnixFileMode(path) == Private)
             return;
 
         try
@@ -165,7 +166,7 @@ public static class CleanarrDataProtectionConfiguration
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             throw new InvalidOperationException(
-                $"Cleanarr will not start: the Data Protection key directory {path} is open to other users and its permissions cannot be changed to 700 ({exception.Message}). Use a directory the application's user owns, or set {KeysPathKey}.",
+                $"Cleanarr will not start: the Data Protection key directory {path} does not have mode 700 and its permissions cannot be changed to 700 ({exception.Message}). Use a directory the application's user owns, or set {KeysPathKey}.",
                 exception);
         }
     }

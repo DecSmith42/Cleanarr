@@ -766,7 +766,7 @@ options come from `Ranking`; free-space measurement comes from `Storage:Path`; p
 protects the session and antiforgery cookies, in `DataProtection:KeysPath`, by default `data-protection-keys` next to
 the database file, under the fixed application name `Cleanarr`, encrypted with DPAPI on Windows and unencrypted
 elsewhere. `EnsureCleanarrDataProtectionKeys` creates the directory, sets it to mode 700 outside Windows (refusing one it cannot
-tighten), and proves it writable with a flushed one-byte probe after the other startup checks and before migrations, so a refused configuration writes nothing to the data
+change), and proves it writable with a flushed one-byte probe after the other startup checks and before migrations, so a refused configuration writes nothing to the data
 directory. The session generation in `AdminSessions` is still per process, so a restart still signs the admin out.
 `Automation:AllowExecution` is the automation master switch: read once before
 `Build()`, pinned (a reload cannot change it), off when unset or blank, and startup fails, naming the key, for anything
