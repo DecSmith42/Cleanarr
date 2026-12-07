@@ -44,14 +44,17 @@ public static class NotificationLimits
 
     /// <summary>
     ///     Whether the dispatcher will still try <paramref name="send" /> again: it failed with a next attempt, has attempts
-    ///     left, and was created within the maximum event age. A send whose window passed while Cleanarr was stopped keeps
-    ///     its next attempt time but is never tried again.
+    ///     left, was created within the maximum event age, and its channel is one the dispatcher serves now
+    ///     (<paramref name="channelServed" />: configured and switched on in the saved settings). A send whose window
+    ///     passed while Cleanarr was stopped keeps its next attempt time but is never tried again. A send whose channel is
+    ///     switched off or no longer configured is not tried while that lasts; switched back on within the window, it is.
     /// </summary>
-    public static bool IsRetryPending(NotificationSendRecord send, DateTimeOffset now)
+    public static bool IsRetryPending(NotificationSendRecord send, bool channelServed, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(send);
 
-        return send is { Status: NotificationSendStatus.Failed, NextAttemptUtc: not null } &&
+        return channelServed &&
+               send is { Status: NotificationSendStatus.Failed, NextAttemptUtc: not null } &&
                send.Attempts < MaxAttempts &&
                send.CreatedUtc >= now - MaxEventAge;
     }

@@ -458,6 +458,86 @@ public sealed class NotificationSettingsServiceTests
     }
 
     [Fact]
+    public async Task RetryIsPromised_OnlyWhileTheChannelIsSwitchedOn()
+    {
+        _harness.SeedRun(AutomationMode.Execute,
+            AutomationRunStatus.Completed,
+            AutomationStopReason.TargetReached,
+            outcomes: [AutomationItemOutcome.Deleted]);
+
+        Client.Result = _ => NotificationSendResult.Failure(NotificationFailureCategory.Unreachable);
+
+        await _harness
+            .CreateDispatcher()
+            .RunTickAsync(CancellationToken.None);
+
+        var service = _harness.CreateSettingsService();
+
+        Assert.True(Assert.Single(await service.GetRunDeliveryFailuresAsync()).RetryDue);
+        Assert.True(Assert.Single((await service.GetAsync()).History).RetryPending);
+
+        // Switched off, the dispatcher's retry step no longer reads the channel, so nothing promises a retry.
+        await service.SaveAsync(NotificationSettings.Default with { TelegramEnabled = false });
+
+        var failure = Assert.Single(await service.GetRunDeliveryFailuresAsync());
+        var entry = Assert.Single((await service.GetAsync()).History);
+
+        Assert.NotNull(Assert.Single(_harness.Store.Sends).NextAttemptUtc);
+        Assert.False(failure.RetryDue);
+        Assert.False(entry.RetryPending);
+
+        // Switched back on within the window, the send is tried again, and the promise returns.
+        await service.SaveAsync(NotificationSettings.Default with { TelegramEnabled = true });
+
+        Assert.True(Assert.Single(await service.GetRunDeliveryFailuresAsync()).RetryDue);
+        Assert.True(Assert.Single((await service.GetAsync()).History).RetryPending);
+
+        _harness.Clock.UtcNow += TimeSpan.FromMinutes(1);
+
+        await _harness
+            .CreateDispatcher()
+            .RunTickAsync(CancellationToken.None);
+
+        Assert.Equal(2, Assert.Single(_harness.Store.Sends).Attempts);
+    }
+
+    [Fact]
+    public async Task RetryIsNotPromised_ForAChannelNoLongerConfigured()
+    {
+        _harness.WebhookConfigured = true;
+        _harness.Webhook = new RecordingNotificationClient();
+
+        _harness.SeedRun(AutomationMode.Execute,
+            AutomationRunStatus.Completed,
+            AutomationStopReason.TargetReached,
+            outcomes: [AutomationItemOutcome.Deleted]);
+
+        Client.Result = _ => NotificationSendResult.Failure(NotificationFailureCategory.Unreachable);
+
+        await _harness
+            .CreateDispatcher()
+            .RunTickAsync(CancellationToken.None);
+
+        Assert.True(Assert.Single(await _harness
+                .CreateSettingsService()
+                .GetRunDeliveryFailuresAsync())
+            .RetryDue);
+
+        // Restarted with the Telegram keys removed: the dispatcher never serves the channel, so its failed send is kept in
+        // the history with no retry promised, and /automation shows no line for a channel that is not configured.
+        _harness.TelegramConfigured = false;
+        var service = _harness.CreateSettingsService();
+
+        var telegram = Assert.Single((await service.GetAsync()).History,
+            entry => entry.Send.Channel == NotificationChannelKind.Telegram);
+
+        Assert.Equal(NotificationSendStatus.Failed, telegram.Send.Status);
+        Assert.NotNull(telegram.Send.NextAttemptUtc);
+        Assert.False(telegram.RetryPending);
+        Assert.Empty(await service.GetRunDeliveryFailuresAsync());
+    }
+
+    [Fact]
     public async Task History_ListsHeldAndExpiredEvents_AndLinksTheRunsASendCarried()
     {
         var run = _harness.SeedRun(AutomationMode.Execute,

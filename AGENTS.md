@@ -601,7 +601,8 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   a test waits up to 15 seconds for a tick that is sending, then reports Busy. `NotificationSettings` is insert-only and versioned (version 0 is the
   defaults); `SaveAsync` refuses while no channel is configured and keeps an unconfigured channel's switch and, without
   `AllowTitles`, the titles switch unchanged. `GetRunDeliveryFailuresAsync` feeds the `/automation` line from each
-  channel's latest run-kind send.
+  channel's latest run-kind send. That line and the history promise a retry only through `NotificationLimits.IsRetryPending`,
+  which also needs the channel configured and switched on in the saved settings, as the dispatcher's retry step does.
 
 Do not bypass these project boundaries by passing integration DTOs into domain logic, querying EF Core directly from
 components, or moving policy decisions into Razor pages.

@@ -29,6 +29,12 @@ public sealed record NotificationHistoryEntry
 
     /// <summary>The runs it carried, for links to their pages.</summary>
     public required IReadOnlyList<Guid> RunIds { get; init; }
+
+    /// <summary>
+    ///     Whether the dispatcher will try the send again: see <see cref="NotificationLimits.IsRetryPending" />, with the
+    ///     channel's configuration and its switch in the saved settings.
+    /// </summary>
+    public bool RetryPending { get; init; }
 }
 
 /// <summary>Everything the settings tab shows.</summary>
@@ -235,6 +241,7 @@ internal sealed class NotificationSettingsService(
                     .OfType<Guid>()
                     .Distinct()
                     .ToList(),
+                RetryPending = NotificationLimits.IsRetryPending(send, IsServed(send.Channel, settings), now),
             })
             .ToList();
 
@@ -391,6 +398,7 @@ internal sealed class NotificationSettingsService(
         CancellationToken cancellationToken = default)
     {
         var failures = new List<NotificationRunDeliveryFailure>();
+        NotificationSettings? settings = null;
 
         foreach (var channel in ChannelOrder.Where(configuration.IsConfigured))
         {
@@ -405,6 +413,10 @@ internal sealed class NotificationSettingsService(
                 .GetEventsForSendAsync(latest.Id, cancellationToken)
                 .ConfigureAwait(false);
 
+            settings ??= await store
+                .GetSettingsAsync(cancellationToken)
+                .ConfigureAwait(false);
+
             failures.Add(new()
             {
                 Channel = channel,
@@ -415,11 +427,18 @@ internal sealed class NotificationSettingsService(
                     .FirstOrDefault(),
                 FailureCategory = latest.FailureCategory ?? NotificationFailureCategory.Unknown,
                 HttpStatus = latest.HttpStatus,
-                RetryDue = NotificationLimits.IsRetryPending(latest, clock.UtcNow),
+                RetryDue = NotificationLimits.IsRetryPending(latest, IsServed(channel, settings), clock.UtcNow),
                 LastAttemptUtc = latest.LastAttemptUtc,
             });
         }
 
         return failures;
     }
+
+    /// <summary>
+    ///     Whether the dispatcher serves <paramref name="channel" />: configured, and switched on in the saved settings. Its
+    ///     retry step reads only these channels, so a failed send on any other is not tried again while that lasts.
+    /// </summary>
+    private bool IsServed(NotificationChannelKind channel, NotificationSettings settings) =>
+        configuration.IsConfigured(channel) && settings.IsChannelEnabled(channel);
 }
