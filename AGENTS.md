@@ -765,7 +765,7 @@ options come from `Ranking`; free-space measurement comes from `Storage:Path`; p
 `ConnectionStrings:Cleanarr`. `CleanarrDataProtectionConfiguration` persists the Data Protection key ring, which
 protects the session and antiforgery cookies, in `DataProtection:KeysPath`, by default `data-protection-keys` next to
 the database file, under the fixed application name `Cleanarr`, encrypted with DPAPI on Windows and unencrypted
-elsewhere. `EnsureCleanarrDataProtectionKeys` creates the directory, sets it to mode 700 outside Windows (refusing one it cannot
+elsewhere. `EnsureCleanarrDataProtectionKeys` creates the directory, sets its permission bits to 700 outside Windows, keeping any setgid, setuid or sticky bit (refusing one it cannot
 change), and proves it writable with a flushed one-byte probe after the other startup checks and before migrations, so a refused configuration writes nothing to the data
 directory. The session generation in `AdminSessions` is still per process, so a restart still signs the admin out.
 `Automation:AllowExecution` is the automation master switch: read once before

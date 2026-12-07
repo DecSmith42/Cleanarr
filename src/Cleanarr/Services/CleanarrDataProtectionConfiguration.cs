@@ -118,9 +118,9 @@ public static class CleanarrDataProtectionConfiguration
 
     /// <summary>
     ///     Creates <paramref name="path" /> if needed and writes, flushes and deletes a probe file in it, or throws.
-    ///     Outside Windows the directory ends at mode 700: an existing directory with any other mode (open to its group or
-    ///     others, or missing an owner permission) is changed, and refused if it cannot be, because the keys in it are
-    ///     not encrypted and Data Protection must list them.
+    ///     Outside Windows the directory's permission bits end at 700: an existing directory open to its group or others,
+    ///     or missing an owner permission, is changed, and refused if it cannot be, because the keys in it are not
+    ///     encrypted and Data Protection must list them. Setuid, setgid and sticky bits are left as they are.
     /// </summary>
     public static void EnsureWritable(string path)
     {
@@ -154,19 +154,27 @@ public static class CleanarrDataProtectionConfiguration
     {
         const UnixFileMode Private = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 
+        const UnixFileMode Permissions = Private |
+                                         UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
+                                         UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+
         Directory.CreateDirectory(path, Private);
 
-        if (File.GetUnixFileMode(path) == Private)
+        // Only the permission bits must be 700. Setuid, setgid and sticky are kept: a directory created in a setgid,
+        // group-shared data directory inherits setgid and is 2700, which is still private.
+        var mode = File.GetUnixFileMode(path);
+
+        if ((mode & Permissions) == Private)
             return;
 
         try
         {
-            File.SetUnixFileMode(path, Private);
+            File.SetUnixFileMode(path, (mode & ~Permissions) | Private);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             throw new InvalidOperationException(
-                $"Cleanarr will not start: the Data Protection key directory {path} does not have mode 700 and its permissions cannot be changed to 700 ({exception.Message}). Use a directory the application's user owns, or set {KeysPathKey}.",
+                $"Cleanarr will not start: the Data Protection key directory {path} is open to other users or not fully usable by its owner, and its permissions cannot be changed to 700 ({exception.Message}). Use a directory the application's user owns, or set {KeysPathKey}.",
                 exception);
         }
     }

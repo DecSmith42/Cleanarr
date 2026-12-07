@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Security.Claims;
 using Cleanarr.Services;
 using Microsoft.AspNetCore.Authentication;
@@ -82,8 +83,7 @@ public sealed class CleanarrDataProtectionConfigurationTests : IDisposable
         Assert.Empty(Directory.EnumerateFileSystemEntries(path));
 
         if (!OperatingSystem.IsWindows())
-            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
-                File.GetUnixFileMode(path));
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, PermissionBits(path));
     }
 
     [Theory]
@@ -101,8 +101,40 @@ public sealed class CleanarrDataProtectionConfigurationTests : IDisposable
 
         CleanarrDataProtectionConfiguration.EnsureWritable(path);
 
-        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(path));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, PermissionBits(path));
     }
+
+    [Fact]
+    public void EnsureWritable_SetgidDirectory_IsAcceptedAndKeepsSetgid()
+    {
+        // A data directory shared with a group as 2770 gives new subdirectories setgid on Linux, so keys land in a
+        // 2700 directory. It is private and must not be refused or stripped. Windows has no Unix modes.
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var parent = Path.Combine(_root, "shared-data");
+        Directory.CreateDirectory(parent);
+        File.SetUnixFileMode(parent, (UnixFileMode)0b010_111_111_000);
+
+        var keys = Path.Combine(parent, "keys");
+        CleanarrDataProtectionConfiguration.EnsureWritable(keys);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, PermissionBits(keys));
+
+        // An existing 2750 directory: the group bits go, setgid stays. A system may refuse setgid on a directory whose
+        // group the user is not in (macOS temp directories), so the check on setgid needs it to have been set.
+        var existing = Path.Combine(_root, "existing-setgid");
+        Directory.CreateDirectory(existing);
+        File.SetUnixFileMode(existing, (UnixFileMode)0b010_111_101_000);
+        var setgid = File.GetUnixFileMode(existing).HasFlag(UnixFileMode.SetGroup);
+
+        CleanarrDataProtectionConfiguration.EnsureWritable(existing);
+
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, PermissionBits(existing));
+        Assert.Equal(setgid, File.GetUnixFileMode(existing).HasFlag(UnixFileMode.SetGroup));
+    }
+
+    [UnsupportedOSPlatform("windows")]
+    private static UnixFileMode PermissionBits(string path) => File.GetUnixFileMode(path) & (UnixFileMode)0b111_111_111;
 
     [Fact]
     public void EnsureWritable_WhenTheDirectoryCannotBeCreated_ThrowsNamingTheKey()
