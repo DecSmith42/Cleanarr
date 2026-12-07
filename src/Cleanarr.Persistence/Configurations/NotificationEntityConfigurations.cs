@@ -121,6 +121,9 @@ internal static class NotificationEntityConfigurations
         // its send is deleted.
         notificationEvent.HasIndex(e => e.SendId);
 
+        // So a run's events can be found by its ID without a table scan. By value, with no foreign key, like SendId.
+        notificationEvent.HasIndex(e => e.RunId);
+
         notificationEvent.HasIndex(e => new
         {
             e.Channel,

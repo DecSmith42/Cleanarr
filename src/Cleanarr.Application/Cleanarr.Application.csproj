@@ -19,6 +19,8 @@
     <!-- The browser and host tests start a scheduled cycle on demand, the only way an execute run starts. -->
     <InternalsVisibleTo Include="Cleanarr.E2E.Tests" />
     <InternalsVisibleTo Include="Cleanarr.E2EHost.Tests" />
+    <!-- The notification dispatcher's tick, run on demand over the real SQLite repositories. -->
+    <InternalsVisibleTo Include="Cleanarr.Persistence.Tests" />
   </ItemGroup>
 
 </Project>

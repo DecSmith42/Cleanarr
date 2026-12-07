@@ -931,7 +931,8 @@ distinctive values that cannot appear by chance, for example a token `987654321:
   filters the status in SQL (no Running or Skipped row leaves the database) and the completion time in memory, then
   counts items only for the runs that remain. `GetEventsSinceAsync` reads newest first, a page of 100 at a time, until it
   reaches the event before the window, which it keeps only as the predecessor of the oldest event returned. Every
-  timestamp in the four new tables uses the UTC-ticks conversion.
+  timestamp in the four new tables uses the UTC-ticks conversion. (The storage follow-up below also bounds the
+  completion time in `GetFinishedSinceAsync`'s SQL.)
 - **A retry rebuilds its message** from the event rows its send carried, because no message text is stored: runs are
   read again from the run store, kill-switch events by sequence, and unresolved attempts from the current set. An
   attempt reviewed in between drops out; a send left with nothing to describe is closed with its first failure category
@@ -999,6 +1000,22 @@ distinctive values that cannot appear by chance, for example a token `987654321:
   `NotificationDispatcher.RunTickAsync` instead of waiting for the timer.
 - **Docker smoke.** `atom TestDockerImage` adds a fail-closed case: a Telegram chat ID with no token stops startup,
   naming `Notifications:Telegram:BotToken`.
+
+**Storage follow-up (after PR 3).** A later PR tidied the storage and tests without changing delivery:
+
+- **`GetFinishedSinceAsync` bounds the completion time in SQL.** `CompletedUtc` is still text, and populated rows are
+  not converted. The run read keeps only rows that SQLite's `strftime('%s')` reads as no earlier than one whole second
+  before the window, applying any offset suffix; a value SQLite cannot parse is kept. That bound can only keep a row
+  too many, so the exact comparison still runs in memory, and runs completed more than two seconds before the window no
+  longer leave the database. SQLite still evaluates the bound on every finished row; no index serves it.
+  `GetEventsSinceAsync` is unchanged.
+- **`NotificationEvents.RunId` is indexed** (migration `AddNotificationEventRunIdIndex`); no data changes.
+- **The dispatcher is also tested over the real SQLite repositories** (`NotificationDispatcherSqliteTests`): a run is
+  sent once and neither a later tick nor a restarted dispatcher sends it again, an `Unreachable` send is retried on
+  the same row, and a pause and an unresolved attempt are read from their stores.
+- **The independence test cannot fail by chance.** `PayloadsAndDeliveryRecords_NeverCarrySeededPrivateValues` masks
+  GUIDs before it searches for the seeded IDs, so a random run ID can no longer spell one, and it now checks every
+  seeded item's IDs.
 
 ## 15. Documentation updates
 

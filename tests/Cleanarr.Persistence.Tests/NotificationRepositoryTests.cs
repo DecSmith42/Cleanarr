@@ -32,6 +32,19 @@ public sealed class NotificationRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task Migration_IndexesTheEventsRunId()
+    {
+        await using var db = _fixture.CreateContext();
+
+        var columns = await db
+            .Database
+            .SqlQueryRaw<string>("SELECT name AS Value FROM pragma_index_info('IX_NotificationEvents_RunId')")
+            .ToListAsync();
+
+        Assert.Equal(["RunId"], columns);
+    }
+
+    [Fact]
     public async Task UniqueIndex_RefusesASecondRowForTheSameChannelAndKeyButAllowsTheOtherChannel()
     {
         await using (var db = _fixture.CreateContext())
