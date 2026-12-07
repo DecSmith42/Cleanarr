@@ -791,97 +791,21 @@ public sealed class NotificationDispatcher(
                     new(NotificationSendStatus.Failed,
                         NotificationFailureCategory.Unknown,
                         null,
-                        NextAttempt(send, retryable: true, clock.UtcNow)),
+                        NotificationDelivery.NextAttempt(send, retryable: true, clock.UtcNow)),
                     CancellationToken.None)
                 .ConfigureAwait(false);
 
             return;
         }
 
-        NotificationSendResult result;
-
-        try
-        {
-            result = send.Channel switch
-            {
-                NotificationChannelKind.Telegram when services.GetService<ITelegramNotificationClient>() is { } telegram
-                    => await telegram
-                        .SendAsync(message)
-                        .ConfigureAwait(false),
-                NotificationChannelKind.Webhook when services.GetService<IWebhookNotificationClient>() is { } webhook
-                    => await webhook
-                        .SendAsync(message)
-                        .ConfigureAwait(false),
-                _ => NotificationSendResult.Failure(NotificationFailureCategory.InvalidConfiguration),
-            };
-        }
-        catch (Exception exception)
-        {
-            result = NotificationSendResult.Failure(NotificationFailureCategory.Unknown,
-                exceptionType: exception
-                    .GetType()
-                    .Name);
-        }
-
-        var now = clock.UtcNow;
-        var channelName = send.Channel.ToString();
-        var kindName = send.Kind.ToString();
+        var result = await NotificationDelivery
+            .SendAndRecordAsync(services, store, send, message, clock, logger)
+            .ConfigureAwait(false);
 
         if (result.Sent)
-        {
             tally.Sent++;
-
-            CleanarrTelemetry.NotificationsSent.Add(1,
-                new("channel", channelName),
-                new("kind", kindName),
-                new("category", "none"));
-
-            await store
-                .CompleteSendAsync(send.Id,
-                    new(NotificationSendStatus.Sent, null, result.HttpStatus, null),
-                    CancellationToken.None)
-                .ConfigureAwait(false);
-
-            return;
-        }
-
-        tally.Failed++;
-
-        var category = result.FailureCategory ?? NotificationFailureCategory.Unknown;
-
-        // Only a failure before any request byte left Cleanarr is sent again: at most three attempts, at least a minute
-        // apart, and never past the maximum event age (section 6.4).
-        var nextAttempt = NextAttempt(send, result.Retryable, now);
-
-        CleanarrTelemetry.NotificationsFailed.Add(1,
-            new("channel", channelName),
-            new("kind", kindName),
-            new("category", category.ToString()));
-
-        logger.LogWarning(
-            "A {Channel} notification ({Kind}) failed: {Category}, HTTP status {HttpStatus}, {ExceptionType}.",
-            channelName,
-            kindName,
-            category,
-            result.HttpStatus,
-            result.ExceptionType ?? "no exception");
-
-        await store
-            .CompleteSendAsync(send.Id,
-                new(NotificationSendStatus.Failed, category, result.HttpStatus, nextAttempt),
-                CancellationToken.None)
-            .ConfigureAwait(false);
-    }
-
-    private static DateTimeOffset? NextAttempt(NotificationSendRecord send, bool retryable, DateTimeOffset now)
-    {
-        var next = now + NotificationLimits.RetryDelay;
-
-        return retryable &&
-               send.Attempts < NotificationLimits.MaxAttempts &&
-               next <= send.CreatedUtc + NotificationLimits.MaxEventAge
-            ? next
-            : null;
+        else
+            tally.Failed++;
     }
 
     private static NotificationSendRecord NewSend(

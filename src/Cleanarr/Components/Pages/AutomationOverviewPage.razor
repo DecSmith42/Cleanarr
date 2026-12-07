@@ -5,6 +5,7 @@
 @inject IAutomationSettingsService SettingsService
 @inject IAutomationScheduler Scheduler
 @inject IAutomationRunControl RunControl
+@inject Cleanarr.Application.Notifications.INotificationSettingsService NotificationSettings
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
 @inject ILogger<AutomationOverviewPage> Logger
@@ -302,6 +303,29 @@
             }
         </MudGrid>
 
+        @* Design 10 section 11.3: informational only. A failed notification blocks nothing. *@
+        @foreach (var failure in _deliveryFailures)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary" data-testid="automation-notification-failure">
+                @NotificationDisplay.RunDeliveryFailure(failure)
+                @if (failure.RunId is { } failedRunId)
+                {
+                    <MudLink Href="@AutomationDisplay.RunHref(failedRunId)"
+                             Typo="Typo.body2"
+                             Class="ml-1"
+                             Underline="Underline.Always">
+                        View the run
+                    </MudLink>
+                }
+                <MudLink Href="@SettingsRoutes.Notifications"
+                         Typo="Typo.body2"
+                         Class="ml-1"
+                         Underline="Underline.Always">
+                    Delivery history
+                </MudLink>
+            </MudText>
+        }
+
         <MudPaper Class="pa-4">
             <div class="d-flex justify-space-between align-center gap-2 flex-wrap">
                 <MudText Typo="Typo.h5" HtmlTag="h2">Run history</MudText>
@@ -383,6 +407,7 @@
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Dictionary<AutomationLibrary, TriggerResult> _outcomes = [];
     private AutomationOverview? _overview;
+    private IReadOnlyList<Cleanarr.Application.Notifications.NotificationRunDeliveryFailure> _deliveryFailures = [];
     private AutomationLibraryNotice? _notice;
     private AutomationLibrary? _triggering;
     private Guid? _acknowledging;
@@ -464,6 +489,36 @@
         _overview = overview ?? _overview;
         _error = error;
         _loading = false;
+
+        await LoadDeliveryFailuresAsync(version);
+    }
+
+    /// <summary>
+    ///     Reads the failed run notifications for the informational line. A read that fails shows nothing and changes
+    ///     nothing else on the page: a notification is never a blocker (design 10 N8).
+    /// </summary>
+    private async Task LoadDeliveryFailuresAsync(int version)
+    {
+        IReadOnlyList<Cleanarr.Application.Notifications.NotificationRunDeliveryFailure> failures;
+
+        try
+        {
+            failures = await NotificationSettings.GetRunDeliveryFailuresAsync(_lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Could not read the notification delivery results ({ExceptionType}).", ex.GetType().Name);
+            failures = [];
+        }
+
+        if (_disposed || version != _loadVersion)
+            return;
+
+        _deliveryFailures = failures;
     }
 
     /// <summary>Pauses all automation at once. Stopping must be one click, so there is no confirmation.</summary>

@@ -803,6 +803,78 @@ public sealed class NotificationRepositoryTests : IDisposable
             .ToListAsync();
     }
 
+    [Fact]
+    public async Task GetRecentSendsAsync_ReturnsTheNewestSendsOfEveryChannel_UpToTheLimit()
+    {
+        var oldest = Send(NotificationChannelKind.Telegram, Now.AddHours(-3));
+        var middle = Send(NotificationChannelKind.Webhook, Now.AddHours(-2));
+        var newest = Send(NotificationChannelKind.Telegram, Now.AddHours(-1));
+
+        foreach (var send in new[] { middle, newest, oldest })
+            await Repository.InsertSendAsync(send);
+
+        Assert.Equal([newest.Id, middle.Id],
+            (await Repository.GetRecentSendsAsync(2)).Select(send => send.Id));
+
+        Assert.Equal([newest.Id, middle.Id, oldest.Id],
+            (await Repository.GetRecentSendsAsync(50)).Select(send => send.Id));
+    }
+
+    [Fact]
+    public async Task GetEventsForSendsAsync_ReturnsOnlyTheRowsTheGivenSendsCarried()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+
+        await Repository.TryInsertEventAsync(Event(NotificationChannelKind.Telegram, "run:a", sendId: first));
+        await Repository.TryInsertEventAsync(Event(NotificationChannelKind.Telegram, "run:b", sendId: second));
+        await Repository.TryInsertEventAsync(Event(NotificationChannelKind.Telegram, "run:c", sendId: Guid.NewGuid()));
+        await Repository.TryInsertEventAsync(Event(NotificationChannelKind.Telegram, "run:d", NotificationEventStatus.Held));
+
+        Assert.Equal(["run:a", "run:b"],
+            (await Repository.GetEventsForSendsAsync([first, second])).Select(row => row.EventKey));
+
+        Assert.Empty(await Repository.GetEventsForSendsAsync([]));
+    }
+
+    [Fact]
+    public async Task GetUnsentEventsAsync_ReturnsHeldAndExpiredRows_NewestFirst()
+    {
+        await Repository.TryInsertEventAsync(Event(NotificationChannelKind.Telegram, "run:a", NotificationEventStatus.Expired));
+        await Repository.TryInsertEventAsync(Event(NotificationChannelKind.Telegram,
+            "run:b",
+            NotificationEventStatus.Carried,
+            sendId: Guid.NewGuid()));
+        await Repository.TryInsertEventAsync(Event(NotificationChannelKind.Webhook, "run:c", NotificationEventStatus.Held));
+        await Repository.TryInsertEventAsync(Event(NotificationChannelKind.Telegram, "control:7", NotificationEventStatus.Held));
+
+        Assert.Equal(["control:7", "run:c", "run:a"],
+            (await Repository.GetUnsentEventsAsync(50)).Select(row => row.EventKey));
+
+        Assert.Equal(["control:7"], (await Repository.GetUnsentEventsAsync(1)).Select(row => row.EventKey));
+    }
+
+    [Fact]
+    public async Task GetLatestSendAsync_ReturnsTheNewestSendOfTheChannelAmongTheKinds()
+    {
+        var olderRun = Send(NotificationChannelKind.Telegram, Now.AddHours(-2));
+        var test = Send(NotificationChannelKind.Telegram, Now.AddHours(-1)) with { Kind = NotificationKind.Test };
+        var webhookRun = Send(NotificationChannelKind.Webhook, Now);
+
+        foreach (var send in new[] { olderRun, test, webhookRun })
+            await Repository.InsertSendAsync(send);
+
+        Assert.Equal(olderRun.Id,
+            (await Repository.GetLatestSendAsync(NotificationChannelKind.Telegram,
+                [NotificationKind.RunDeleted, NotificationKind.DryRunResults]))?.Id);
+
+        Assert.Equal(test.Id,
+            (await Repository.GetLatestSendAsync(NotificationChannelKind.Telegram, [NotificationKind.Test]))?.Id);
+
+        Assert.Null(await Repository.GetLatestSendAsync(NotificationChannelKind.Webhook, [NotificationKind.Test]));
+        Assert.Null(await Repository.GetLatestSendAsync(NotificationChannelKind.Telegram, []));
+    }
+
     private static NotificationSendRecord Send(NotificationChannelKind channel, DateTimeOffset createdUtc) =>
         new()
         {
