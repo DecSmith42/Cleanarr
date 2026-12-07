@@ -68,17 +68,6 @@ with the same step-by-step audit as season deletion.
 Automated cleanup of movies and whole series ships behind a per-library Execute policy and a configuration master
 switch (see the README). These extensions would each need their own design first.
 
-### Automation notifications
-
-**Today:** not implemented. Visibility comes from `/automation`, the layout banners, `/deletions`, logs and metrics.
-
-**Planned (design 10, accepted 2026-12-06):** notify the admin through a Telegram bot or a generic JSON webhook when an
-automation run deletes something, stops or is interrupted, when automation is paused or resumed, and when a deletion
-attempt needs review, designed in
-[`docs/design/10-automation-notifications.md`](docs/design/10-automation-notifications.md). Nothing is built yet.
-Media titles are never sent unless both a configuration switch and a settings toggle allow them. Other channels, such
-as ntfy or Apprise, may follow later.
-
 ### Not yet decided: automation with several storage volumes
 
 Per-volume-group automation. Today automation runs only in single-path storage mode and is refused when volumes are

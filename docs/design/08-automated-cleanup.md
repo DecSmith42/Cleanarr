@@ -1,6 +1,7 @@
 # Design: Automated cleanup execution
 
-Status: shipped. PRs 1 to 4 are implemented; PR 5 (notifications) is not planned. Each PR in section 17 lists where the
+Status: shipped. PRs 1 to 4 are implemented; PR 5 (notifications) shipped as design 10,
+[`10-automation-notifications.md`](10-automation-notifications.md). Each PR in section 17 lists where the
 code differs from this design. This is the implementation design for [`ROADMAP.md`](../../ROADMAP.md) item 8,
 "Automated cleanup execution". It is the last and highest-risk roadmap item: it lets Cleanarr send Radarr and Sonarr
 DELETE requests without an admin confirming each one.
@@ -1441,9 +1442,11 @@ Contents:
 - audits carry both policy versions;
 - docs are updated, and ROADMAP item 8 is removed or reduced to its remaining parts.
 
-### PR 5 (optional, not planned): notifications
+### PR 5: notifications, see design 10
 
-Only if O8 is accepted, with its own design for the channel, the secret handling and the payload privacy.
+Built as its own design, [`10-automation-notifications.md`](10-automation-notifications.md), which settles O8: a
+Telegram channel and a generic JSON webhook, configured only through `Notifications:*` keys, observing persisted runs,
+kill-switch events and unresolved attempts. It shipped in that design's three PRs.
 
 ## 18. Documentation updates
 
@@ -1543,7 +1546,7 @@ Only if O8 is accepted, with its own design for the channel, the secret handling
 | O5 | Should unresolved attempts block the whole library, or only the affected item? | Whole library. Ambiguity means something went wrong, and the set is tiny. X4 settles that unresolved attempts block automation, but not whether the block covers the library or only the item, so this stays open. |
 | O6 | Limit ceilings and defaults (`MaxItemsPerRun` 1-20, default 1; gap at least 6 h, default 24 h; `MaxBytesPerRun` ceiling 50 TiB with no default; constants in §6.1; `DeletionTargetLocks.WaitTimeout` 30 s)? | As stated. Revisit after the dry-run period. |
 | O7 | Anti-churn scope: deleted for ever, or for N days? Does a `ConfirmedDeleted` review count? | For ever. Yes, it counts. |
-| O8 | External notifications (webhook or push) for executed runs and latches? | Defer to a separate design. Telemetry and UI are enough for a LAN single-admin app. |
+| O8 | External notifications (webhook or push) for executed runs and latches? | Settled by design 10 ([`10-automation-notifications.md`](10-automation-notifications.md)), which shipped Telegram and webhook notifications. |
 | O9 | May PRs 2 and 3 land before items 6 and 7, ahead of their place in the merged sequence? (Execution relative to item 7 is settled by X6: single-path mode only, refused in volume mode, D22.) | Allowed but not needed. X4 makes whichever of 06 PR 4 and 08 PR 2 lands second reconcile the audit schema. 08 PR 3 always adds the volume-mode refusal (this design owns it, 07 §3.10); if 07 has not landed, the refusal is a no-op until 07 PR 2 wires it to its volume configuration (§3). Either order is safe. Default: the merged sequence. |
 | O10 | An allowed time-of-day window for execute runs? | Not in the first execution release. The gap is enough. |
 | O11 | A manual "execute automation now" button? | No. Bulk delete already covers confirmed deletion. |

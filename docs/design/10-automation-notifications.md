@@ -1,6 +1,6 @@
 # Design: Automation notifications
 
-Status: accepted, not implemented. The owner asked for this design on 2026-12-05 and answered its open decisions on
+Status: shipped. PRs 1 to 3 are implemented; each lists where the code differs from this design. The owner asked for this design on 2026-12-05 and answered its open decisions on
 2026-12-06 (section 17). Every answer took the recommendation except O2, the channels: v1 builds a **Telegram** channel
 and the **generic JSON webhook**, and ntfy and Apprise become possible later channels. It is design 08's optional PR 5
 and settles open decision O8 of [`08-automated-cleanup.md`](08-automated-cleanup.md), which deferred external
@@ -969,6 +969,33 @@ distinctive values that cannot appear by chance, for example a token `987654321:
 - The `/settings/notifications` tab, test send, delivery history, the `/automation` informational line, the E2E sink
   and scenario, the Compose template block and `ComposeSampleTests`, `atom TestDockerImage`.
 - README, AGENTS.md, ROADMAP and design updates (section 15). Ships the item.
+
+**As built (PR 3).** Where the code differs from the text above, or the text left a choice open, this is what shipped:
+
+- **One send path.** `NotificationDelivery.SendAndRecordAsync` was taken out of the dispatcher unchanged and is shared
+  with the test send: it resolves the channel's client, records a missing client as `InvalidConfiguration` and a
+  throwing one as `Unknown`, writes the result with no cancellation, and counts the metrics. Delivery semantics did not
+  change.
+- **A test send is a send like any other.** `INotificationSettingsService.SendTestAsync` records a Pending `Test` send
+  and a `test:` event row before the request, and gets a next attempt by the usual rule, so an `Unreachable` or `Tls`
+  failure is retried by the dispatcher's existing `Test` rebuild. It is allowed while the channel's switch is off, so
+  the admin can check a channel before turning it on. It is refused while a run is in progress, within 30 seconds of
+  the channel's latest test and at the hourly limit. The cooldown is read from the store, so it holds across tabs and
+  circuits, and a process-wide `NotificationTestGate` serializes the checks and the insert.
+- **Saving.** Saving is refused while no channel is configured (the tab is read only then). A save keeps the stored
+  value of a switch the tab shows disabled: the switch of an unconfigured channel, and the titles switch while
+  `Notifications:AllowTitles` is off.
+- **History.** The tab shows the latest 50 sends, newest first, with their run links, and the held and expired events
+  separately; a refresh button reloads both, and the page does not poll.
+- **The `/automation` line** is one line per configured channel, under the library cards, shown when that channel's
+  latest send of a run kind (`RunDeleted`, `RunNeedsAttention`, `RunInterrupted`, `DryRunResults`) failed. Digests are
+  not considered. A failure with a retry still due adds "It will be tried again." A failed read shows no line.
+- **The E2E variant is a host option, not a scenario.** `E2EHostOptions.NotificationSink` on the Automation scenario
+  configures the Telegram channel with a synthetic, distinctive token and chat ID and registers the recording sink as
+  the Telegram client; the dispatcher's process start is the scenario clock's instant. Tests call
+  `NotificationDispatcher.RunTickAsync` instead of waiting for the timer.
+- **Docker smoke.** `atom TestDockerImage` adds a fail-closed case: a Telegram chat ID with no token stops startup,
+  naming `Notifications:Telegram:BotToken`.
 
 ## 15. Documentation updates
 
