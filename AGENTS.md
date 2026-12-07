@@ -762,7 +762,13 @@ The application binds `Radarr`, `Sonarr`, `Plex`, `Tautulli`, and `Tmdb` typed o
 `Seerr` only when `Seerr:BaseUrl` or `Seerr:ApiKey` is set; `Seerr:MaxUsers` (default 10,000, 1 to 1,000,000) caps the
 Seerr user list read. Ranking scheduler
 options come from `Ranking`; free-space measurement comes from `Storage:Path`; persistence uses
-`ConnectionStrings:Cleanarr`. `Automation:AllowExecution` is the automation master switch: read once before
+`ConnectionStrings:Cleanarr`. `CleanarrDataProtectionConfiguration` persists the Data Protection key ring, which
+protects the session and antiforgery cookies, in `DataProtection:KeysPath`, by default `data-protection-keys` next to
+the database file, under the fixed application name `Cleanarr`, encrypted with DPAPI on Windows and unencrypted
+elsewhere. `EnsureCleanarrDataProtectionKeys` creates the directory (mode 700 outside Windows) and proves it writable
+after the other startup checks and before migrations, so a refused configuration writes nothing to the data
+directory. The session generation in `AdminSessions` is still per process, so a restart still signs the admin out.
+`Automation:AllowExecution` is the automation master switch: read once before
 `Build()`, pinned (a reload cannot change it), off when unset or blank, and startup fails, naming the key, for anything
 but `true` or `false`. There is no bypass in any environment, and `appsettings.json` has no `Automation` section.
 TV uses `Storage:TvPath` independently, with no movie-path fallback. An unset path withholds TV recommendations.

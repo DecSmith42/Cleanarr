@@ -446,6 +446,11 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
 
             if (!FileSystem.File.Exists(FileSystem.Path.Combine(dataDirectory, "cleanarr.db")))
                 Fail("The data directory has no cleanarr.db, so migrations did not run on the mount.");
+
+            // The key ring must be on the mount, where it survives a restart. The directory is mode 700 and owned by the
+            // image's user, so on a Linux host only its existence can be checked from here.
+            if (!FileSystem.Directory.Exists(FileSystem.Path.Combine(dataDirectory, "data-protection-keys")))
+                Fail("The data directory has no data-protection-keys directory, so cookies would not survive a restart.");
         }
 
         /// <summary>

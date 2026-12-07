@@ -1,0 +1,183 @@
+using System.Security.Claims;
+using Cleanarr.Services;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+
+namespace Cleanarr.E2EHost.Tests;
+
+/// <summary>
+///     The Data Protection key ring is kept next to the database (or in <c>DataProtection:KeysPath</c>), so a session
+///     cookie issued before a restart or an image update can still be read after it.
+/// </summary>
+public sealed class CleanarrDataProtectionConfigurationTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("cleanarr-dp-").FullName;
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_root, true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    [Fact]
+    public void KeysPath_DefaultsToADirectoryNextToTheDatabase()
+    {
+        var database = Path.Combine(_root, "data", "cleanarr.db");
+
+        var path = CleanarrDataProtectionConfiguration.ResolveKeysPath(Configuration(), $"Data Source={database}");
+
+        Assert.Equal(Path.Combine(_root, "data", CleanarrDataProtectionConfiguration.DefaultDirectoryName), path);
+    }
+
+    [Fact]
+    public void KeysPath_ForARelativeDatabase_ResolvesAgainstTheWorkingDirectory()
+    {
+        var path = CleanarrDataProtectionConfiguration.ResolveKeysPath(Configuration(), "Data Source=cleanarr.db");
+
+        Assert.Equal(Path.GetFullPath(CleanarrDataProtectionConfiguration.DefaultDirectoryName), path);
+    }
+
+    [Fact]
+    public void KeysPath_Configured_OverridesTheDatabaseDirectory()
+    {
+        var configured = Path.Combine(_root, "keys");
+
+        var path = CleanarrDataProtectionConfiguration.ResolveKeysPath(Configuration(configured), "Data Source=:memory:");
+
+        Assert.Equal(configured, path);
+    }
+
+    [Theory]
+    [InlineData("Data Source=:memory:")]
+    [InlineData("Data Source=shared;Mode=Memory")]
+    [InlineData("Data Source=file:cleanarr.db?mode=ro")]
+    [InlineData("Data Source=|DataDirectory|cleanarr.db")]
+    [InlineData("")]
+    public void KeysPath_WithoutAPlainDatabaseFile_ThrowsNamingTheKey(string connectionString)
+    {
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            CleanarrDataProtectionConfiguration.ResolveKeysPath(Configuration(), connectionString));
+
+        Assert.StartsWith("Cleanarr will not start", error.Message, StringComparison.Ordinal);
+        Assert.Contains(CleanarrDataProtectionConfiguration.KeysPathKey, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EnsureWritable_CreatesTheDirectoryAndLeavesNoProbe()
+    {
+        var path = Path.Combine(_root, "data", "keys");
+
+        CleanarrDataProtectionConfiguration.EnsureWritable(path);
+
+        Assert.True(Directory.Exists(path));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(path));
+
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                File.GetUnixFileMode(path));
+    }
+
+    [Fact]
+    public void EnsureWritable_WhenTheDirectoryCannotBeCreated_ThrowsNamingTheKey()
+    {
+        // A directory cannot be created beneath a file, on any platform and for any user, root included.
+        var file = Path.Combine(_root, "not-a-directory");
+        File.WriteAllText(file, "");
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            CleanarrDataProtectionConfiguration.EnsureWritable(Path.Combine(file, "keys")));
+
+        Assert.StartsWith("Cleanarr will not start", error.Message, StringComparison.Ordinal);
+        Assert.Contains(CleanarrDataProtectionConfiguration.KeysPathKey, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SessionCookie_IssuedByOneHost_IsReadByANewHostOnTheSameDataDirectory()
+    {
+        var database = Path.Combine(_root, "data", "cleanarr.db");
+
+        // Different content roots, as two image versions or two checkouts would have: the default application
+        // discriminator would isolate them, and the fixed application name must not.
+        string cookie;
+
+        using (var before = BuildHost(Path.Combine(_root, "root-a"), database))
+            cookie = Protect(before, "admin");
+
+        Assert.NotEmpty(Directory.EnumerateFiles(Path.Combine(_root, "data", CleanarrDataProtectionConfiguration.DefaultDirectoryName),
+            "*.xml"));
+
+        using var after = BuildHost(Path.Combine(_root, "root-b"), database);
+
+        Assert.Equal("admin", Unprotect(after, cookie)?.Principal.Identity?.Name);
+    }
+
+    [Fact]
+    public void SessionCookie_IsNotReadByAHostOnAnotherDataDirectory()
+    {
+        string cookie;
+
+        using (var first = BuildHost(Path.Combine(_root, "root"), Path.Combine(_root, "one", "cleanarr.db")))
+            cookie = Protect(first, "admin");
+
+        using var other = BuildHost(Path.Combine(_root, "root"), Path.Combine(_root, "two", "cleanarr.db"));
+
+        Assert.Null(Unprotect(other, cookie));
+    }
+
+    private static IHost BuildHost(string contentRoot, string database)
+    {
+        Directory.CreateDirectory(contentRoot);
+
+        var builder = Host.CreateEmptyApplicationBuilder(new()
+        {
+            ContentRootPath = contentRoot,
+            EnvironmentName = Environments.Production,
+        });
+
+        builder.Services.AddLogging();
+
+        builder
+            .Services
+            .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+            .AddCookie();
+
+        builder.Services.AddCleanarrDataProtection(builder.Configuration, $"Data Source={database}");
+
+        var app = builder.Build();
+        app.EnsureCleanarrDataProtectionKeys();
+
+        return app;
+    }
+
+    private static ISecureDataFormat<AuthenticationTicket> TicketFormat(IHost app) =>
+        app
+            .Services
+            .GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
+            .Get(CookieAuthenticationDefaults.AuthenticationScheme)
+            .TicketDataFormat;
+
+    private static string Protect(IHost app, string name) =>
+        TicketFormat(app)
+            .Protect(new(new(new ClaimsIdentity([new(ClaimTypes.Name, name)], CookieAuthenticationDefaults.AuthenticationScheme)),
+                CookieAuthenticationDefaults.AuthenticationScheme));
+
+    private static AuthenticationTicket? Unprotect(IHost app, string cookie) =>
+        TicketFormat(app)
+            .Unprotect(cookie);
+
+    private static IConfiguration Configuration(string? keysPath = null) =>
+        new ConfigurationBuilder()
+            .AddInMemoryCollection(keysPath is null
+                ? []
+                : [KeyValuePair.Create<string, string?>(CleanarrDataProtectionConfiguration.KeysPathKey, keysPath)])
+            .Build();
+}

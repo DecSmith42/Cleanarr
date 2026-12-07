@@ -48,6 +48,9 @@ var notificationWarnings = builder.Services.AddCleanarrNotifications(builder.Con
 var connectionString = builder.Configuration.GetConnectionString("Cleanarr") ?? "Data Source=cleanarr.db";
 builder.Services.AddCleanarrPersistence(connectionString);
 
+// The key ring for the session and antiforgery cookies, next to the database unless DataProtection:KeysPath is set.
+builder.Services.AddCleanarrDataProtection(builder.Configuration, connectionString);
+
 // The automation master switch: read once here, pinned, off by default. A non-boolean value stops startup.
 builder.Services.AddCleanarrAutomation(builder.Configuration);
 
@@ -85,6 +88,9 @@ foreach (var warning in notificationWarnings)
 
 app.EnsureCleanarrHostFiltering();
 app.EnsureCleanarrForwardedHeaders();
+
+// After the other startup checks, so a refused configuration writes nothing, and before migrations.
+app.EnsureCleanarrDataProtectionKeys();
 
 await app.Services.MigrateDatabaseAsync();
 
