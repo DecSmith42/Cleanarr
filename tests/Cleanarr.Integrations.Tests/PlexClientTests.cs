@@ -114,6 +114,11 @@ public sealed class PlexClientTests
     [Theory]
     [InlineData("""{"MediaContainer":{"Directory":[{"key":"../x","type":"show"}]}}""")]
     [InlineData("""{"MediaContainer":{"Directory":[{"type":"show"}]}}""")]
+    [InlineData("""{"MediaContainer":{"Directory":[{"key":"2","type":"show"},{"key":"3"}]}}""")]
+    [InlineData("""{"MediaContainer":{"Directory":[{"key":"2","type":"show"},null]}}""")]
+    [InlineData("""{"MediaContainer":{"size":2}}""")]
+    [InlineData("""{"MediaContainer":{}}""")]
+    [InlineData("""{}""")]
     [InlineData("""{"MediaContainer":""")]
     public async Task GetShowSectionKeysAsync_RejectsInvalidResponses(string json)
     {
@@ -126,6 +131,48 @@ public sealed class PlexClientTests
 
         Assert.DoesNotContain("plex-token", exception.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("plex.example", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GetShowSectionKeysAsync_AcceptsAnExplicitlyEmptyServer()
+    {
+        var handler = SnapshotHttpMessageHandler.Returning("""{"MediaContainer":{"size":0}}""");
+        await using var provider = CreateProvider(handler);
+
+        Assert.Empty(await provider
+            .GetRequiredService<IPlexClient>()
+            .GetShowSectionKeysAsync());
+    }
+
+    [Theory]
+    [InlineData("""{"MediaContainer":{"size":1}}""")]
+    [InlineData("""{"MediaContainer":{}}""")]
+    [InlineData("""{}""")]
+    [InlineData("""null""")]
+    public async Task FindEpisodesByGuidAsync_RejectsAResultWithoutItsItems(string json)
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => provider
+            .GetRequiredService<IPlexClient>()
+            .FindEpisodesByGuidAsync("2", "plex://episode/a1"));
+    }
+
+    [Fact]
+    public async Task LibraryTransportFailuresKeepNoAddress()
+    {
+        var handler = SnapshotHttpMessageHandler.Throwing(
+            new("Connection refused (plex.example:32400)", new IOException("plex.example:32400")));
+
+        await using var provider = CreateProvider(handler);
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => provider
+            .GetRequiredService<IPlexClient>()
+            .GetShowSectionKeysAsync());
+
+        Assert.DoesNotContain("plex.example", exception.Message, StringComparison.Ordinal);
+        Assert.Null(exception.InnerException);
     }
 
     [Fact]

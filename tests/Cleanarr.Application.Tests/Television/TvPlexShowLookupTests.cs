@@ -116,6 +116,17 @@ public sealed class TvPlexShowLookupTests
     }
 
     [Fact]
+    public async Task ConflictingShowGuidsBoundEverySeriesTheyName()
+    {
+        // Two TVDb IDs resolve nothing; series 2 is named by Plex though not by the title, so it must not get zero plays.
+        var result = await Watch(StaleHistory(), new(), PlexWithShow("tvdb://101", "tvdb://102"))
+            .GatherAsync([TvTestData.Input(), TvTestData.Input(2), TvTestData.Input(3)], new(), TvTestData.Now);
+
+        AssertUnresolved(result, 1, 2);
+        Assert.Equal(0, result.Aggregates[3].EpisodePlays);
+    }
+
+    [Fact]
     public async Task TwoEpisodesForOneGuidAreNotTrusted()
     {
         var plex = PlexWithShow("tvdb://101", "tmdb://201");

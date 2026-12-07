@@ -77,12 +77,24 @@ public sealed class PlexClient : IPlexClient
         var envelope = await GetAsync<PlexSectionsEnvelope>("library/sections", "sections", cancellationToken)
             .ConfigureAwait(false);
 
-        var directories = envelope?.MediaContainer?.Directory ?? [];
+        // A missing list is accepted only for an explicitly empty server. Every entry must name its type: an entry
+        // without one could be a TV library, and leaving it out would let a match elsewhere look unique.
+        var container = envelope?.MediaContainer ??
+                        throw new InvalidOperationException("The Plex sections response had no container.");
+
+        var directories = container.Directory ??
+                          (container.Size == 0
+                              ? []
+                              : throw new InvalidOperationException("The Plex sections response had no section list."));
+
         List<string> keys = [];
 
         foreach (var directory in directories)
         {
-            if (directory is null || !string.Equals(directory.Type, "show", StringComparison.Ordinal))
+            if (directory is null || string.IsNullOrWhiteSpace(directory.Type))
+                throw new InvalidOperationException("The Plex sections response contained a section without a type.");
+
+            if (!string.Equals(directory.Type, "show", StringComparison.Ordinal))
                 continue;
 
             if (!IsDigits(directory.Key))
@@ -117,7 +129,16 @@ public sealed class PlexClient : IPlexClient
                 cancellationToken)
             .ConfigureAwait(false);
 
-        return (envelope?.MediaContainer?.Metadata ?? [])
+        // A missing list is accepted only for an explicitly empty result: anything else is unverified, not "no match".
+        var container = envelope?.MediaContainer ??
+                        throw new InvalidOperationException("The Plex episode search response had no container.");
+
+        var items = container.Metadata ??
+                    (container.Size == 0
+                        ? []
+                        : throw new InvalidOperationException("The Plex episode search response had no item list."));
+
+        return items
             .Select(item => item is null
                 ? new PlexEpisodeMatch(null, null, null)
                 : new(item.Guid, item.Type, ParseKey(item.GrandparentRatingKey)))
@@ -153,9 +174,21 @@ public sealed class PlexClient : IPlexClient
     private async Task<T?> GetAsync<T>(string requestUri, string name, CancellationToken cancellationToken)
         where T : class
     {
-        using var response = await _httpClient
-            .GetAsync(requestUri, cancellationToken)
-            .ConfigureAwait(false);
+        HttpResponseMessage sent;
+
+        try
+        {
+            sent = await _httpClient
+                .GetAsync(requestUri, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex)
+        {
+            // A DNS, connection or TLS failure can name the configured host and port: keep only fixed text.
+            throw new HttpRequestException($"The Plex {name} request could not be sent.", null, ex.StatusCode);
+        }
+
+        using var response = sent;
 
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException(
@@ -220,6 +253,9 @@ public sealed class PlexClient : IPlexClient
 
     private sealed class PlexSectionsContainer
     {
+        [JsonPropertyName("size")]
+        public int? Size { get; init; }
+
         [JsonPropertyName("Directory")]
         public List<PlexSectionDirectory?>? Directory { get; init; }
     }
@@ -241,6 +277,9 @@ public sealed class PlexClient : IPlexClient
 
     private sealed class PlexMetadataContainer
     {
+        [JsonPropertyName("size")]
+        public int? Size { get; init; }
+
         [JsonPropertyName("Metadata")]
         public List<PlexMetadataItem?>? Metadata { get; init; }
     }

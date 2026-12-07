@@ -177,18 +177,7 @@ public sealed class TvWatchAggregator(
                 var group = state.Rows;
 
                 if (state.NeedsFallback)
-                {
-                    var titles = group
-                        .Select(r => TvShowAncestry.NormalizeTitle(r.GrandparentTitle))
-                        .Where(t => t.Length > 0)
-                        .Distinct(StringComparer.Ordinal)
-                        .ToArray();
-
-                    if (titles.Length == 1)
-                        state.Bounded.AddRange(series
-                            .Where(s => TvShowAncestry.NormalizeTitle(s.Title) == titles[0])
-                            .Select(s => s.Identity.SonarrId));
-                }
+                    state.Bounded.AddRange(TitleBounds(group, series));
 
                 if (state.Resolved is { } resolvedId)
                 {
@@ -277,7 +266,7 @@ public sealed class TvWatchAggregator(
     /// <summary>
     ///     Looks up in Plex every show that would otherwise fall to the title step, and resolves the GUIDs Plex holds for
     ///     its current show by the usual strict rules. A resolution is cached under the history's show key, so later runs
-    ///     resolve it from the cache. Logs one debug line of outcome counts, with no key, title or GUID.
+    ///     resolve it from the cache. Logs one information line of outcome counts, with no key, title or GUID.
     /// </summary>
     private async Task ResolveThroughPlexAsync(
         IReadOnlyList<ShowGroup> groups,
@@ -326,9 +315,20 @@ public sealed class TvWatchAggregator(
 
             var ids = TvShowAncestry.ParseIds(result.Guids);
 
+            if (ids.HasAnyIdentifier && !ids.HasStableIdentifier)
+            {
+                // Conflicting identifiers (two of one kind) resolve nothing, but every series they name, and every
+                // series the title names, may own this history: all of them stay unresolved, none gets zero plays.
+                group.Bounded.AddRange(TvShowAncestry.NamedBy(series, ids));
+                group.Bounded.AddRange(TitleBounds(group.Rows, series));
+                ambiguous++;
+
+                continue;
+            }
+
             if (!ids.HasStableIdentifier)
             {
-                // No single external GUID of any kind: Resolve could not decide, and the title step still bounds it.
+                // No external GUID at all: Resolve could not decide, and the title step still bounds it.
                 noIdentifiers++;
 
                 continue;
@@ -370,7 +370,7 @@ public sealed class TvWatchAggregator(
             }
         }
 
-        logger?.LogDebug(
+        logger?.LogInformation(
             "Plex show lookup for stale TV history: {Resolved} resolved, {NotFound} not found, {Unexpected} unexpected " +
             "results, {NoIdentifiers} without a usable identifier, {Ambiguous} ambiguous, {OutsideLibrary} outside the " +
             "library, {Failed} failed.",
@@ -381,6 +381,24 @@ public sealed class TvWatchAggregator(
             ambiguous,
             outsideLibrary,
             failed);
+    }
+
+    /// <summary>The series whose title matches the history's one show title; titles only bound, never resolve.</summary>
+    private static IEnumerable<int> TitleBounds(
+        IEnumerable<TautulliEpisodeHistoryRecord> group,
+        IReadOnlyList<SeriesScoringInput> series)
+    {
+        var titles = group
+            .Select(r => TvShowAncestry.NormalizeTitle(r.GrandparentTitle))
+            .Where(t => t.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        return titles.Length == 1
+            ? series
+                .Where(s => TvShowAncestry.NormalizeTitle(s.Title) == titles[0])
+                .Select(s => s.Identity.SonarrId)
+            : [];
     }
 
     private async Task SaveMappingAsync(
