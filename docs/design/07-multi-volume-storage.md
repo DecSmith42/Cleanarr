@@ -1369,9 +1369,9 @@ As shipped in PR 6:
   `CleanarrStorageConfiguration.Read`, because they are indexed and owner-named.
 - **LVM thin volumes.** Section 6.6 lists them as pooled, but each thin volume is its own filesystem with its own
   free space, and Cleanarr never measures a thin pool's capacity. The README advises one volume per thin volume.
-- **Open decisions 6 and 7** stay deferred: the README documents hardlinks and the recycle bin as limitations, and
-  `ROADMAP.md` has a "Not yet decided" note. Decision 7 was later approved and shipped as optional PR 7. Decision 6
-  was closed on 2026-12-07 (see optional PR 8).
+- **Open decisions 6 and 7** were deferred when PR 6 shipped: the README documented hardlinks and the recycle bin as
+  limitations, and `ROADMAP.md` had a "Not yet decided" note. Decision 7 was later approved and shipped as optional
+  PR 7. Decision 6 was closed on 2026-12-07 (see optional PR 8).
 
 ### Optional PR 7: `feature/arr-recycle-bin-warning` (open decision 7)
 
@@ -1397,7 +1397,7 @@ As shipped in PR 7 (the owner approved the warning on 2026-12-05):
 
 ### Optional PR 8: `feature/hardlink-detection` (open decision 6)
 
-Only if the owner accepts library-wide read-only mounts and a remote-to-local mapping.
+Was to be built only if the owner accepted library-wide read-only mounts and a remote-to-local mapping.
 
 **Closed, not planned (owner decision, 2026-12-07).** On the owner's server, downloads sit on a separate filesystem
 from the media library, so imports are copies and no media file is hardlinked. The README keeps hardlinked files as a
