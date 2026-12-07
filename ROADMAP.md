@@ -22,10 +22,12 @@ Every roadmap item must keep these existing guarantees:
 
 ### Not yet decided: season-level Seerr request data
 
-Item 3, Seerr request history, has shipped: request protection, the requester in ranking details, the requester watch
-signal, and clearing the Seerr record after a deletion are described in [`README.md`](README.md) and
-[`AGENTS.md`](AGENTS.md). Season-level request data could later feed Season protections, now that seasons can be
-deleted one at a time. Season candidates have no requester rule, and season deletions never clear a Seerr record.
+Season-level request data could feed Season protections, now that seasons can be deleted one at a time. Today season
+candidates have no requester rule, a request for any season protects every season of that series, and season
+deletions never clear a Seerr record.
+
+**Deferred (owner decision, 2026-12-07):** decided together with automated season cleanup, once the owner has reviewed
+about a month of live automation runs.
 
 ## Medium term: richer TV signals
 
@@ -39,14 +41,6 @@ needs Sonarr v5. On Sonarr v4 a guarded rule would refuse every TV deletion, so 
 stable (see [`docs/design/04-import-list-protection.md`](docs/design/04-import-list-protection.md)). Until then, tag
 the series a list adds in Sonarr and protect that tag with a Sonarr-tag rule, or use explicit TV protections. An
 unresolved list must never be treated as having no members.
-
-### Not yet decided: deletions that may free no space
-
-**Done:** the recycle-bin half. The ranking pages and `/storage` warn when Radarr's or Sonarr's recycle bin is set, or
-when the setting cannot be read (design 07 optional PR 7). The warning changes no preview.
-
-**Not yet decided:** detecting hardlinked files, which still free no space while another link remains. The README
-documents it as a limitation of the storage previews (design 07 open decision 6, optional PR 8).
 
 ## Longer term: wider cleanup scope
 
@@ -66,19 +60,16 @@ with the same step-by-step audit as season deletion.
 ## Last: wider automated cleanup
 
 Automated cleanup of movies and whole series ships behind a per-library Execute policy and a configuration master
-switch (see the README). These extensions would each need their own design first.
-
-### Not yet decided: automation with several storage volumes
-
-Per-volume-group automation. Today automation runs only in single-path storage mode and is refused when volumes are
-configured. It would need a per-group target in the automation policy, planning and re-measurement on each item's own
-volume group, and a rule for movie and TV targets that share a group.
+switch (see the README). This extension would need its own design first.
 
 ### Not yet decided: automated season cleanup
 
 Automating season candidates. Today seasons are deleted only one at a time after explicit confirmation, and automation
 acts only on whole series. It would need its own opt-in on the TV automation policy, an automated variant of the
 step-by-step season attempt with the run's lease in place of the session check, and its own anti-churn key.
+
+**Deferred (owner decision, 2026-12-07):** until the owner has reviewed about a month of live automation runs. The TV
+ranking run already records aggregate season diagnostics to inform it.
 
 ## Not planned
 
@@ -88,6 +79,14 @@ step-by-step season attempt with the run's lease in place of the session check, 
   remains the TV rating signal. See [`docs/design/05-tv-critic-scoring.md`](docs/design/05-tv-critic-scoring.md).
 - **Internet exposure.** The single-admin login is not designed for an untrusted network, and a TLS reverse proxy on
   the LAN does not change that. See the warning in [`README.md`](README.md).
+- **Hardlink detection (design 07 open decision 6, optional PR 8).** Closed on 2026-12-07. On the owner's server,
+  downloads sit on a separate filesystem from the media library, so imports are copies and no media file is
+  hardlinked. Detection would also need every library tree mounted read-only into Cleanarr. The README still documents
+  hardlinked files as a limitation of the storage previews, because other setups may have them. The recycle-bin half
+  of "deletions that may free no space" has shipped as a warning (see the README).
+- **Automation with several storage volumes.** Closed on 2026-12-07. The owner's library is one pooled filesystem,
+  measured correctly in single-path storage mode. Automation stays refused when volumes are configured, as the README
+  describes.
 
 ## Changing this roadmap
 

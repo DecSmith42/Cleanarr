@@ -1,6 +1,7 @@
 # Design: Free-space planning across several volumes (roadmap item 7)
 
-Status: shipped (PRs 1-6 and optional PR 7), kept as an architecture record. Optional PR 8 is not built. Where the
+Status: shipped (PRs 1-6 and optional PR 7), kept as an architecture record. Optional PR 8 (hardlink detection) is
+closed, not planned (owner decision, 2026-12-07). Where the
 code differs from this design, the "As shipped" notes under PRs 5, 6 and 7 in section 15 say so, and the code wins. It planned the work
 for
 [`ROADMAP.md`](../../ROADMAP.md) item 7, "Free-space planning across several volumes", and must be read with the safety
@@ -1368,8 +1369,9 @@ As shipped in PR 6:
   `CleanarrStorageConfiguration.Read`, because they are indexed and owner-named.
 - **LVM thin volumes.** Section 6.6 lists them as pooled, but each thin volume is its own filesystem with its own
   free space, and Cleanarr never measures a thin pool's capacity. The README advises one volume per thin volume.
-- **Open decisions 6 and 7** stay deferred: the README documents hardlinks and the recycle bin as limitations, and
-  `ROADMAP.md` has a "Not yet decided" note. Decision 7 was later approved and shipped as optional PR 7.
+- **Open decisions 6 and 7** were deferred when PR 6 shipped: the README documented hardlinks and the recycle bin as
+  limitations, and `ROADMAP.md` had a "Not yet decided" note. Decision 7 was later approved and shipped as optional
+  PR 7. Decision 6 was closed on 2026-12-07 (see optional PR 8).
 
 ### Optional PR 7: `feature/arr-recycle-bin-warning` (open decision 7)
 
@@ -1395,7 +1397,11 @@ As shipped in PR 7 (the owner approved the warning on 2026-12-05):
 
 ### Optional PR 8: `feature/hardlink-detection` (open decision 6)
 
-Only if the owner accepts library-wide read-only mounts and a remote-to-local mapping.
+Was to be built only if the owner accepted library-wide read-only mounts and a remote-to-local mapping.
+
+**Closed, not planned (owner decision, 2026-12-07).** On the owner's server, downloads sit on a separate filesystem
+from the media library, so imports are copies and no media file is hardlinked. The README keeps hardlinked files as a
+documented limitation of the storage previews, and `ROADMAP.md` lists hardlink detection under "Not planned".
 
 ## 16. Documentation updates (PR 6 unless noted)
 
@@ -1501,7 +1507,8 @@ Kept, marked shipped, as an architecture record, as the design README decides fo
 5. **Unassigned items in the UI.** Show the finding only (proposed), or also the Radarr or Sonarr root folder, which
    helps diagnose a missing mapping but may contain a username or share name. Root folders would still never be
    persisted.
-6. **Hardlink detection.** Document only (proposed), or PR 8. PR 8 needs every library tree mounted read-only into
+6. **Hardlink detection.** Closed on 2026-12-07: document only, and PR 8 is not planned. Originally: document only
+   (proposed), or PR 8. PR 8 needs every library tree mounted read-only into
    Cleanarr, a remote-to-local mapping, and per-file stat calls on every ranking run.
 7. **Recycle-bin warning.** Add PR 7 (proposed: yes, cheap and read-only) or document only.
 8. **Mapping sanity check.** Optionally, when a volume's `Path` is itself the target of a known Radarr or Sonarr root

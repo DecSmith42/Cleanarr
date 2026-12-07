@@ -267,7 +267,7 @@ runs as a dry run unless you enable execution for that library and in the host c
   you resume it. Saving a policy also stops that library's run in progress. A DELETE already sent is never cancelled,
   so after Pause at most one more deletion can complete: the one whose request had already been approved to send.
 - Automation runs only in single-path storage mode (`Storage:Path`, `Storage:TvPath`). With volumes configured, only
-  Off can be saved and every run is skipped; per-volume automation is not implemented. Seasons are never automated.
+  Off can be saved and every run is skipped; per-volume automation is not planned. Seasons are never automated.
 
 Before enabling execution:
 
@@ -1193,7 +1193,7 @@ pixel-perfect baselines; never commit them.
 Cleanarr is not ready to manage a production library automatically. Movie and whole-series TV ranking, preview
 recommendations, explicitly confirmed deletion through Radarr or Sonarr, an audit trail of deletion attempts, and
 automated cleanup (a dry run, or deletion behind a per-library policy and a configuration master switch) are implemented. Seasons can be ranked, previewed, protected, and deleted, singly
-or through a rank of the season preview. Per-episode ranking, per-episode deletion, Sonarr import-list protection, and automated cleanup of seasons or across several volumes remain unimplemented. Access control is a single admin login by design; additional users,
+or through a rank of the season preview. Per-episode ranking, per-episode deletion, Sonarr import-list protection, and automated cleanup of seasons remain unimplemented. Automated cleanup across several volumes and hardlink detection are not planned. Access control is a single admin login by design; additional users,
 roles, or viewer accounts are not planned.
 
 See [`ROADMAP.md`](ROADMAP.md) for planned work and what is deliberately out of scope.

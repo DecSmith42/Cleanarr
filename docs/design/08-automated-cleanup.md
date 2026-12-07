@@ -979,9 +979,11 @@ library has no single measurement: the movie preview returns `PerVolume`, the TV
 - Volume-mode-only run failures, such as 07's `StorageAllocation` entry (`Informational` under X3), never reach
   automation.
 
-**Per-volume-group automation is a later design**, owned by neither 07 nor this design. It would need a per-group
+**Per-volume-group automation was left to a later design**, owned by neither 07 nor this design. It would need a per-group
 target inside the immutable automation policy (with the renaming problem of 07 open decision 3), planning and
 re-measurement on the item's own volume group, and a rule for shared targets across movies and TV (07 open decision 2).
+The owner closed it as not planned on 2026-12-07: the owner's library is one pooled filesystem, measured correctly in
+single-path mode, so the volume-mode refusal stays.
 
 ## 13. Configuration versus UI-managed policy
 
