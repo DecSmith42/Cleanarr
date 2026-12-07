@@ -53,6 +53,16 @@ internal interface IPlaywrightHelper : IBuildAccessor
             ? ("xvfb-run", $"--auto-servernum dotnet {arguments}")
             : ("dotnet", arguments);
 
+        // Resolved here and handed to the tests as an absolute path, because the test host runs in the test output
+        // directory and would resolve a relative override somewhere else.
+        var playwrightArtifactsDirectory = GetPlaywrightArtifactsDirectory();
+        environment["CLEANARR_E2E_PLAYWRIGHT_DIRECTORY"] = playwrightArtifactsDirectory;
+
+        var retryLogPath = RootedFileSystem.Path.Combine(playwrightArtifactsDirectory, "no-buffer-space-retries.txt");
+
+        if (RootedFileSystem.File.Exists(retryLogPath))
+            RootedFileSystem.File.Delete(retryLogPath);
+
         try
         {
             await ProcessRunner.RunAsync(new(fileName, processArguments)
@@ -65,7 +75,49 @@ internal interface IPlaywrightHelper : IBuildAccessor
         finally
         {
             StopStrayPlaywrightProcesses(startedAt);
+            ReportNoBufferSpaceRetries(retryLogPath);
         }
+    }
+
+    /// <summary>
+    ///     The browser tests' Playwright artifact directory, where the test project's <c>NoBufferSpaceRetry</c> writes
+    ///     the page loads it retried after Chromium's <c>net::ERR_NO_BUFFER_SPACE</c>. It reads the overrides the way
+    ///     the tests' <c>E2EOptions</c> do, resolved against Atom's working directory.
+    /// </summary>
+    private string GetPlaywrightArtifactsDirectory()
+    {
+        var artifactsRoot = ReadE2EVariable("CLEANARR_E2E_ARTIFACTS_ROOT") ??
+                            RootedFileSystem.Path.Combine(RootedFileSystem.AtomRootDirectory, "artifacts");
+
+        var playwrightDirectory = ReadE2EVariable("CLEANARR_E2E_PLAYWRIGHT_DIRECTORY") ?? "playwright";
+
+        return RootedFileSystem.Path.GetFullPath(RootedFileSystem.Path.Combine(artifactsRoot, playwrightDirectory));
+    }
+
+    /// <summary>Reads an E2E setting as the tests' <c>E2EOptions</c> do: blank counts as unset.</summary>
+    private static string? ReadE2EVariable(string variable) =>
+        System.Environment.GetEnvironmentVariable(variable) is { } value && !string.IsNullOrWhiteSpace(value)
+            ? value.Trim()
+            : null;
+
+    /// <summary>
+    ///     Prints every retried page load as a warning. The tests' own output is not shown for a passing test, so a
+    ///     retry that saved one would otherwise leave no trace in the CI log.
+    /// </summary>
+    private void ReportNoBufferSpaceRetries(string retryLogPath)
+    {
+        if (!RootedFileSystem.File.Exists(retryLogPath))
+            return;
+
+        var entries = RootedFileSystem.File.ReadAllText(retryLogPath);
+
+        if (string.IsNullOrWhiteSpace(entries))
+            return;
+
+        Logger.LogWarning(
+            "Chromium reported net::ERR_NO_BUFFER_SPACE and these page loads were retried once:{NewLine}{Entries}",
+            System.Environment.NewLine,
+            entries);
     }
 
     private static string BuildTestFilter(string scenario)

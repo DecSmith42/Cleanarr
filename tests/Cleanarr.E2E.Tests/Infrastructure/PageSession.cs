@@ -178,13 +178,58 @@ public sealed class PageSession
             E2EOptions.Current.NavigationTimeoutMilliseconds);
 
     /// <summary>
+    ///     Waits, for at most five seconds, for the page's load event, which follows its stylesheets, scripts and fonts.
+    ///     A static page is otherwise considered loaded at <c>DOMContentLoaded</c>, before a late font has failed or
+    ///     loaded, and only a failure seen during the load is retried. A load event that does not come in time is not
+    ///     a failure here: the test goes on as it would have.
+    /// </summary>
+    internal async Task WaitForSubresourcesAsync()
+    {
+        try
+        {
+            await Page
+                .WaitForLoadStateAsync(LoadState.Load,
+                    new()
+                    {
+                        Timeout = 5_000,
+                    })
+                .ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // See the summary.
+        }
+        catch (PlaywrightException)
+        {
+            // The page navigated or closed meanwhile. The test goes on, and its own next step reports anything that is
+            // really wrong.
+        }
+    }
+
+    /// <summary>
+    ///     Whether Chromium reported <c>net::ERR_NO_BUFFER_SPACE</c> at any point in this session. See
+    ///     <see cref="NoBufferSpaceRetry" />.
+    /// </summary>
+    internal bool SawNoBufferSpace => _diagnostics.SawNoBufferSpace;
+
+    /// <summary>
     ///     Stops tracing, writes every artifact, closes the context, and reports whether anything
     ///     unexpected was observed. Never throws for diagnostics: the caller decides how to surface them so
     ///     an original test failure is not masked.
     /// </summary>
-    internal async Task<SessionOutcome> FinishAsync(bool failed)
+    /// <param name="failed">Whether the session failed, which keeps its trace.</param>
+    /// <param name="retried">
+    ///     Whether the session is being discarded for a <see cref="NoBufferSpaceRetry" />. Its artifacts then go to a
+    ///     directory of their own, so the attempt that replaces it does not overwrite them.
+    /// </param>
+    internal async Task<SessionOutcome> FinishAsync(bool failed, bool retried = false)
     {
-        var directory = ArtifactWriter.CreateSessionDirectory(Scenario.ToString(), _testName, _route, _viewportName);
+        var directory = ArtifactWriter.CreateSessionDirectory(Scenario.ToString(),
+            retried
+                ? $"{_testName}_no-buffer-space-attempt"
+                : _testName,
+            _route,
+            _viewportName);
 
         var options = E2EOptions.Current;
         var files = new ArtifactFiles();
@@ -215,9 +260,11 @@ public sealed class PageSession
                     Viewport = _viewportName,
                     StartedUtc = _startedUtc.ToString("O"),
                     CompletedUtc = DateTimeOffset.UtcNow.ToString("O"),
-                    Result = failed || unexpected
-                        ? "failed"
-                        : "passed",
+                    Result = retried
+                        ? "retried"
+                        : failed || unexpected
+                            ? "failed"
+                            : "passed",
                     UnexpectedConsoleErrors = _diagnostics.UnexpectedConsoleErrors.Count,
                     PageErrors = _diagnostics.PageErrors.Count,
                     UnexpectedRequestFailures = _diagnostics.UnexpectedRequestFailures.Count,

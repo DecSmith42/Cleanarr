@@ -9,7 +9,9 @@ namespace Cleanarr.E2E.Tests.Infrastructure;
 ///     Shared browser-session lifecycle for every E2E test. Guarantees that the browser context, the
 ///     Playwright trace, and the artifact set for a session are finalized exactly once - on success, on
 ///     assertion failure, and on an unexpected exception - and that unexpected browser diagnostics fail
-///     the test without masking an original failure.
+///     the test without masking an original failure. A session's first page load is retried once, in a fresh context,
+///     when Chromium reports <c>net::ERR_NO_BUFFER_SPACE</c> during it, and for no other error; see
+///     <see cref="NoBufferSpaceRetry" />.
 /// </summary>
 public abstract class E2ETestBase
 {
@@ -74,21 +76,65 @@ public abstract class E2ETestBase
     {
         ArgumentNullException.ThrowIfNull(body);
 
-        var session = await PageSession.StartAsync(browser, host, viewport, testName, route, authenticated);
+        string? discardedAttempt = null;
 
-        Exception? failure = null;
+        // Only the first page load is retried, and only for ERR_NO_BUFFER_SPACE. See NoBufferSpaceRetry.
+        var load = await NoBufferSpaceRetry.LoadAsync(
+            () => PageSession.StartAsync(browser, host, viewport, testName, route, authenticated),
+            async session =>
+            {
+                await navigate(session);
+                await session.WaitForSubresourcesAsync();
+            },
+            (session, exception) => NoBufferSpaceRetry.ShouldRetry(session.SawNoBufferSpace, exception),
+            async (session, exception) =>
+            {
+                SessionOutcome attempt;
 
-        try
+                try
+                {
+                    attempt = await session.FinishAsync(true, true);
+                }
+                catch (Exception finishFailure)
+                {
+                    // The retry still runs: losing the discarded attempt's artifacts must not fail the test.
+                    attempt = new(true,
+                        $"Finishing the discarded attempt failed: {finishFailure.GetType().Name}: " +
+                        $"{SecretRedactor.Redact(finishFailure.Message)}{Environment.NewLine}",
+                        string.Empty);
+                }
+
+                discardedAttempt = attempt.ArtifactDirectory;
+
+                await NoBufferSpaceRetry.RecordAsync(NoBufferSpaceRetry.Describe(testName, route, attempt, exception),
+                    attempt.ArtifactDirectory);
+            });
+
+        var session = load.Session;
+        var failure = load.Failure;
+
+        if (failure is null)
         {
-            await navigate(session);
-            await body(session);
-        }
-        catch (Exception exception)
-        {
-            failure = exception;
+            try
+            {
+                await body(session);
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+            }
         }
 
         var outcome = await session.FinishAsync(failure is not null);
+
+        // A retried test that still fails names the discarded attempt, whose artifacts may explain it.
+        if (load.Retried && (failure is not null || outcome.HasUnexpectedDiagnostics))
+            outcome = outcome with
+            {
+                HasUnexpectedDiagnostics = true,
+                Description = $"{outcome.Description}The first page load hit net::ERR_NO_BUFFER_SPACE and was " +
+                              $"retried once. Discarded attempt's artifacts: {discardedAttempt}{Environment.NewLine}",
+            };
 
         // Unexpected diagnostics often explain the failure (an asset that never loaded), so report both. The original
         // exception comes first and keeps its type and stack.
