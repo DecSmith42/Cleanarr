@@ -117,6 +117,7 @@ public sealed class PlexClientTests
     [InlineData("""{"MediaContainer":{"Directory":[{"key":"2","type":"show"},{"key":"3"}]}}""")]
     [InlineData("""{"MediaContainer":{"Directory":[{"key":"2","type":"show"},null]}}""")]
     [InlineData("""{"MediaContainer":{"size":2}}""")]
+    [InlineData("""{"MediaContainer":{"size":2,"Directory":[{"key":"2","type":"show"}]}}""")]
     [InlineData("""{"MediaContainer":{}}""")]
     [InlineData("""{}""")]
     [InlineData("""{"MediaContainer":""")]
@@ -146,6 +147,7 @@ public sealed class PlexClientTests
 
     [Theory]
     [InlineData("""{"MediaContainer":{"size":1}}""")]
+    [InlineData("""{"MediaContainer":{"size":2,"Metadata":[{"type":"episode","guid":"plex://episode/a1","grandparentRatingKey":"7"}]}}""")]
     [InlineData("""{"MediaContainer":{}}""")]
     [InlineData("""{}""")]
     [InlineData("""null""")]

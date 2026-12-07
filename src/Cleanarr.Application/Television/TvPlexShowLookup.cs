@@ -86,6 +86,9 @@ internal sealed class TvPlexShowLookup(IPlexClient plex)
         ConcurrentDictionary<int, TvPlexLookupResult> results = new();
         var consecutiveFailures = 0;
 
+        // Once tripped, the cut-off stays tripped: a lookup still in flight that then succeeds must not reopen it.
+        var tripped = 0;
+
         await Parallel
             .ForEachAsync(episodeGuidsByShowKey,
                 new ParallelOptions
@@ -95,7 +98,7 @@ internal sealed class TvPlexShowLookup(IPlexClient plex)
                 },
                 async (pair, token) =>
                 {
-                    if (Volatile.Read(ref consecutiveFailures) >= MaxConsecutiveFailures)
+                    if (Volatile.Read(ref tripped) == 1)
                     {
                         results[pair.Key] = TvPlexLookupResult.Of(TvPlexLookupOutcome.Failed);
 
@@ -106,7 +109,10 @@ internal sealed class TvPlexShowLookup(IPlexClient plex)
                         .ConfigureAwait(false);
 
                     if (result.Outcome == TvPlexLookupOutcome.Failed)
-                        Interlocked.Increment(ref consecutiveFailures);
+                    {
+                        if (Interlocked.Increment(ref consecutiveFailures) >= MaxConsecutiveFailures)
+                            Interlocked.Exchange(ref tripped, 1);
+                    }
                     else
                         Interlocked.Exchange(ref consecutiveFailures, 0);
 

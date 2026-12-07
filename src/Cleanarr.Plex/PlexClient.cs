@@ -87,6 +87,10 @@ public sealed class PlexClient : IPlexClient
                               ? []
                               : throw new InvalidOperationException("The Plex sections response had no section list."));
 
+        // A list shorter than the reported size omits a library, where a duplicate of the episode could be.
+        if (container.Size is { } sectionCount && sectionCount != directories.Count)
+            throw new InvalidOperationException("The Plex sections response did not list every section.");
+
         List<string> keys = [];
 
         foreach (var directory in directories)
@@ -137,6 +141,10 @@ public sealed class PlexClient : IPlexClient
                     (container.Size == 0
                         ? []
                         : throw new InvalidOperationException("The Plex episode search response had no item list."));
+
+        // A list that disagrees with the reported size may have dropped a second match.
+        if (container.Size is { } itemCount && itemCount != items.Count)
+            throw new InvalidOperationException("The Plex episode search response did not list every item.");
 
         return items
             .Select(item => item is null

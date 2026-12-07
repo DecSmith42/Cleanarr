@@ -896,7 +896,8 @@ exception, trace, record or page; the settings tab shows only "Configured" or "N
   TV watch fallback. `FindEpisodesByGuidAsync` refuses a section key that is not digits or a GUID not of the form
   `plex://episode/<letters and digits>` before sending, and asks for at most two items. Rating keys must be positive
   integers (a JSON number or a string of digits). A response missing its container, a section without a type, or a
-  missing item list without an explicit `size` of 0 fails rather than reading as no match. Failures, transport ones
+  missing item list without an explicit `size` of 0, or a list whose length differs from `size`, fails rather than
+  reading as no match. Failures, transport ones
   included, carry fixed text and the HTTP status, never the address or an inner exception. The
   Plex client's default `HttpClient` logging is off, because the queries carry watch-history GUIDs. The E2E Plex fake
   has no TV sections.
@@ -1041,11 +1042,11 @@ exception, trace, record or page; the settings tab shows only "Configured" or "N
   each section filtered by GUID, then the episode's show with `includeGuids=1`. Plex does not document the `guid`
   filter (python-plexapi uses it), so only exactly one item, the requested GUID, type `episode`, with a show key whose
   metadata is type `show`, is trusted; anything else falls to the title step, which only bounds. The show's GUIDs
-  then go through `TvShowAncestry.Resolve`; conflicting identifiers (two of one kind) leave every series they name, and
-  every series the title names, unresolved. A resolution is cached under the old show key. On the run that
+  then go through `TvShowAncestry.Resolve`; conflicting identifiers (two of one kind) leave every series they could name
+  (including any with no identifier of that kind) and every series the title names unresolved. A resolution is cached under the old show key. On the run that
   resolves it, season numbering is checked under the current key; later runs resolve it from the cache under the old
   key. At most three lookups run at once, each limited to 20 seconds; after three failures in a row the rest of the run
-  is not tried. A failure or timeout leaves the show unresolved; only the caller's cancellation
+  is not tried, even if a lookup still in flight then succeeds. A failure or timeout leaves the show unresolved; only the caller's cancellation
   cancels the run. Without a registered `IPlexClient` the step is skipped. One information line per run
   (`Cleanarr.Application.Television.TvWatchAggregator`) gives outcome counts, with no key, title or GUID.
 - Season watch activity is attributed by Tautulli's season and episode numbers only after `TvSeasonWatchAttribution`

@@ -127,6 +127,22 @@ public sealed class TvPlexShowLookupTests
     }
 
     [Fact]
+    public async Task ConflictingShowGuidsAlsoBoundSeriesWithNothingToCompare()
+    {
+        // Two IMDb IDs resolve nothing; a series with no IMDb ID could still be the show, so it must not get zero plays.
+        var noImdb = TvTestData.Input(3) with
+        {
+            Identity = new(3, 103, 203, null),
+        };
+
+        var result = await Watch(StaleHistory(), new(), PlexWithShow("imdb://tt8000001", "imdb://tt8000002"))
+            .GatherAsync([TvTestData.Input(), TvTestData.Input(2), noImdb], new(), TvTestData.Now);
+
+        AssertUnresolved(result, 1, 3);
+        Assert.Equal(0, result.Aggregates[2].EpisodePlays);
+    }
+
+    [Fact]
     public async Task TwoEpisodesForOneGuidAreNotTrusted()
     {
         var plex = PlexWithShow("tvdb://101", "tmdb://201");

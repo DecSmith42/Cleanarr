@@ -317,9 +317,9 @@ public sealed class TvWatchAggregator(
 
             if (ids.HasAnyIdentifier && !ids.HasStableIdentifier)
             {
-                // Conflicting identifiers (two of one kind) resolve nothing, but every series they name, and every
+                // Conflicting identifiers (two of one kind) resolve nothing, but every series they could name, and every
                 // series the title names, may own this history: all of them stay unresolved, none gets zero plays.
-                group.Bounded.AddRange(TvShowAncestry.NamedBy(series, ids));
+                group.Bounded.AddRange(TvShowAncestry.PossiblyNamedBy(series, ids));
                 group.Bounded.AddRange(TitleBounds(group.Rows, series));
                 ambiguous++;
 

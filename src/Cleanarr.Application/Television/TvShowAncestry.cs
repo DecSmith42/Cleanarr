@@ -90,10 +90,13 @@ internal static class TvShowAncestry
         return null;
     }
 
-    /// <summary>Every series any of the identifiers names, including conflicting ones that resolve nothing.</summary>
-    public static IEnumerable<int> NamedBy(IReadOnlyList<SeriesScoringInput> series, StableIds ids) =>
+    /// <summary>
+    ///     Every series the identifiers could name, for identifiers that conflict and resolve nothing: those any of them
+    ///     names, and, as in <see cref="Resolve" />, those with no identifier of a kind named to compare.
+    /// </summary>
+    public static IEnumerable<int> PossiblyNamedBy(IReadOnlyList<SeriesScoringInput> series, StableIds ids) =>
         series
-            .Where(s => MatchesAny(s.Identity, ids))
+            .Where(s => MatchesAny(s.Identity, ids) || !HasComparableIdentifier(s.Identity, ids))
             .Select(s => s.Identity.SonarrId);
 
     /// <summary>
