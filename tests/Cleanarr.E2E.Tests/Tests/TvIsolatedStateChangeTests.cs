@@ -454,23 +454,27 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                 await Expect(details)
                     .ToBeVisibleAsync();
 
-                await details
-                    .GetByRole(AriaRole.Button,
-                        new()
-                        {
-                            Name = "Protect series",
-                            Exact = true,
-                        })
-                    .ClickAsync();
+                // Each save is awaited before the next step, through the button text that renders only once the rule
+                // is saved: a disabled button means the save is still running. Navigating away while a save is in
+                // flight closes the circuit and can drop it, which is how this test once lost the creator rule.
+                var protectSeries = details.GetByTestId("protect-ranking-series");
 
-                await details
-                    .GetByRole(AriaRole.Button,
-                        new()
-                        {
-                            Name = "Protect Creator Creator for Moss Archive",
-                            Exact = true,
-                        })
-                    .ClickAsync();
+                await protectSeries.ClickAsync();
+
+                await Expect(protectSeries)
+                    .ToHaveTextAsync("Series protected");
+
+                var protectCreator = details.GetByRole(AriaRole.Button,
+                    new()
+                    {
+                        Name = "Protect Creator Creator for Moss Archive",
+                        Exact = true,
+                    });
+
+                await protectCreator.ClickAsync();
+
+                await Expect(protectCreator)
+                    .ToHaveTextAsync("Protected");
 
                 await session.GotoAsync(AppRoutes.TvRankingSettings);
 
