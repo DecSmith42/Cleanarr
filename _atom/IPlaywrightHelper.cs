@@ -184,6 +184,8 @@ internal interface IPlaywrightHelper : IBuildAccessor
     private void StopStrayPlaywrightProcesses()
     {
         var testProjectDirectory = Projects.Cleanarr_E2E_Tests.Path(RootedFileSystem).Parent!;
+        // Symlinks are not resolved: a checkout under a symlinked path (on macOS, /var is /private/var) matches nothing,
+        // because the driver's executable path is reported resolved. CI checkouts are not under one.
         var ownedDirectory = RootedFileSystem.Path.GetFullPath(RootedFileSystem.Path.Combine(testProjectDirectory, "bin"));
 
         foreach (var process in Process.GetProcessesByName(PlaywrightProcessScope.DriverProcessName))
