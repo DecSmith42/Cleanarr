@@ -114,6 +114,7 @@ public static class NotificationDisplay
             NotificationTestOutcome.TooSoon => "Wait 30 seconds between test notifications.",
             NotificationTestOutcome.HourlyLimit =>
                 $"{Channel(channel)} has used its {NotificationLimits.SendsPerHour} notifications for this hour. Try again later.",
+            NotificationTestOutcome.Busy => "Notifications are being sent. Try the test again in a minute.",
             _ => "The test notification was not sent.",
         };
 

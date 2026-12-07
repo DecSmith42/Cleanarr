@@ -74,6 +74,9 @@ public enum NotificationTestOutcome
 
     /// <summary>The channel's hourly limit is used up. Nothing was sent.</summary>
     HourlyLimit,
+
+    /// <summary>The dispatcher was still sending after the wait. Nothing was sent.</summary>
+    Busy,
 }
 
 /// <summary>The result of a test send. Categories only, never response or exception text.</summary>
@@ -139,8 +142,11 @@ public interface INotificationSettingsService
         CancellationToken cancellationToken = default);
 }
 
-/// <summary>Serializes test sends in this process, so two tabs cannot both pass the 30-second check at once.</summary>
-public sealed class NotificationTestGate : IDisposable
+/// <summary>
+///     Serializes the sending of this process: each dispatcher tick and each test send, so two tabs cannot both pass the
+///     30-second check, and a test and a tick cannot both read the same hourly count and both send past the limit.
+/// </summary>
+public sealed class NotificationSendGate : IDisposable
 {
     internal SemaphoreSlim Gate { get; } = new(1, 1);
 
@@ -153,7 +159,7 @@ internal sealed class NotificationSettingsService(
     INotificationStore store,
     NotificationConfiguration configuration,
     IAutomationRunControl runControl,
-    NotificationTestGate testGate,
+    NotificationSendGate sendGate,
     IServiceProvider services,
     IClock clock,
     ILogger<NotificationSettingsService> logger) : INotificationSettingsService
@@ -291,10 +297,12 @@ internal sealed class NotificationSettingsService(
         if (runControl.ActiveRunId is not null)
             return new(NotificationTestOutcome.RunActive);
 
-        await testGate
-            .Gate
-            .WaitAsync(cancellationToken)
-            .ConfigureAwait(false);
+        // A tick that is sending holds the gate; a test waits a little for it, then gives up rather than hang the page.
+        if (!await sendGate
+                .Gate
+                .WaitAsync(NotificationLimits.TestGateWait, cancellationToken)
+                .ConfigureAwait(false))
+            return new(NotificationTestOutcome.Busy);
 
         try
         {
@@ -375,7 +383,7 @@ internal sealed class NotificationSettingsService(
         }
         finally
         {
-            testGate.Gate.Release();
+            sendGate.Gate.Release();
         }
     }
 

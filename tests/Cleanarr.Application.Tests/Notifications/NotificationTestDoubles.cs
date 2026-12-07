@@ -552,8 +552,11 @@ internal sealed class NotificationHarness
             LinkBaseUrl,
             AllowTitles);
 
+    /// <summary>The process's send gate, shared by default by the dispatchers and settings services this harness creates.</summary>
+    public NotificationSendGate SendGate { get; } = new();
+
     /// <summary>A dispatcher sharing this harness's stores; a second one stands for a restart or another process.</summary>
-    public NotificationDispatcher CreateDispatcher()
+    public NotificationDispatcher CreateDispatcher(NotificationSendGate? gate = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton<INotificationStore>(Store);
@@ -574,11 +577,12 @@ internal sealed class NotificationHarness
             Automation.RunControl,
             Clock,
             new(ProcessStart),
+            gate ?? new NotificationSendGate(),
             NullLogger<NotificationDispatcher>.Instance);
     }
 
     /// <summary>The settings tab's service over this harness's store, configuration, clients and run control.</summary>
-    public INotificationSettingsService CreateSettingsService(NotificationTestGate? gate = null)
+    public INotificationSettingsService CreateSettingsService(NotificationSendGate? gate = null)
     {
         var services = new ServiceCollection();
 
@@ -591,7 +595,7 @@ internal sealed class NotificationHarness
         return new NotificationSettingsService(Store,
             Configuration(),
             Automation.RunControl,
-            gate ?? new NotificationTestGate(),
+            gate ?? SendGate,
             services.BuildServiceProvider(),
             Clock,
             NullLogger<NotificationSettingsService>.Instance);

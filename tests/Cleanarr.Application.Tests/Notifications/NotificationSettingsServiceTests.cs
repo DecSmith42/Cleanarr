@@ -198,7 +198,7 @@ public sealed class NotificationSettingsServiceTests
     [Fact]
     public async Task TwoTestsAtOnce_SendOne()
     {
-        var gate = new NotificationTestGate();
+        var gate = new NotificationSendGate();
         var release = new TaskCompletionSource();
 
         Client.OnSend = _ => release.Task;
@@ -220,6 +220,54 @@ public sealed class NotificationSettingsServiceTests
 
         Assert.Equal([NotificationTestOutcome.Sent, NotificationTestOutcome.TooSoon], outcomes);
         Assert.Single(Client.Messages);
+    }
+
+    [Fact]
+    public async Task TestSend_WaitsForATickThatIsSending_SoTheyNeverReadTheSameHourlyCount()
+    {
+        // Eleven sends this hour: the tick takes the last place, and the test, run only after it, finds the hour used up.
+        for (var index = 0; index < NotificationLimits.SendsPerHour - 1; index++)
+            _harness.Store.SeedSend(new()
+            {
+                Id = Guid.NewGuid(),
+                Channel = NotificationChannelKind.Telegram,
+                Kind = NotificationKind.RunDeleted,
+                CreatedUtc = _harness.Clock.UtcNow.AddMinutes(-10),
+                LastAttemptUtc = _harness.Clock.UtcNow.AddMinutes(-10),
+                Attempts = 1,
+                Status = NotificationSendStatus.Sent,
+                SettingsVersion = 0,
+            });
+
+        await _harness.Control.SetPausedAsync(true, _harness.Clock.UtcNow);
+
+        var release = new TaskCompletionSource<bool>();
+        var test = (Task<NotificationTestResult>?)null;
+
+        Client.OnSend = async _ =>
+        {
+            Client.OnSend = null;
+            test = _harness
+                .CreateSettingsService()
+                .SendTestAsync(NotificationChannelKind.Telegram);
+
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+
+            // The tick holds the send gate, so the test has not got past it.
+            release.SetResult(test.IsCompleted);
+        };
+
+        var tick = await _harness
+            .CreateDispatcher(_harness.SendGate)
+            .RunTickAsync(CancellationToken.None);
+
+        Assert.False(await release.Task);
+        Assert.Equal(1, tick.Sent);
+
+        var result = await test!;
+
+        Assert.Equal(NotificationTestOutcome.HourlyLimit, result.Outcome);
+        Assert.Equal(NotificationKind.AutomationPaused, Assert.Single(Client.Messages).Kind);
     }
 
     [Fact]

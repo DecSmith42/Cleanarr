@@ -596,8 +596,9 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   plus at most 10 titles of 100 characters only while both `Notifications:AllowTitles` and the settings switch allow
   them. `NotificationDelivery.SendAndRecordAsync` is the one send path, shared by the dispatcher and
   `INotificationSettingsService.SendTestAsync`, which refuses during a run, within 30 seconds of the channel's last test
-  (read from the store, serialized by the singleton `NotificationTestGate`) and at the hourly limit, and records a
-  `test:` event and send like any other. `NotificationSettings` is insert-only and versioned (version 0 is the
+  (read from the store) and at the hourly limit, and records a `test:` event and send like any other. The singleton
+  `NotificationSendGate` serializes each dispatcher tick and each test send, so the two never read the same hourly count;
+  a test waits up to 15 seconds for a tick that is sending, then reports Busy. `NotificationSettings` is insert-only and versioned (version 0 is the
   defaults); `SaveAsync` refuses while no channel is configured and keeps an unconfigured channel's switch and, without
   `AllowTitles`, the titles switch unchanged. `GetRunDeliveryFailuresAsync` feeds the `/automation` line from each
   channel's latest run-kind send.

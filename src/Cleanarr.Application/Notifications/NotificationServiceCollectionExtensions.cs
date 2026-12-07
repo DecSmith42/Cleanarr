@@ -24,6 +24,7 @@ public static class NotificationDispatcherServiceCollectionExtensions
             return services;
 
         services.TryAddSingleton(new NotificationProcessStart(processStartUtc));
+        services.TryAddSingleton<NotificationSendGate>();
         services.TryAddSingleton<NotificationDispatcher>();
         services.AddHostedService(static sp => sp.GetRequiredService<NotificationDispatcher>());
 

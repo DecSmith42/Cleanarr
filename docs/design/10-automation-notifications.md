@@ -982,7 +982,9 @@ distinctive values that cannot appear by chance, for example a token `987654321:
   the admin can check a channel before turning it on; such a test gets no next attempt, because the dispatcher only
   serves channels that are switched on and the retry would otherwise go out late. It is refused while a run is in progress, within 30 seconds of
   the channel's latest test and at the hourly limit. The cooldown is read from the store, so it holds across tabs and
-  circuits, and a process-wide `NotificationTestGate` serializes the checks and the insert.
+  circuits. A process-wide `NotificationSendGate` serializes each test send and each dispatcher tick, so two tests
+  cannot both pass the wait and a test and a tick cannot both read the same hourly count and send past the limit. A
+  test waits up to 15 seconds for a tick that is sending, then reports that notifications are being sent.
 - **Saving.** Saving is refused while no channel is configured (the tab is read only then). A save keeps the stored
   value of a switch the tab shows disabled: the switch of an unconfigured channel, and the titles switch while
   `Notifications:AllowTitles` is off.

@@ -175,7 +175,7 @@ public static class ApplicationServiceCollectionExtensions
             Cleanarr.Notifications.NotificationConfigurationRules.DefaultTimeout,
             null,
             false));
-        services.TryAddSingleton<NotificationTestGate>();
+        services.TryAddSingleton<NotificationSendGate>();
         services.AddScoped<INotificationSettingsService, NotificationSettingsService>();
     }
 

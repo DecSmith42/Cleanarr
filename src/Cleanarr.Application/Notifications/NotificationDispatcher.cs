@@ -44,6 +44,7 @@ public sealed class NotificationDispatcher(
     IAutomationRunControl runControl,
     IClock clock,
     NotificationProcessStart processStart,
+    NotificationSendGate sendGate,
     ILogger<NotificationDispatcher> logger) : BackgroundService
 {
     private static readonly NotificationChannelKind[] ChannelOrder =
@@ -114,8 +115,22 @@ public sealed class NotificationDispatcher(
 
         try
         {
-            return await RunTickCoreAsync(stopping)
+            // Shared with the settings tab's test send, so a test and a tick never both read the same hourly count and
+            // both send past the limit.
+            await sendGate
+                .Gate
+                .WaitAsync(stopping)
                 .ConfigureAwait(false);
+
+            try
+            {
+                return await RunTickCoreAsync(stopping)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                sendGate.Gate.Release();
+            }
         }
         finally
         {

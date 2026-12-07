@@ -38,6 +38,9 @@ public static class NotificationLimits
 
     /// <summary>The least time between two test sends through one channel (design 10 section 11.2).</summary>
     public static readonly TimeSpan TestCooldown = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long a test send waits for a dispatcher tick that is sending to finish before it gives up.</summary>
+    public static readonly TimeSpan TestGateWait = TimeSpan.FromSeconds(15);
 }
 
 /// <summary>The stable event keys of design 10 section 6.2.</summary>
