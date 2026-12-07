@@ -30,6 +30,10 @@ runs on schedule within each library's versioned automation policy: Off, DryRun 
 within its limits and sends nothing) or Execute, which deletes recommended movies and whole series through the same
 revalidators and `DeletionAuditor` as a confirmed deletion, and only while the pinned configuration master switch
 `Automation:AllowExecution` is on (off by default).
+Automation notifications (design 10) are optional: a Telegram chat, a JSON webhook, or both, configured only through
+`Notifications:*` keys, announce what automation already recorded (runs that deleted media or need a look,
+interruptions, pauses and resumes, new unresolved deletion attempts, and, off by default, scheduled dry-run results).
+`/settings/notifications` chooses the events, sends a test and shows the delivery history.
 Storage can be measured on one path per library or, in volume mode (design 07), on several configured volumes, with
 items allocated to volumes at ranking time, per-volume-group previews on the ranking pages, and the read-only
 `/storage` overview.
@@ -50,6 +54,7 @@ items allocated to volumes at ranking time, per-volume-group previews on the ran
 - `src/Cleanarr.Plex/` - Plex API client
 - `src/Cleanarr.Tautulli/` - Tautulli API client
 - `src/Cleanarr.Tmdb/` - TMDb API client
+- `src/Cleanarr.Notifications/` - Telegram and webhook notification clients, message text and configuration rules
 - `src/Cleanarr.E2EHost/` - in-process browser-test host with synthetic integrations and scenario data
 - `tests/` - test projects
 - `tests/Cleanarr.Domain.Tests/` - deterministic domain tests
@@ -90,11 +95,12 @@ Seerr clear" under "Architecture and runtime behavior").
 | `/ranking/tv` | Whole-series TV ranking, credits/protection actions, preview recommendations with a Whole series / Seasons toggle, the Sonarr recycle-bin warning, confirmed Sonarr deletion (whole series, or the season preview through a rank), and season tables with Protect season and a confirmed season delete action in the details |
 | `/deletions` | Deletion audit trail (most recent attempts first), with a Needs review section and review dialog; season attempts show their target season, a step summary, the post-check and an expandable step list; a movie or series attempt with a Seerr clear shows a "Seerr record" line (`SeerrClearDisplay`), never in Needs review and with no retry |
 | `/storage` | Read-only per-volume storage overview and same-volume movie plus TV projection; in legacy mode, each library's single preview side by side; both recycle-bin warnings |
-| `/automation` | Automation overview: per-library status and blockers (latched runs with Acknowledge), Pause all / Resume, Run dry-run now, run history |
+| `/automation` | Automation overview: per-library status and blockers (latched runs with Acknowledge), Pause all / Resume, Run dry-run now, run history, and a line per channel when the latest run notification failed |
 | `/automation/runs/{id}` | One automation run: pinned versions, limits, start measurement, stop reason, and its items; Acknowledge dry-run |
 | `/settings`, `/settings/movies` | Settings page, one tab per route; both open the movie tab: versioned movie scoring policy and protection-rule editing |
 | `/settings/tv` | Settings tab: independent TV policy, normalization caps, season-candidate settings, and protection-rule editing, Season rules included |
 | `/settings/automation/movies`, `/settings/automation/tv` | Settings tabs: versioned automation policy per library (Off, DryRun or Execute; Execute needs the master switch and an acknowledged matching dry-run) |
+| `/settings/notifications` | Settings tab: whether each notification channel is configured (never its values), versioned event and channel switches, the media-titles switch (works only with `Notifications:AllowTitles=true`), Send test per channel, the latest 50 sends and the held or expired events; read only while no channel is configured |
 | `/ranking/settings`, `/ranking/movies/settings`, `/ranking/tv/settings`, `/automation/settings/movies`, `/automation/settings/tv` | `GET` endpoints that redirect, path-relative, to the matching settings tab |
 | `/login` | Static sign-in page, anonymous, no circuit |
 | `POST /account/login` | Credential check; anonymous, rate limited, explicit antiforgery |
@@ -571,6 +577,31 @@ a redirect to `/login`; anonymous `/_blazor` requests get `401`.
   run in progress. Pausing
   writes the kill-switch event first and then stops any run. `IAutomationQueryService` serves the pages and only reads
   the database and in-process state.
+- Notifications (design 10): `NotificationDispatcher` (a singleton `BackgroundService`, registered by
+  `AddCleanarrNotificationDispatcher` only when a channel is configured) ticks every 60 seconds and only observes
+  persisted rows: finished scheduled runs (`NotificationEvents.ClassifyRun`; manual dry runs and skipped runs give
+  nothing), kill-switch events and the unresolved-attempt set, announced on its second consecutive sighting. Nothing on
+  the deletion path references notifications (N1); `NotificationIndependenceTests` checks `AutomationRunner`,
+  `DeletionAuditor`, the management services and the revalidators by reflection, and that a failing send changes no
+  run, audit row or latch. It skips a tick while `IAutomationRunControl.ActiveRunId` is set, writes one short statement
+  at a time and never holds a transaction across a send (N9). Delivery is at most once per (channel, event key) (N7):
+  the event row and a Pending `NotificationSends` row are written before the send, and only `Unreachable` and `Tls`
+  failures (nothing sent) are retried, up to 3 attempts a minute apart, within 24 hours; any HTTP answer and any
+  timeout are final. A failure is recorded only in `NotificationSends` with a fixed `NotificationFailureCategory`
+  (N8), never as a source failure, audit row, run status or latch. Each channel sends at most 12 an hour, test sends
+  included, and holds the rest for one digest; an event first seen more than 24 hours after it happened is Expired.
+  Disabled events get no row, so turning one on later announces the last 24 hours. Latched execute runs are sent
+  whatever their switch says. Records are kept 90 days. Messages are built only from `NotificationMessage`'s closed
+  field list and `NotificationText`'s fixed strings (N6): counts, bytes, run IDs, enum text, UTC times and a link,
+  plus at most 10 titles of 100 characters only while both `Notifications:AllowTitles` and the settings switch allow
+  them. `NotificationDelivery.SendAndRecordAsync` is the one send path, shared by the dispatcher and
+  `INotificationSettingsService.SendTestAsync`, which refuses during a run, within 30 seconds of the channel's last test
+  (read from the store) and at the hourly limit, and records a `test:` event and send like any other. The singleton
+  `NotificationSendGate` serializes each dispatcher tick and each test send, so the two never read the same hourly count;
+  a test waits up to 15 seconds for a tick that is sending, then reports Busy. `NotificationSettings` is insert-only and versioned (version 0 is the
+  defaults); `SaveAsync` refuses while no channel is configured and keeps an unconfigured channel's switch and, without
+  `AllowTitles`, the titles switch unchanged. `GetRunDeliveryFailuresAsync` feeds the `/automation` line from each
+  channel's latest run-kind send.
 
 Do not bypass these project boundaries by passing integration DTOs into domain logic, querying EF Core directly from
 components, or moving policy decisions into Razor pages.
@@ -709,7 +740,10 @@ revoke sessions use `IsolatedHostFixture`, because logout ends every session on 
 HTTP-level tests start a host per test. `E2EHostOptions.TrustedProxies` is the only configuration value a test can set;
 with `127.0.0.1` it simulates a proxy on the same machine. `E2EHostOptions.AllowAutomationExecution` (off by default)
 sets the host's pinned automation master switch, as `Automation:AllowExecution` does in production; it changes no
-authentication or host setting. Host tests assert the raw `Location` header. `E2EHostOptions.LoggerProvider` only
+authentication or host setting. `E2EHostOptions.NotificationSink` (unset by default) configures the Telegram channel
+with the sink's synthetic token and chat ID and registers the `RecordingNotificationSink` as the Telegram client and
+the dispatcher, so tests drive `NotificationDispatcher.RunTickAsync` and nothing reaches Telegram. Host tests assert
+the raw `Location` header. `E2EHostOptions.LoggerProvider` only
 observes the host's logs, for privacy tests. The host clock is `ScenarioClock`, fixed at the scenario instant until a
 test advances it; advance it before running movie ranking a second time, because movie runs are ordered by start time
 alone and two runs at one instant tie.
@@ -732,6 +766,14 @@ not above zero and at most 5 minutes, or volume mode has an unrecognised `Storag
 warning). Mappings with no volumes are refused in either mode. A missing or unmounted volume path never stops startup.
 The admin login comes from `Auth:Username` and `Auth:PasswordHash`, with optional `Auth:RequireSecureCookie`, and host
 filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReverseProxy:TrustedProxies`.
+Notifications read `Notifications:Telegram:BotToken` and `ChatId`, `Notifications:Webhook:Url` and
+`AuthorizationHeader`, `Notifications:Timeout` (1 to 20 seconds, 10 by default), `Notifications:LinkBaseUrl` (its host
+must be in `AllowedHosts`) and `Notifications:AllowTitles` (`true` or `false`), validated and pinned once by
+`CleanarrNotificationConfiguration.AddCleanarrNotifications` before `Build()`. Any key of a channel configures it, and
+then startup fails, naming the key and never the value, unless every key is valid: a numeric chat ID, a token that is
+not a Shoutrrr or `api.telegram.org` URL, an absolute `http` or `https` webhook URL with no user info or fragment.
+Plain `http` is allowed and logs a startup warning. The token, chat ID, webhook URL and header never appear in a log,
+exception, trace, record or page; the settings tab shows only "Configured" or "Not configured".
 
 - Keep local credentials in user secrets, environment variables, or an appropriate deployment configuration provider.
   `src/Cleanarr` has a `UserSecretsId`, so `dotnet user-secrets` works for the web project.
@@ -828,6 +870,11 @@ filtering from `AllowedHosts`. A TLS reverse proxy is trusted through `ReversePr
 - Do not log API keys, access tokens, authorization headers, request URIs containing secrets, or sensitive activity data.
 - Tautulli requires its API key in the query string. Keep default `HttpClient` logging disabled and ensure transport
   exceptions cannot expose the URI.
+- `Cleanarr.Notifications` has two clients, `TelegramNotificationClient` (the fixed `https://api.telegram.org` host,
+  with the bot token in the request path) and `WebhookNotificationClient` (a JSON `POST` to the configured URL with an
+  optional `Authorization` header). Both return a `NotificationSendResult` with a fixed category and never throw the
+  URI or response text. HTTP client spans to the Telegram host and the webhook host are suppressed, like Tautulli's,
+  and default `HttpClient` logging stays off. Telegram counts as Sent only for a 2xx with `"ok": true`.
 - Preserve source service and stable external identifiers when correlating media.
 - Radarr and Sonarr use authenticated `api/v3/system/status` probes. Plex `identity` is public and confirms reachability,
   not credential validity.

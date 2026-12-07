@@ -64,6 +64,9 @@ preview-only storage recommendations. Movies and TV have independent policies, p
   deletes nothing, or, once you enable execution, deleting recommended movies and whole series through the same checks
   as a confirmed deletion. Each library has its own versioned automation policy, Off by default; execution also needs
   a master switch in the host configuration, off by default.
+- Optionally send automation notifications to a Telegram chat, a JSON webhook, or both: deletions, runs that need a
+  look, interrupted runs, pauses and resumes, and deletion attempts that need review. Channels come only from the host
+  configuration; the settings tab chooses the events, sends a test and shows the delivery history.
 
 ## Pages
 
@@ -77,7 +80,7 @@ preview-only storage recommendations. Movies and TV have independent policies, p
 | `/deletions` | Audit trail of the most recent movie, series and season deletion attempts, with what happened to the item's Seerr record when it was cleared, and a Needs review section for attempts whose outcome is unknown |
 | `/automation` | Automation status and blockers per library, Pause all automation / Resume, Run dry-run now, Acknowledge for runs that stopped execution, and run history |
 | `/automation/runs/{id}` | One automation run: what it was pinned to, why it stopped, and what each item did or would have done; a dry run can be acknowledged here |
-| `/settings` | Settings, one tab per policy. Each tab has its own route, so a link or a reload opens the same tab: `/settings/movies` (movie scoring weights, grace periods, storage policy, and protection rules; `/settings` opens this tab), `/settings/tv` (independent TV scoring policy, normalization caps, season candidates, and protection rules), and `/settings/automation/movies` and `/settings/automation/tv` (each library's automation policy: mode, Off, Dry run or Execute, limits, target, and version history) |
+| `/settings` | Settings, one tab per policy. Each tab has its own route, so a link or a reload opens the same tab: `/settings/movies` (movie scoring weights, grace periods, storage policy, and protection rules; `/settings` opens this tab), `/settings/tv` (independent TV scoring policy, normalization caps, season candidates, and protection rules), `/settings/automation/movies` and `/settings/automation/tv` (each library's automation policy: mode, Off, Dry run or Execute, limits, target, and version history), and `/settings/notifications` (whether each notification channel is configured, which events are sent, media titles, a test send, and the delivery history) |
 | `/login` | Single-admin sign-in; the only page, with the error page, that opens without a session |
 
 Existing `/ranking` links remain an alias for the movie ranking page. The old settings routes redirect to their tab:
@@ -277,6 +280,97 @@ Before enabling execution:
 - Run one Cleanarr instance per database. The scheduler lock and the per-item deletion lock work within one process.
 - **Upgrade note:** once automated deletions are recorded, do not downgrade to a version before automated execution:
   older versions cannot read the "Automated" audit entries.
+
+### Notifications
+
+Cleanarr can tell you, off the host, when automation has done something that needs a look. Nothing is sent until you
+configure a channel. Telegram and a generic JSON webhook are the only channels; ntfy, Apprise and others are not
+implemented. Notifications only observe what automation has already recorded: a notification that fails never
+changes a run, a deletion or a latch.
+
+**Events.** Choose them on `/settings/notifications`:
+
+| Event | Sent when | Default |
+|---|---|---|
+| Run deleted media | A scheduled execute run deleted at least one item | On |
+| Run needs attention | A scheduled run failed, or stopped on a reason that needs a look (for example three refusals in a row, a failed revalidation, unavailable free-space figures, or a deletion that failed or freed no space) | On for execute runs, off for dry runs |
+| Run interrupted | A restart cut a scheduled run off | On for execute runs, off for dry runs |
+| Automation paused, Automation resumed | The kill switch on `/automation` changed state | On |
+| Attempts need review | A deletion attempt, from any trigger, joined the Needs review set on `/deletions` (it is announced after it is seen on two checks in a row, a minute apart) | On |
+| Dry-run results | A scheduled dry run found items it would delete | Off |
+
+- An execute run that latched its library (it failed, was interrupted, or stopped on a latching reason) is always sent
+  while a channel is on, whatever its switch says, and its message starts with "Latched".
+- Skipped runs and manual dry runs never notify. A run produces at most one message, and runs that finish together are
+  sent as one message.
+- At most 12 messages per channel per hour are sent, test messages included. Events beyond that wait and go out as one
+  digest when the hour has room. An event first seen more than a day after it happened, for example after Cleanarr was
+  stopped for a day, is recorded as expired and not sent. Turning an event on later sends the matching events of the
+  last 24 hours.
+- Cleanarr checks for new events once a minute, and not while an automation run is in progress, so a message arrives
+  up to a minute or so after the run ends.
+
+**Telegram.** Cleanarr posts to the Bot API at `https://api.telegram.org` with a bot token and a numeric chat ID:
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token, or reuse a bot you already have.
+2. Add the bot to the chat, or start a private chat with it, and send it a message.
+3. Find the chat's numeric ID, for example from the `chat.id` of that message in the bot's `getUpdates` answer. Group
+   IDs are negative. A `@username` is not accepted.
+4. Set both keys and restart:
+
+```env
+Notifications__Telegram__BotToken=<bot-token>
+Notifications__Telegram__ChatId=<numeric-chat-id>
+```
+
+Set the token alone: a Shoutrrr `telegram://` URL or an `api.telegram.org` URL is refused at startup. Messages are plain
+text with link previews off, and dry-run results and test messages are sent silently. **Telegram messages always leave
+your network** and are kept on Telegram's servers; anyone who can read the chat can read them. The token is never
+logged, stored, traced or shown, but anyone who has it can post as the bot.
+
+**Webhook.** Cleanarr sends a JSON `POST` to the URL you set, with an optional value sent as the `Authorization`
+header:
+
+```env
+Notifications__Webhook__Url=https://receiver.home.example/hook
+Notifications__Webhook__AuthorizationHeader=Bearer <token>
+```
+
+The body has `schema` (`cleanarr.notification.v1`), `eventType` (the message kind, for example `RunDeleted`, `Digest` or `Test`), `latched`,
+a human-readable `text`, `sendId` (unique per send, so a receiver can drop a duplicate), `kind`, `sentUtc`, and, as the
+event needs, `runs` (library, mode, status, stop reason, outcome counts and byte figures per run), `control`,
+`unresolved`, `digest` and `link`. The whole URL and the header are treated as secrets. Plain `http` is allowed for a
+receiver on your LAN, but **a webhook URL and header sent over plain HTTP are readable on the network**; Cleanarr logs
+a warning at startup and the settings tab shows one. Redirects are never followed.
+
+**What a message contains.** Counts, byte figures, run IDs, library, mode, status, a fixed description of the stop
+reason, UTC times and a link. Never file paths, requester names, Seerr data, TMDb, TVDb, IMDb or Radarr and Sonarr IDs,
+refusal reasons or error text. Set `Notifications:LinkBaseUrl` to the address you type to reach Cleanarr (its host
+must be in `AllowedHosts`) to add links to the run, `/automation` or `/deletions`; without it, the message names the
+page instead. Every linked page still needs the admin session.
+
+**Media titles (opt-in).** Messages about deleted or would-be-deleted items can list up to 10 titles, each cut to 100
+characters, only while both `Notifications:AllowTitles=true` is set in the configuration and the titles switch is on in
+the settings tab. Titles reveal what is in your library and what you delete. They are sent to every enabled channel,
+and from there to whatever service it forwards to. Review attempts never carry titles.
+
+**Delivery.** Each event is sent at most once per channel. A send is retried, up to three attempts, only when it failed
+before any byte left Cleanarr (the receiver could not be reached, or TLS failed). Any answer from the receiver, a 429
+or a 5xx included, and any timeout are final, because the receiver may already have acted on it. So a message can be
+missed: the delivery history on `/settings/notifications` shows each send with its result, kept for 90 days, and
+`/automation` says when the latest run's notification could not be sent.
+
+**Not a liveness monitor.** Notifications run inside Cleanarr and read its database. A stopped process, a stopped
+scheduler or an unreadable database produces silence, not a message. To be alerted when Cleanarr stops working, alert
+on the absence of its OpenTelemetry metrics (see [OpenTelemetry](#opentelemetry)), for example the
+`cleanarr.notifications.*` counters or the HTTP server metrics.
+
+**Configuration.** Channels and their secrets come only from configuration (environment variables, user secrets or
+`cleanarr.env`), never from the UI or the database, and are read once at startup, so a change needs a restart. A channel
+is configured once any of its keys has a value; then every required key must be valid, or Cleanarr will not start and
+names the key. `Notifications:Timeout` is 1 to 20 seconds (10 by default) and `Notifications:AllowTitles` must be
+`true` or `false`. The settings tab shows each channel only as "Configured" or "Not configured", and is read only while
+no channel is configured.
 
 ### TV ranking
 
@@ -638,6 +732,7 @@ The application reads these configuration sections:
 | `ConnectionStrings:Cleanarr` | SQLite connection string; defaults to `Data Source=cleanarr.db` |
 | `Telemetry:Enabled` | Optional OpenTelemetry export switch; export is also enabled when an OTLP endpoint is configured |
 | `Automation:AllowExecution` | Master switch for automated deletion; `false` (the default) or `true`. Read once at startup, so a change needs a restart; any other value stops startup. See [Automated cleanup](#automated-cleanup) |
+| `Notifications` | Optional notification channels (`Notifications:Telegram:*`, `Notifications:Webhook:*`), `Notifications:Timeout`, `Notifications:LinkBaseUrl` and `Notifications:AllowTitles`. Read once at startup; see [Notifications](#notifications) |
 
 Seerr is optional. Once either `Seerr:BaseUrl` or `Seerr:ApiKey` is set, both are required and startup fails until
 they are valid. The key needs the Admin, Manage Requests, or View Requests permission, or the status card reports that
@@ -793,7 +888,9 @@ environment variables, user secrets, or another secret configuration provider.
 
 Telemetry intentionally excludes request headers, bodies, query strings, SQL statements, database connection strings,
 media identifiers, titles, and viewer activity. Tautulli outbound spans are suppressed because its API key is carried in
-the query string.
+the query string, and so are outbound spans to Telegram, whose requests carry the bot token in the path, and to the
+configured webhook host, whose whole URL is secret. Notifications add the `cleanarr.notifications.tick` activity and the
+`cleanarr.notifications.sent`, `cleanarr.notifications.failed` and `cleanarr.notifications.suppressed` counters.
 
 ### Build and test
 

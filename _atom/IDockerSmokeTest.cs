@@ -173,6 +173,11 @@ internal partial interface IDockerSmokeTest : IBuildAccessor
         yield return new("h",
             new(Auth()) { ["Automation__AllowExecution"] = "yes" },
             "Automation:AllowExecution must be true or false");
+
+        // A chat ID with no bot token configures the Telegram channel half way, which stops startup naming the key.
+        yield return new("i",
+            new(Auth()) { ["Notifications__Telegram__ChatId"] = "-1001234567890" },
+            "Notifications:Telegram:BotToken is not set");
     }
 
     /// <summary>Every integration key the application validates at start, with synthetic values that go nowhere.</summary>

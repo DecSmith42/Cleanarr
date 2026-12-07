@@ -297,6 +297,55 @@ internal sealed class MemoryNotificationStore : INotificationStore
             return Task.FromResult<IReadOnlyList<NotificationEventRecord>>([.. _events.Where(row => row.SendId == sendId)]);
     }
 
+    public Task<IReadOnlyList<NotificationSendRecord>> GetRecentSendsAsync(
+        int limit,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+            return Task.FromResult<IReadOnlyList<NotificationSendRecord>>([
+                .. _sends
+                    .OrderByDescending(send => send.CreatedUtc)
+                    .ThenByDescending(send => send.Id)
+                    .Take(limit),
+            ]);
+    }
+
+    public Task<IReadOnlyList<NotificationEventRecord>> GetEventsForSendsAsync(
+        IReadOnlyCollection<Guid> sendIds,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+            return Task.FromResult<IReadOnlyList<NotificationEventRecord>>([
+                .. _events.Where(row => row.SendId is { } id && sendIds.Contains(id)),
+            ]);
+    }
+
+    public Task<IReadOnlyList<NotificationEventRecord>> GetUnsentEventsAsync(
+        int limit,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+            return Task.FromResult<IReadOnlyList<NotificationEventRecord>>([
+                .. _events
+                    .Where(row => row.Status is NotificationEventStatus.Held or NotificationEventStatus.Expired)
+                    .Reverse()
+                    .Take(limit),
+            ]);
+    }
+
+    public Task<NotificationSendRecord?> GetLatestSendAsync(
+        NotificationChannelKind channel,
+        IReadOnlyCollection<NotificationKind> kinds,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+            return Task.FromResult(_sends
+                .Where(send => send.Channel == channel && kinds.Contains(send.Kind))
+                .OrderByDescending(send => send.CreatedUtc)
+                .ThenByDescending(send => send.Id)
+                .FirstOrDefault());
+    }
+
     public Task<int> FailStalePendingSendsAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default)
     {
         lock (_gate)
@@ -503,8 +552,11 @@ internal sealed class NotificationHarness
             LinkBaseUrl,
             AllowTitles);
 
+    /// <summary>The process's send gate, shared by default by the dispatchers and settings services this harness creates.</summary>
+    public NotificationSendGate SendGate { get; } = new();
+
     /// <summary>A dispatcher sharing this harness's stores; a second one stands for a restart or another process.</summary>
-    public NotificationDispatcher CreateDispatcher()
+    public NotificationDispatcher CreateDispatcher(NotificationSendGate? gate = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton<INotificationStore>(Store);
@@ -525,7 +577,28 @@ internal sealed class NotificationHarness
             Automation.RunControl,
             Clock,
             new(ProcessStart),
+            gate ?? new NotificationSendGate(),
             NullLogger<NotificationDispatcher>.Instance);
+    }
+
+    /// <summary>The settings tab's service over this harness's store, configuration, clients and run control.</summary>
+    public INotificationSettingsService CreateSettingsService(NotificationSendGate? gate = null)
+    {
+        var services = new ServiceCollection();
+
+        if (TelegramConfigured)
+            services.AddSingleton(Telegram);
+
+        if (WebhookConfigured)
+            services.AddSingleton(Webhook);
+
+        return new NotificationSettingsService(Store,
+            Configuration(),
+            Automation.RunControl,
+            gate ?? SendGate,
+            services.BuildServiceProvider(),
+            Clock,
+            NullLogger<NotificationSettingsService>.Instance);
     }
 
     public Task<NotificationSettings> SaveSettingsAsync(Func<NotificationSettings, NotificationSettings> change) =>

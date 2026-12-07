@@ -28,4 +28,12 @@ public sealed record E2EHostOptions
     ///     in production; only tests of automated execution turn it on. It changes no authentication or host setting.
     /// </summary>
     public bool AllowAutomationExecution { get; init; }
+
+    /// <summary>
+    ///     Configures the Telegram notification channel with the sink's synthetic token and chat ID, and registers the sink
+    ///     in place of the Telegram client and the notification dispatcher, as a configured channel does in production.
+    ///     Unset by default, so no channel is configured and nothing is sent. The webhook stays unconfigured either way.
+    ///     It changes no authentication or host setting.
+    /// </summary>
+    public Fakes.RecordingNotificationSink? NotificationSink { get; init; }
 }

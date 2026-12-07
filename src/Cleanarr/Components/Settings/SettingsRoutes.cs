@@ -23,6 +23,9 @@ public static class SettingsRoutes
     /// <summary>The TV automation policy tab.</summary>
     public const string TvAutomation = "/settings/automation/tv";
 
+    /// <summary>The notifications tab: channel status, event switches, test send and delivery history.</summary>
+    public const string Notifications = "/settings/notifications";
+
     /// <summary>Each route of the former separate settings pages, and the tab it now redirects to.</summary>
     public static IReadOnlyDictionary<string, string> LegacyRedirects { get; } = new Dictionary<string, string>
     {

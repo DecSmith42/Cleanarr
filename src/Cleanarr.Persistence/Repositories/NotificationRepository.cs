@@ -447,6 +447,120 @@ public sealed class NotificationRepository(IDbContextFactory<CleanarrDbContext> 
             .ToList();
     }
 
+    public async Task<IReadOnlyList<NotificationSendRecord>> GetRecentSendsAsync(
+        int limit,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var entities = await db
+            .Set<NotificationSendEntity>()
+            .AsNoTracking()
+            .OrderByDescending(s => s.CreatedUtc)
+            .ThenByDescending(s => s.Id)
+            .Take(limit)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return entities
+            .Select(ToSend)
+            .ToList();
+    }
+
+    public async Task<IReadOnlyList<NotificationEventRecord>> GetEventsForSendsAsync(
+        IReadOnlyCollection<Guid> sendIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(sendIds);
+
+        if (sendIds.Count == 0)
+            return [];
+
+        var ids = sendIds
+            .Distinct()
+            .Cast<Guid?>()
+            .ToList();
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var entities = await db
+            .Set<NotificationEventEntity>()
+            .AsNoTracking()
+            .Where(e => ids.Contains(e.SendId))
+            .OrderBy(e => e.Sequence)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return entities
+            .Select(ToEvent)
+            .ToList();
+    }
+
+    public async Task<IReadOnlyList<NotificationEventRecord>> GetUnsentEventsAsync(
+        int limit,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var entities = await db
+            .Set<NotificationEventEntity>()
+            .AsNoTracking()
+            .Where(e => e.Status == Held || e.Status == Expired)
+            .OrderByDescending(e => e.Sequence)
+            .Take(limit)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return entities
+            .Select(ToEvent)
+            .ToList();
+    }
+
+    public async Task<NotificationSendRecord?> GetLatestSendAsync(
+        NotificationChannelKind channel,
+        IReadOnlyCollection<NotificationKind> kinds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(kinds);
+
+        var channelName = ChannelName(channel);
+
+        if (kinds.Count == 0)
+            return null;
+
+        var kindNames = kinds
+            .Distinct()
+            .Select(kind => kind.ToString())
+            .ToList();
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var entity = await db
+            .Set<NotificationSendEntity>()
+            .AsNoTracking()
+            .Where(s => s.Channel == channelName && kindNames.Contains(s.Kind))
+            .OrderByDescending(s => s.CreatedUtc)
+            .ThenByDescending(s => s.Id)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return entity is null
+            ? null
+            : ToSend(entity);
+    }
+
     public async Task<int> FailStalePendingSendsAsync(
         DateTimeOffset cutoff,
         CancellationToken cancellationToken = default)

@@ -3,6 +3,7 @@
 @page "/settings/tv"
 @page "/settings/automation/movies"
 @page "/settings/automation/tv"
+@page "/settings/notifications"
 @rendermode InteractiveServer
 @implements IDisposable
 @inject NavigationManager Navigation
@@ -13,14 +14,14 @@
     <div>
         <MudText Typo="Typo.h3" GutterBottom="true">Settings</MudText>
         <MudText Color="Color.Secondary">
-            Ranking and automation policies for each library. Each tab saves on its own, and every save creates a new
-            immutable version.
+            Ranking and automation policies for each library, and automation notifications. Each tab saves on its own,
+            and every save creates a new immutable version.
         </MudText>
     </div>
 
     @* The URL is the only source of the active tab: a tab click navigates, and the location change selects the tab,
        so the unsaved-changes prompt can stop both the navigation and the switch. Only the active tab is rendered.
-       A phone gets a select instead of the tab bar, because four tabs do not fit and a scrolled bar hides the active one. *@
+       A phone gets a select instead of the tab bar, because five tabs do not fit and a scrolled bar hides the active one. *@
     <MudSelect @key="_selectKey"
                T="int"
                Value="_index"
@@ -65,6 +66,9 @@
                         case SettingsTabKind.TvAutomation:
                             <AutomationSettingsPanel @key="AutomationLibrary.Television" Library="AutomationLibrary.Television"/>
                             break;
+                        case SettingsTabKind.Notifications:
+                            <NotificationSettingsPanel/>
+                            break;
                     }
                 }
             </MudTabPanel>
@@ -81,6 +85,7 @@
         new(SettingsTabKind.MovieAutomation, SettingsRoutes.MovieAutomation, "Movie automation",
             "Movie automation settings"),
         new(SettingsTabKind.TvAutomation, SettingsRoutes.TvAutomation, "TV automation", "TV automation settings"),
+        new(SettingsTabKind.Notifications, SettingsRoutes.Notifications, "Notifications", "Notification settings"),
     ];
 
     private int _index;
@@ -154,6 +159,7 @@
         TvRanking,
         MovieAutomation,
         TvAutomation,
+        Notifications,
     }
 
     private sealed record SettingsTab(

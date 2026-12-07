@@ -236,6 +236,36 @@ public interface INotificationStore
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    ///     The <paramref name="limit" /> most recent sends of every channel, newest first, for the delivery history
+    ///     (design 10 section 11.1). A read with no tracking and a row limit (section 6.5).
+    /// </summary>
+    Task<IReadOnlyList<NotificationSendRecord>> GetRecentSendsAsync(
+        int limit,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>The event rows the given sends carried, in the order they were written.</summary>
+    Task<IReadOnlyList<NotificationEventRecord>> GetEventsForSendsAsync(
+        IReadOnlyCollection<Guid> sendIds,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     The <paramref name="limit" /> most recent event rows no send carried, Held or Expired, newest first, for the
+    ///     delivery history.
+    /// </summary>
+    Task<IReadOnlyList<NotificationEventRecord>> GetUnsentEventsAsync(
+        int limit,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     The most recently created send of <paramref name="channel" /> whose kind is one of <paramref name="kinds" />,
+    ///     or null when there is none.
+    /// </summary>
+    Task<NotificationSendRecord?> GetLatestSendAsync(
+        NotificationChannelKind channel,
+        IReadOnlyCollection<NotificationKind> kinds,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     ///     Marks every Pending send whose last attempt is before <paramref name="cutoff" /> Failed with
     ///     <see cref="NotificationFailureCategory.Unknown" /> and no next attempt: its result was never written, so the
     ///     receiver may have it, and it is never sent again. Returns how many changed.

@@ -1,3 +1,4 @@
+using Cleanarr.Application.Notifications;
 using Cleanarr.Application.Television;
 
 namespace Cleanarr.Application.DependencyInjection;
@@ -159,6 +160,23 @@ public static class ApplicationServiceCollectionExtensions
         services.AddScoped<AutomationRunner>();
         services.AddScoped<IAutomationSettingsService, AutomationSettingsService>();
         services.AddScoped<IAutomationQueryService, AutomationQueryService>();
+        AddNotificationSettings(services);
+    }
+
+    /// <summary>
+    ///     The settings tab's notification service (design 10 section 11). A host that configures notifications registers
+    ///     its pinned configuration first (<c>AddNotificationClients</c>); otherwise an empty configuration is registered,
+    ///     with no channel, so the tab renders read only. Nothing in automation or deletion depends on these services.
+    /// </summary>
+    private static void AddNotificationSettings(IServiceCollection services)
+    {
+        services.TryAddSingleton(static _ => new Cleanarr.Notifications.NotificationConfiguration(null,
+            null,
+            Cleanarr.Notifications.NotificationConfigurationRules.DefaultTimeout,
+            null,
+            false));
+        services.TryAddSingleton<NotificationSendGate>();
+        services.AddScoped<INotificationSettingsService, NotificationSettingsService>();
     }
 
     private static void AddScoringRules(IServiceCollection services) =>

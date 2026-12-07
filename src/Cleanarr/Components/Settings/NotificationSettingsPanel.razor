@@ -1,0 +1,584 @@
+@using Cleanarr.Application.Notifications
+@implements IDisposable
+@inject INotificationSettingsService SettingsService
+@inject IClock Clock
+@inject ISnackbar Snackbar
+@inject ILogger<NotificationSettingsPanel> Logger
+
+@* Design 10 section 11.1. Where notifications go comes only from configuration: this tab shows each channel as
+   configured or not and nothing else from its configuration, never a token, chat ID or address. *@
+<UnsavedChangesGuard HasUnsavedChanges="HasUnsavedChanges" Subject="notification settings">
+<MudStack Spacing="4">
+    <SettingsPanelHeader Title="Notification settings"
+                         LinkHref="/automation"
+                         LinkText="Automation"
+                         LinkIcon="@Icons.Material.Filled.AutoMode">
+        Choose which automation events are sent to the configured channels. Where they go comes only from
+        configuration: the bot token, chat ID and webhook address are never shown here and cannot be changed here.
+        Saving creates a new immutable version. Notifications are information only: one that fails never changes a
+        run or a deletion, and silence does not mean automation is healthy.
+    </SettingsPanelHeader>
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary"/>
+    }
+    @if (_loadError is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_loadError</MudAlert>
+    }
+
+    @if (_view is { } view)
+    {
+        var readOnly = !view.AnyChannelConfigured;
+
+        @if (readOnly)
+        {
+            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" data-testid="notifications-read-only">
+                No notification channel is configured, so this tab is read only. Set a channel's keys in the
+                configuration and restart Cleanarr; the
+                <MudLink Href="@NotificationDisplay.ReadmeHref" Target="_blank" rel="noopener noreferrer"
+                         Typo="Typo.body2" Underline="Underline.Always">Notifications section of the README</MudLink>
+                explains each key.
+            </MudAlert>
+        }
+
+        <MudPaper Class="pa-4" data-testid="notification-channels">
+            <MudText Typo="Typo.h5" GutterBottom="true">Channels</MudText>
+            <MudStack Spacing="3">
+                @foreach (var channel in view.Channels)
+                {
+                    var kind = channel.Channel;
+                    var name = NotificationDisplay.Channel(kind);
+
+                    <div data-testid="@ChannelTestId(kind)">
+                        <div class="d-flex align-center gap-2 flex-wrap">
+                            <MudText Typo="Typo.h6" HtmlTag="h3">@name</MudText>
+                            <MudChip T="string"
+                                     Size="Size.Small"
+                                     Variant="Variant.Outlined"
+                                     Color="@(channel.Configured ? Color.Success : Color.Default)"
+                                     data-testid="notification-channel-status">
+                                @(channel.Configured ? "Configured" : "Not configured")
+                            </MudChip>
+                        </div>
+
+                        @if (channel.Configured)
+                        {
+                            @if (channel.UsesPlainHttp)
+                            {
+                                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mt-2"
+                                          data-testid="notification-plain-http">
+                                    The webhook URL uses plain HTTP, so it and any authorization header are readable on
+                                    the network. Use HTTPS where the receiver supports it.
+                                </MudAlert>
+                            }
+
+                            <div class="d-flex align-center gap-4 flex-wrap mt-2">
+                                <MudSwitch T="bool"
+                                           Value="@ChannelEnabled(kind)"
+                                           ValueChanged="@(value => SetChannelEnabled(kind, value))"
+                                           Color="Color.Primary"
+                                           Label="@($"Send to {name}")"
+                                           data-testid="notification-channel-enabled"/>
+                                <MudButton Variant="Variant.Outlined"
+                                           StartIcon="@Icons.Material.Filled.Send"
+                                           Disabled="@(_testing is not null || TestWaiting(channel))"
+                                           OnClick="@(() => SendTestAsync(kind))"
+                                           data-testid="notification-send-test">
+                                    Send test
+                                </MudButton>
+                            </div>
+                        }
+                        else
+                        {
+                            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1"
+                                     data-testid="notification-channel-keys">
+                                To use this channel, set @string.Join(" and ", NotificationDisplay.ChannelKeys(kind))
+                                (in an environment file, with __ in place of each :) and restart Cleanarr. See the
+                                <MudLink Href="@NotificationDisplay.ReadmeHref" Target="_blank" rel="noopener noreferrer"
+                                         Typo="Typo.body2" Underline="Underline.Always">README</MudLink>.
+                            </MudText>
+                        }
+                    </div>
+                }
+            </MudStack>
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-3">
+                A test sends a fixed message with no run data, at most once every 30 seconds per channel, and counts
+                toward the limit of @NotificationLimits.SendsPerHour notifications per channel per hour. Delivery is at
+                most once: a message that fails after it may have reached the receiver is not sent again.
+            </MudText>
+        </MudPaper>
+
+        <MudPaper Class="pa-4" data-testid="notification-events">
+            <MudText Typo="Typo.h5" GutterBottom="true">Events</MudText>
+            <MudStack Spacing="1">
+                <MudSwitch T="bool" @bind-Value="_model.RunDeleted" Color="Color.Primary" Disabled="readOnly"
+                           Label="An execute run deleted media" data-testid="notification-event-run-deleted"/>
+                <MudSwitch T="bool" @bind-Value="_model.RunNeedsAttention" Color="Color.Primary" Disabled="readOnly"
+                           Label="An execute run failed or stopped on a stop rule that needs a look"
+                           data-testid="notification-event-run-needs-attention"/>
+                <MudSwitch T="bool" @bind-Value="_model.RunNeedsAttentionDryRun" Color="Color.Primary" Disabled="readOnly"
+                           Class="ml-8" Label="Also for scheduled dry runs"
+                           data-testid="notification-event-run-needs-attention-dry-run"/>
+                <MudSwitch T="bool" @bind-Value="_model.RunInterrupted" Color="Color.Primary" Disabled="readOnly"
+                           Label="A restart interrupted an execute run"
+                           data-testid="notification-event-run-interrupted"/>
+                <MudSwitch T="bool" @bind-Value="_model.RunInterruptedDryRun" Color="Color.Primary" Disabled="readOnly"
+                           Class="ml-8" Label="Also for scheduled dry runs"
+                           data-testid="notification-event-run-interrupted-dry-run"/>
+                <MudSwitch T="bool" Value="true" Color="Color.Primary" Disabled="true"
+                           Label="A latched execute run (always sent while a channel is on)"
+                           data-testid="notification-event-latched"/>
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="ml-8">
+                    An execute run that failed, was interrupted, or stopped on a latching reason blocks execution of
+                    its library until you acknowledge it on the Automation page, so it is always sent.
+                </MudText>
+                <MudSwitch T="bool" @bind-Value="_model.AutomationPaused" Color="Color.Primary" Disabled="readOnly"
+                           Label="Automation was paused" data-testid="notification-event-paused"/>
+                <MudSwitch T="bool" @bind-Value="_model.AutomationResumed" Color="Color.Primary" Disabled="readOnly"
+                           Label="Automation was resumed" data-testid="notification-event-resumed"/>
+                <MudSwitch T="bool" @bind-Value="_model.AttemptsNeedReview" Color="Color.Primary" Disabled="readOnly"
+                           Label="Deletion attempts need review" data-testid="notification-event-attempts"/>
+                <MudSwitch T="bool" @bind-Value="_model.DryRunResults" Color="Color.Primary" Disabled="readOnly"
+                           Label="A scheduled dry run found items it would delete (sent silently on Telegram)"
+                           data-testid="notification-event-dry-run-results"/>
+            </MudStack>
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+                Skipped runs and manual dry runs never notify. A run produces at most one message.
+            </MudText>
+        </MudPaper>
+
+        <MudPaper Class="pa-4" data-testid="notification-titles">
+            <MudText Typo="Typo.h5" GutterBottom="true">Media titles</MudText>
+            <MudSwitch T="bool"
+                       @bind-Value="_model.IncludeTitles"
+                       Color="Color.Primary"
+                       Disabled="@(readOnly || !view.AllowTitles)"
+                       Label="Include the titles of deleted and would-be-deleted items"
+                       data-testid="notification-include-titles"/>
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+                Titles reveal what is in your library and what you delete. They are sent to every enabled channel, and
+                from there to whatever service it forwards to. Telegram messages always leave your network and are kept
+                on Telegram's servers, and anyone who can read the chat can read them.
+            </MudText>
+            @if (!view.AllowTitles)
+            {
+                <MudText Typo="Typo.body2" Class="mt-2" data-testid="notification-titles-disabled">
+                    Titles are off in the configuration. To allow this switch, set
+                    @Cleanarr.Services.CleanarrNotificationConfiguration.AllowTitlesKey to true and restart Cleanarr.
+                    Titles are sent only while both are on.
+                </MudText>
+            }
+        </MudPaper>
+
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" data-testid="notification-settings-error">
+                @_error
+            </MudAlert>
+        }
+
+        <div class="d-flex align-center gap-4 flex-wrap">
+            <MudButton Variant="Variant.Filled"
+                       Color="Color.Primary"
+                       StartIcon="@Icons.Material.Filled.Save"
+                       Disabled="@(readOnly || _loading || _saving)"
+                       OnClick="@SaveAsync"
+                       data-testid="notification-save">
+                Save notification settings
+            </MudButton>
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" data-testid="notification-settings-version">
+                @(view.Settings.Version == 0 ? "Defaults, not saved yet" : $"Current version: v{view.Settings.Version}")
+            </MudChip>
+        </div>
+
+        <MudPaper Class="pa-4">
+            <div class="d-flex justify-space-between align-center flex-wrap gap-2">
+                <MudText Typo="Typo.h5">Delivery history</MudText>
+                <MudButton Variant="Variant.Outlined"
+                           Size="Size.Small"
+                           StartIcon="@Icons.Material.Filled.Refresh"
+                           Disabled="_loading"
+                           OnClick="@RefreshAsync"
+                           data-testid="notification-history-refresh">
+                    Refresh
+                </MudButton>
+            </div>
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
+                The latest @NotificationLimits.HistoryLimit sends, kept for 90 days. Only the result is recorded, never
+                the message, the address or the answer.
+            </MudText>
+            <MudTable Items="view.History" Hover="true" Dense="true" Breakpoint="Breakpoint.Sm"
+                      aria-label="Notification delivery history" data-testid="notification-history">
+                <HeaderContent>
+                    <MudTh>Time</MudTh>
+                    <MudTh>Channel</MudTh>
+                    <MudTh>Kind</MudTh>
+                    <MudTh>Events</MudTh>
+                    <MudTh>Status</MudTh>
+                    <MudTh>Failure</MudTh>
+                    <MudTh>Attempts</MudTh>
+                    <MudTh>Run</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd DataLabel="Time">@AutomationDisplay.Time(context.Send.CreatedUtc)</MudTd>
+                    <MudTd DataLabel="Channel">@NotificationDisplay.Channel(context.Send.Channel)</MudTd>
+                    <MudTd DataLabel="Kind">@NotificationDisplay.Kind(context.Send.Kind)</MudTd>
+                    <MudTd DataLabel="Events">@context.EventCount</MudTd>
+                    <MudTd DataLabel="Status">
+                        <MudChip T="string" Size="Size.Small" Color="@NotificationDisplay.StatusColor(context.Send.Status)">
+                            @NotificationDisplay.Status(context.Send.Status)
+                        </MudChip>
+                    </MudTd>
+                    <MudTd DataLabel="Failure">
+                        @(context.Send.FailureCategory is { } category
+                            ? NotificationDisplay.Failure(category, context.Send.HttpStatus)
+                            : "—")
+                        @if (NotificationLimits.IsRetryPending(context.Send, Clock.UtcNow))
+                        {
+                            <span> · tried again soon</span>
+                        }
+                    </MudTd>
+                    <MudTd DataLabel="Attempts">@context.Send.Attempts</MudTd>
+                    <MudTd DataLabel="Run">
+                        @if (context.RunIds.Count == 0)
+                        {
+                            <span>—</span>
+                        }
+                        @foreach (var runId in context.RunIds)
+                        {
+                            <MudLink Href="@AutomationDisplay.RunHref(runId)" Typo="Typo.body2" Class="mr-2">
+                                Run @runId.ToString("N")[..8]
+                            </MudLink>
+                        }
+                    </MudTd>
+                </RowTemplate>
+                <NoRecordsContent>
+                    <MudText>Nothing has been sent yet.</MudText>
+                </NoRecordsContent>
+            </MudTable>
+
+            @if (view.UnsentEvents.Count > 0)
+            {
+                <MudText Typo="Typo.h6" HtmlTag="h3" Class="mt-4">Held and expired events</MudText>
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
+                    A held event waits for the next digest once the hour has room. An expired event was more than a day
+                    old when it was first seen, so it was recorded and not sent.
+                </MudText>
+                <MudTable Items="view.UnsentEvents" Hover="true" Dense="true" Breakpoint="Breakpoint.Sm"
+                          aria-label="Held and expired notification events" data-testid="notification-unsent-events">
+                    <HeaderContent>
+                        <MudTh>Recorded</MudTh>
+                        <MudTh>Channel</MudTh>
+                        <MudTh>Kind</MudTh>
+                        <MudTh>Status</MudTh>
+                        <MudTh>Run</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd DataLabel="Recorded">@AutomationDisplay.Time(context.CreatedUtc)</MudTd>
+                        <MudTd DataLabel="Channel">@NotificationDisplay.Channel(context.Channel)</MudTd>
+                        <MudTd DataLabel="Kind">@NotificationDisplay.Kind(context.EventKind)</MudTd>
+                        <MudTd DataLabel="Status">@NotificationDisplay.EventStatus(context.Status)</MudTd>
+                        <MudTd DataLabel="Run">
+                            @if (context.RunId is { } runId)
+                            {
+                                <MudLink Href="@AutomationDisplay.RunHref(runId)" Typo="Typo.body2">
+                                    Run @runId.ToString("N")[..8]
+                                </MudLink>
+                            }
+                            else
+                            {
+                                <span>—</span>
+                            }
+                        </MudTd>
+                    </RowTemplate>
+                </MudTable>
+            }
+        </MudPaper>
+    }
+</MudStack>
+</UnsavedChangesGuard>
+
+@code
+{
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly EditSnapshot _snapshot = new();
+    private NotificationSettingsView? _view;
+    private SettingsEditModel _model = new();
+    private bool _loading = true;
+    private bool _saving;
+    private NotificationChannelKind? _testing;
+    private string? _loadError;
+    private string? _error;
+    private Timer? _testTimer;
+    private bool _disposed;
+
+    private bool HasUnsavedChanges() =>
+        _snapshot.IsChanged(_model);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RendererInfo.IsInteractive)
+            return;
+
+        await LoadAsync(resetModel: true);
+    }
+
+    /// <summary>
+    ///     Reads the view. With <paramref name="resetModel" /> the form takes the saved settings; otherwise only the channel
+    ///     status and the history are refreshed, and edits in the form are kept.
+    /// </summary>
+    private async Task LoadAsync(bool resetModel)
+    {
+        _loading = true;
+        _loadError = null;
+
+        try
+        {
+            var view = await SettingsService.GetAsync(_lifetime.Token);
+            _view = view;
+
+            if (resetModel)
+            {
+                _model = SettingsEditModel.From(view.Settings);
+                _snapshot.Reset(_model);
+            }
+
+            ScheduleTestRefresh(view);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Could not load the notification settings ({ExceptionType}).", ex.GetType().Name);
+            _loadError = "Unable to load the notification settings.";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private Task RefreshAsync() =>
+        LoadAsync(resetModel: false);
+
+    private async Task SaveAsync()
+    {
+        if (_saving || _view is not { AnyChannelConfigured: true } view)
+            return;
+
+        _saving = true;
+        _error = null;
+
+        try
+        {
+            NotificationSettings saved;
+
+            try
+            {
+                saved = await SettingsService.SaveAsync(_model.ToSettings(view.Settings), _lifetime.Token);
+            }
+            catch (NotificationSettingsException ex)
+            {
+                // Fixed text, written for this page.
+                _error = ex.Message;
+
+                return;
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning("The notification settings could not be saved ({ExceptionType}).", ex.GetType().Name);
+                _error = "Unable to save the notification settings. Nothing was changed.";
+
+                return;
+            }
+
+            Snackbar.Add($"Notification settings saved as version {saved.Version}.", Severity.Success);
+            await LoadAsync(resetModel: true);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task SendTestAsync(NotificationChannelKind channel)
+    {
+        if (_testing is not null)
+            return;
+
+        _testing = channel;
+
+        try
+        {
+            NotificationTestResult result;
+
+            try
+            {
+                result = await SettingsService.SendTestAsync(channel, _lifetime.Token);
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning("A test notification could not be sent ({ExceptionType}).", ex.GetType().Name);
+                Snackbar.Add("The test notification could not be sent.", Severity.Error);
+
+                return;
+            }
+
+            Snackbar.Add(NotificationDisplay.TestResult(channel, result),
+                result.Outcome switch
+                {
+                    NotificationTestOutcome.Sent => Severity.Success,
+                    NotificationTestOutcome.Failed => Severity.Error,
+                    _ => Severity.Warning,
+                });
+        }
+        finally
+        {
+            _testing = null;
+        }
+
+        // The history refreshes after a test send; edits in the form are kept.
+        await LoadAsync(resetModel: false);
+    }
+
+    private bool TestWaiting(NotificationChannelStatus channel) =>
+        channel.TestAvailableUtc is { } available && available > Clock.UtcNow;
+
+    /// <summary>Refreshes the view when the earliest test cooldown ends, so its button comes back.</summary>
+    private void ScheduleTestRefresh(NotificationSettingsView view)
+    {
+        _testTimer?.Dispose();
+        _testTimer = null;
+
+        // One reading of the clock: a cooldown that ended while the view loaded must not hide a later one.
+        var now = Clock.UtcNow;
+
+        var next = view
+            .Channels
+            .Select(channel => channel.TestAvailableUtc)
+            .OfType<DateTimeOffset>()
+            .Where(available => available > now)
+            .DefaultIfEmpty()
+            .Min();
+
+        if (next == default)
+            return;
+
+        var delay = next - now;
+
+        if (delay > NotificationLimits.TestCooldown)
+            return;
+
+        _testTimer = new(_ => _ = InvokeAsync(async () =>
+            {
+                if (_disposed)
+                    return;
+
+                await LoadAsync(resetModel: false);
+
+                if (!_disposed)
+                    StateHasChanged();
+            }),
+            null,
+            delay + TimeSpan.FromMilliseconds(250),
+            Timeout.InfiniteTimeSpan);
+    }
+
+    private bool ChannelEnabled(NotificationChannelKind channel) =>
+        channel == NotificationChannelKind.Telegram
+            ? _model.TelegramEnabled
+            : _model.WebhookEnabled;
+
+    private void SetChannelEnabled(NotificationChannelKind channel, bool value)
+    {
+        if (channel == NotificationChannelKind.Telegram)
+            _model.TelegramEnabled = value;
+        else
+            _model.WebhookEnabled = value;
+    }
+
+    private static string ChannelTestId(NotificationChannelKind channel) =>
+        channel == NotificationChannelKind.Telegram
+            ? "notification-channel-telegram"
+            : "notification-channel-webhook";
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _testTimer?.Dispose();
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+
+    private sealed class SettingsEditModel
+    {
+        public bool RunDeleted { get; set; }
+
+        public bool RunNeedsAttention { get; set; }
+
+        public bool RunNeedsAttentionDryRun { get; set; }
+
+        public bool RunInterrupted { get; set; }
+
+        public bool RunInterruptedDryRun { get; set; }
+
+        public bool AutomationPaused { get; set; }
+
+        public bool AutomationResumed { get; set; }
+
+        public bool AttemptsNeedReview { get; set; }
+
+        public bool DryRunResults { get; set; }
+
+        public bool TelegramEnabled { get; set; }
+
+        public bool WebhookEnabled { get; set; }
+
+        public bool IncludeTitles { get; set; }
+
+        public static SettingsEditModel From(NotificationSettings settings) =>
+            new()
+            {
+                RunDeleted = settings.RunDeleted,
+                RunNeedsAttention = settings.RunNeedsAttention,
+                RunNeedsAttentionDryRun = settings.RunNeedsAttentionDryRun,
+                RunInterrupted = settings.RunInterrupted,
+                RunInterruptedDryRun = settings.RunInterruptedDryRun,
+                AutomationPaused = settings.AutomationPaused,
+                AutomationResumed = settings.AutomationResumed,
+                AttemptsNeedReview = settings.AttemptsNeedReview,
+                DryRunResults = settings.DryRunResults,
+                TelegramEnabled = settings.TelegramEnabled,
+                WebhookEnabled = settings.WebhookEnabled,
+                IncludeTitles = settings.IncludeTitles,
+            };
+
+        public NotificationSettings ToSettings(NotificationSettings current) =>
+            current with
+            {
+                RunDeleted = RunDeleted,
+                RunNeedsAttention = RunNeedsAttention,
+                RunNeedsAttentionDryRun = RunNeedsAttentionDryRun,
+                RunInterrupted = RunInterrupted,
+                RunInterruptedDryRun = RunInterruptedDryRun,
+                AutomationPaused = AutomationPaused,
+                AutomationResumed = AutomationResumed,
+                AttemptsNeedReview = AttemptsNeedReview,
+                DryRunResults = DryRunResults,
+                TelegramEnabled = TelegramEnabled,
+                WebhookEnabled = WebhookEnabled,
+                IncludeTitles = IncludeTitles,
+            };
+    }
+}
