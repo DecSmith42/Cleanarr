@@ -235,7 +235,7 @@
                         @(context.Send.FailureCategory is { } category
                             ? NotificationDisplay.Failure(category, context.Send.HttpStatus)
                             : "—")
-                        @if (NotificationLimits.IsRetryPending(context.Send, Clock.UtcNow))
+                        @if (context.RetryPending)
                         {
                             <span> · tried again soon</span>
                         }

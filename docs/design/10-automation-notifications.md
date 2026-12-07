@@ -989,10 +989,14 @@ distinctive values that cannot appear by chance, for example a token `987654321:
   value of a switch the tab shows disabled: the switch of an unconfigured channel, and the titles switch while
   `Notifications:AllowTitles` is off.
 - **History.** The tab shows the latest 50 sends, newest first, with their run links, and the held and expired events
-  separately; a refresh button reloads both, and the page does not poll.
+  separately; a refresh button reloads both, and the page does not poll. A failed send shows "tried again soon" only
+  while the dispatcher will retry it: a next attempt and attempts left, created within `MaxEventAge`, and its channel
+  configured and switched on in the saved settings. A send on a channel switched off or no longer configured shows no
+  retry; switched back on within the window, it is retried and shows one again.
 - **The `/automation` line** is one line per configured channel, under the library cards, shown when that channel's
   latest send of a run kind (`RunDeleted`, `RunNeedsAttention`, `RunInterrupted`, `DryRunResults`) failed. Digests are
-  not considered. A failure with a retry still due adds "It will be tried again." A failed read shows no line.
+  not considered. A failure with a retry still due adds "It will be tried again.", by the same rule as the history, so
+  not while the channel is switched off. A channel no longer configured shows no line. A failed read shows no line.
 - **The E2E variant is a host option, not a scenario.** `E2EHostOptions.NotificationSink` on the Automation scenario
   configures the Telegram channel with a synthetic, distinctive token and chat ID and registers the recording sink as
   the Telegram client; the dispatcher's process start is the scenario clock's instant. Tests call
