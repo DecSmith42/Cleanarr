@@ -977,6 +977,13 @@ exception, trace, record or page; the settings tab shows only "Configured" or "N
   ranking and at deletion alike. With the rule on, unavailable Seerr data protects every item and refuses deletions.
 - Keep eligibility, protection, scoring, ranking, and storage selection as separate stages.
 - Protection rules for movies, people/roles, production companies, Radarr tags, and manual entries are hard vetoes.
+- A protection add, update or deactivation the admin started runs through `ProtectionRuleWrite` in both settings
+  services: the caller's token never cancels it, only a 30-second timeout, so it completes after the page or circuit
+  that started it closes. A failure is logged at Error (library, operation, rule kind and IDs, exception type: never a
+  label or exception text) and rethrown, and a timeout surfaces as `TimeoutException`, not as a cancellation a page
+  would swallow. Both protection repositories create their own context per call, so a write never depends on the
+  circuit scope. The TV pages check their lifetime after the write instead of reading its token; every protection
+  page shows any write failure.
 - A TV Season rule (`TvProtectionKind.Season`, appended last to it and to `SeriesProtectionKind`, which `TvMapping`
   casts by ordinal) names the series TVDb ID and a Sonarr season number (`SeasonNumber`, required for Season rules
   only). It gives the series `series-has-protected-season`, which vetoes whole-series deletion through the shared

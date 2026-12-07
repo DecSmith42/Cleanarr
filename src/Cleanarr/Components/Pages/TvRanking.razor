@@ -1424,7 +1424,14 @@
 
         try
         {
+            // The service finishes the save even if this page closes meanwhile, and logs a failure; it reads the page
+            // token only to log a save that outlived the page. Disposal disposes _lifetime, so it is checked, not read,
+            // after the save.
             await SettingsService.SaveProtectionRuleAsync(rule, _lifetime.Token);
+
+            if (_lifetime.IsCancellationRequested)
+                return;
+
             _protections = await SettingsService.GetActiveProtectionRulesAsync(_lifetime.Token);
             Snackbar.Add("TV protection saved. Run TV ranking again to update the snapshot.", Severity.Success);
             await LoadOverviewAsync();

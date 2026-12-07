@@ -28,12 +28,19 @@ public interface IRankingSettingsService
 
     /// <summary>
     ///     Creates a new protection rule (when <see cref="ProtectionRuleInput.Id" /> is empty) or updates an existing
-    ///     one.
+    ///     one. Once the input is valid the write is never cancelled by <paramref name="cancellationToken" />: a
+    ///     protection the admin started saving completes even if the page that started it closes, bounded by its own
+    ///     timeout. A failure is logged and rethrown; a timeout surfaces as <see cref="TimeoutException" />.
     /// </summary>
     Task<ProtectionRuleDefinition> AddOrUpdateProtectionRuleAsync(
         ProtectionRuleInput input,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    ///     Deactivates a protection rule. As with <see cref="AddOrUpdateProtectionRuleAsync" />, the write is never
+    ///     cancelled by <paramref name="cancellationToken" />, only by its own timeout, and a failure is logged and
+    ///     rethrown.
+    /// </summary>
     Task DeactivateProtectionRuleAsync(Guid id, CancellationToken cancellationToken = default);
 }
 
@@ -46,22 +53,26 @@ public sealed class RankingSettingsService : IRankingSettingsService
     private readonly IScoringPolicyStore _policyStore;
     private readonly IProtectionRuleStore _protectionRuleStore;
     private readonly ISeerrRequestHistoryProvider _requests;
+    private readonly ILogger<RankingSettingsService> _logger;
     private readonly IReadOnlyDictionary<string, IScoringRule> _rulesById;
 
     public RankingSettingsService(
         IScoringPolicyStore policyStore,
         IProtectionRuleStore protectionRuleStore,
         IEnumerable<IScoringRule> scoringRules,
-        ISeerrRequestHistoryProvider requests)
+        ISeerrRequestHistoryProvider requests,
+        ILogger<RankingSettingsService> logger)
     {
         ArgumentNullException.ThrowIfNull(policyStore);
         ArgumentNullException.ThrowIfNull(protectionRuleStore);
         ArgumentNullException.ThrowIfNull(scoringRules);
         ArgumentNullException.ThrowIfNull(requests);
+        ArgumentNullException.ThrowIfNull(logger);
 
         _policyStore = policyStore;
         _protectionRuleStore = protectionRuleStore;
         _requests = requests;
+        _logger = logger;
 
         var rulesById = new Dictionary<string, IScoringRule>(StringComparer.Ordinal);
 
@@ -176,13 +187,24 @@ public sealed class RankingSettingsService : IRankingSettingsService
             UpdatedUtc = DateTimeOffset.UnixEpoch,
         };
 
-        return await _protectionRuleStore
-            .AddOrUpdateAsync(definition, cancellationToken)
+        return await ProtectionRuleWrite
+            .RunAsync(token => _protectionRuleStore.AddOrUpdateAsync(definition, token),
+                new("Movie", "save", definition.Reason.ToString(), definition.ExternalId, definition.Id),
+                ProtectionWriteTimeout,
+                _logger,
+                cancellationToken)
             .ConfigureAwait(false);
     }
 
     public Task DeactivateProtectionRuleAsync(Guid id, CancellationToken cancellationToken = default) =>
-        _protectionRuleStore.DeactivateAsync(id, cancellationToken);
+        ProtectionRuleWrite.RunAsync(token => _protectionRuleStore.DeactivateAsync(id, token),
+            new("Movie", "deactivation", "", "", id),
+            ProtectionWriteTimeout,
+            _logger,
+            cancellationToken);
+
+    /// <summary>How long a protection write may run before it is reported as failed; tests shorten it.</summary>
+    internal TimeSpan ProtectionWriteTimeout { get; init; } = ProtectionRuleWrite.DefaultTimeout;
 
     private ScoringPolicyOverview BuildOverview(ScoringPolicyDefinition definition)
     {

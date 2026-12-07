@@ -447,10 +447,20 @@ public interface ITvRankingSettingsService
     Task<TvPolicySettings> SavePolicyAsync(TvPolicySettings policy, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<TvProtectionRule>> GetActiveProtectionRulesAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>
+    ///     Saves a TV protection rule. Once the rule is valid the write is never cancelled by
+    ///     <paramref name="cancellationToken" />: a protection the admin started saving completes even if the page that
+    ///     started it closes, bounded by its own timeout. A failure is logged and rethrown; a timeout surfaces as
+    ///     <see cref="TimeoutException" />.
+    /// </summary>
     Task<TvProtectionRule> SaveProtectionRuleAsync(
         TvProtectionRule rule,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    ///     Deactivates a TV protection rule. As with <see cref="SaveProtectionRuleAsync" />, the write is never cancelled
+    ///     by <paramref name="cancellationToken" />, only by its own timeout, and a failure is logged and rethrown.
+    /// </summary>
     Task DeactivateProtectionRuleAsync(Guid id, CancellationToken cancellationToken = default);
 }
 

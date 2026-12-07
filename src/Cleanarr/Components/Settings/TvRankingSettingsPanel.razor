@@ -604,6 +604,11 @@
         _ruleError = null;
     }
 
+    /// <summary>
+    ///     Saves the protection form. The service finishes the write even if this panel closes meanwhile, and logs a
+    ///     failure; it reads the panel token only to log a write that outlived the panel. Disposal disposes <c>_lifetime</c>, so it is
+    ///     checked, not read, after the write. Any failure is shown, so a protection that did not save never looks saved.
+    /// </summary>
     private async Task SaveProtectionAsync()
     {
         if (_protectionForm is null)
@@ -638,12 +643,15 @@
                 },
                 _lifetime.Token);
 
+            if (_lifetime.IsCancellationRequested)
+                return;
+
             _protections = await SettingsService.GetActiveProtectionRulesAsync(_lifetime.Token);
             ResetProtection();
             Snackbar.Add("TV protection saved. Run TV ranking to update snapshots.", Severity.Success);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        catch (Exception ex)
         {
             _ruleError = $"Unable to save TV protection: {ex.Message}";
         }
@@ -653,6 +661,7 @@
         }
     }
 
+    /// <summary>Deactivates a protection, with the same lifetime and failure handling as <see cref="SaveProtectionAsync" />.</summary>
     private async Task DeactivateProtectionAsync(Guid id)
     {
         _savingRule = true;
@@ -661,6 +670,10 @@
         try
         {
             await SettingsService.DeactivateProtectionRuleAsync(id, _lifetime.Token);
+
+            if (_lifetime.IsCancellationRequested)
+                return;
+
             _protections = await SettingsService.GetActiveProtectionRulesAsync(_lifetime.Token);
 
             if (_rule.Id == id)
@@ -669,7 +682,7 @@
             Snackbar.Add("TV protection deactivated. Historical snapshots are unchanged.", Severity.Success);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        catch (Exception ex)
         {
             _ruleError = $"Unable to deactivate TV protection: {ex.Message}";
         }
