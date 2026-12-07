@@ -415,7 +415,7 @@ internal sealed class NotificationSettingsService(
                     .FirstOrDefault(),
                 FailureCategory = latest.FailureCategory ?? NotificationFailureCategory.Unknown,
                 HttpStatus = latest.HttpStatus,
-                RetryDue = latest.NextAttemptUtc is not null,
+                RetryDue = NotificationLimits.IsRetryPending(latest, clock.UtcNow),
                 LastAttemptUtc = latest.LastAttemptUtc,
             });
         }

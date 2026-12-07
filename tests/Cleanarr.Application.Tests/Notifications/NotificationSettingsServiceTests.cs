@@ -433,6 +433,31 @@ public sealed class NotificationSettingsServiceTests
     }
 
     [Fact]
+    public async Task RunDeliveryFailure_PromisesARetry_OnlyWithinTheMaximumEventAge()
+    {
+        _harness.SeedRun(AutomationMode.Execute,
+            AutomationRunStatus.Completed,
+            AutomationStopReason.TargetReached,
+            outcomes: [AutomationItemOutcome.Deleted]);
+
+        Client.Result = _ => NotificationSendResult.Failure(NotificationFailureCategory.Unreachable);
+
+        await _harness
+            .CreateDispatcher()
+            .RunTickAsync(CancellationToken.None);
+
+        var service = _harness.CreateSettingsService();
+        Assert.True(Assert.Single(await service.GetRunDeliveryFailuresAsync()).RetryDue);
+
+        // Cleanarr was stopped past the window: the send keeps its next attempt time, but the dispatcher never tries it.
+        _harness.Clock.UtcNow += NotificationLimits.MaxEventAge + TimeSpan.FromMinutes(1);
+
+        var failure = Assert.Single(await service.GetRunDeliveryFailuresAsync());
+        Assert.NotNull(Assert.Single(_harness.Store.Sends).NextAttemptUtc);
+        Assert.False(failure.RetryDue);
+    }
+
+    [Fact]
     public async Task History_ListsHeldAndExpiredEvents_AndLinksTheRunsASendCarried()
     {
         var run = _harness.SeedRun(AutomationMode.Execute,

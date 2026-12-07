@@ -235,7 +235,7 @@
                         @(context.Send.FailureCategory is { } category
                             ? NotificationDisplay.Failure(category, context.Send.HttpStatus)
                             : "—")
-                        @if (context.Send is { Status: NotificationSendStatus.Failed, NextAttemptUtc: not null })
+                        @if (NotificationLimits.IsRetryPending(context.Send, Clock.UtcNow))
                         {
                             <span> · tried again soon</span>
                         }
@@ -461,19 +461,23 @@
         _testTimer?.Dispose();
         _testTimer = null;
 
+        // One reading of the clock: a cooldown that ended while the view loaded must not hide a later one.
+        var now = Clock.UtcNow;
+
         var next = view
             .Channels
             .Select(channel => channel.TestAvailableUtc)
             .OfType<DateTimeOffset>()
+            .Where(available => available > now)
             .DefaultIfEmpty()
             .Min();
 
         if (next == default)
             return;
 
-        var delay = next - Clock.UtcNow;
+        var delay = next - now;
 
-        if (delay <= TimeSpan.Zero || delay > NotificationLimits.TestCooldown)
+        if (delay > NotificationLimits.TestCooldown)
             return;
 
         _testTimer = new(_ => _ = InvokeAsync(async () =>

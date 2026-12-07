@@ -41,6 +41,20 @@ public static class NotificationLimits
 
     /// <summary>How long a test send waits for a dispatcher tick that is sending to finish before it gives up.</summary>
     public static readonly TimeSpan TestGateWait = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    ///     Whether the dispatcher will still try <paramref name="send" /> again: it failed with a next attempt, has attempts
+    ///     left, and was created within the maximum event age. A send whose window passed while Cleanarr was stopped keeps
+    ///     its next attempt time but is never tried again.
+    /// </summary>
+    public static bool IsRetryPending(NotificationSendRecord send, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(send);
+
+        return send is { Status: NotificationSendStatus.Failed, NextAttemptUtc: not null } &&
+               send.Attempts < MaxAttempts &&
+               send.CreatedUtc >= now - MaxEventAge;
+    }
 }
 
 /// <summary>The stable event keys of design 10 section 6.2.</summary>
