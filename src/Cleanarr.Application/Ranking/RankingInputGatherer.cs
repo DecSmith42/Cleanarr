@@ -49,7 +49,7 @@ public sealed class RankingInputGatherer(
                 .GetMoviesAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -308,7 +308,7 @@ public sealed class RankingInputGatherer(
                 .ConfigureAwait(false);
         }
 
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -391,7 +391,7 @@ public sealed class RankingInputGatherer(
 
             return (tmdbIds, asOfUtc);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -419,7 +419,7 @@ public sealed class RankingInputGatherer(
 
             return (credits, asOfUtc, true);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -440,14 +440,22 @@ public sealed class RankingInputGatherer(
     private static MovieWatchAggregate EmptyWatch(ScoringPolicyContext policy, DateTimeOffset asOfUtc) =>
         new(0, 0, null, asOfUtc - policy.WatchLookbackWindow, asOfUtc, asOfUtc);
 
+    /// <summary>
+    ///     A source failure for <paramref name="ex" />. A cancellation reaches here only when the run's own token was not
+    ///     cancelled (that one is rethrown), so it is a request that timed out, such as an <see cref="HttpClient" />
+    ///     timeout, and is reported as one rather than as a cancelled run.
+    /// </summary>
     private static RankingRunSourceFailure Failure(string source, Exception ex, DateTimeOffset asOfUtc) =>
         new()
         {
             Source = source,
-            ErrorMessage = ex.Message is { Length: > 0 } message
-                ? message
-                : ex.GetType()
+            ErrorMessage = ex switch
+            {
+                OperationCanceledException => $"The {source} request timed out.",
+                { Message.Length: > 0 } => ex.Message,
+                _ => ex.GetType()
                     .Name,
+            },
             OccurredUtc = asOfUtc,
         };
 

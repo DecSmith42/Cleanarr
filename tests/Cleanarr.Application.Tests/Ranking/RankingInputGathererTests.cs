@@ -162,6 +162,88 @@ public sealed class RankingInputGathererTests
     }
 
     [Fact]
+    public async Task GatherAsync_WhenTautulliTimesOut_RecordsTimeoutFailureInsteadOfCancelling()
+    {
+        var gatherer = CreateGatherer([Movie(1, 101), Movie(2, 102)],
+            new FakeWatchAggregator(exception: new TaskCanceledException("The request was canceled.")));
+
+        var result = await gatherer.GatherAsync(Policy(), WatchAsOfUtc);
+
+        Assert.True(result.InventoryAvailable);
+        Assert.Equal(2, result.Candidates.Count);
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal(RankingInputGatherer.SourceNames.Tautulli, failure.Source);
+        Assert.Equal("The Tautulli request timed out.", failure.ErrorMessage);
+        Assert.All(result.Candidates, AssertWatchUnavailable);
+    }
+
+    [Fact]
+    public async Task GatherAsync_WhenCallerCancelsDuringWatchGathering_PropagatesCancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        var gatherer = CreateGatherer([Movie(1, 101)],
+            new FakeWatchAggregator(exception: new OperationCanceledException(cts.Token)));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            gatherer.GatherAsync(Policy(), WatchAsOfUtc, cancellationToken: cts.Token));
+    }
+
+    [Fact]
+    public async Task GatherAsync_WhenImportListsTimeOut_RecordsTimeoutFailure()
+    {
+        var gatherer = CreateGatherer([Movie(1, 101)],
+            new FakeImportListProvider(new HashSet<int>(), new TaskCanceledException("Timed out.")));
+
+        var result = await gatherer.GatherAsync(Policy(), WatchAsOfUtc);
+
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal(RankingInputGatherer.SourceNames.RadarrImportLists, failure.Source);
+        Assert.Equal("The Radarr import lists request timed out.", failure.ErrorMessage);
+        Assert.Single(result.Candidates);
+    }
+
+    [Fact]
+    public async Task GatherAsync_WhenTmdbTimesOut_RecordsOneTimeoutFailure()
+    {
+        var metadata = new FakeMetadataProvider
+        {
+            Failure = new TaskCanceledException("Timed out."),
+        };
+
+        var gatherer = new RankingInputGatherer(new FakeInventory([Movie(1, 101), Movie(2, 102)]),
+            new FakeImportListProvider(new HashSet<int>()),
+            new FakeWatchAggregator(),
+            metadata,
+            new FakeSeerrRequestHistoryProvider());
+
+        var result = await gatherer.GatherAsync(Policy(), WatchAsOfUtc);
+
+        Assert.Equal(2, result.Candidates.Count);
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal(RankingInputGatherer.SourceNames.Tmdb, failure.Source);
+        Assert.Equal("The Tmdb request timed out.", failure.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task GatherAsync_WhenRadarrInventoryTimesOut_RecordsInventoryFailure()
+    {
+        var gatherer = new RankingInputGatherer(new FakeInventory([], new TaskCanceledException("Timed out.")),
+            new FakeImportListProvider(new HashSet<int>()),
+            new FakeWatchAggregator(),
+            new FakeMetadataProvider(),
+            new FakeSeerrRequestHistoryProvider());
+
+        var result = await gatherer.GatherAsync(Policy(), WatchAsOfUtc);
+
+        Assert.False(result.InventoryAvailable);
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal(RankingInputGatherer.SourceNames.Radarr, failure.Source);
+        Assert.Equal("The Radarr request timed out.", failure.ErrorMessage);
+    }
+
+    [Fact]
     public async Task GatherAsync_WhenTautulliFails_LeavesEveryMovieWatchUnavailable()
     {
         var gatherer = CreateGatherer([Movie(1, 101), Movie(2, 102)],
@@ -591,10 +673,13 @@ public sealed class RankingInputGathererTests
             FreeSpaceBufferBytes = 0,
         };
 
-    private sealed class FakeInventory(IReadOnlyList<RadarrMovie> movies) : IRadarrInventoryProvider
+    private sealed class FakeInventory(IReadOnlyList<RadarrMovie> movies, Exception? exception = null)
+        : IRadarrInventoryProvider
     {
         public Task<IReadOnlyList<RadarrMovie>> GetMoviesAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(movies);
+            exception is null
+                ? Task.FromResult(movies)
+                : Task.FromException<IReadOnlyList<RadarrMovie>>(exception);
     }
 
     private sealed class FakeWatchAggregator(

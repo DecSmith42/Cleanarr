@@ -7,6 +7,12 @@ namespace Cleanarr.Application.Correlation;
 /// </summary>
 public interface IMovieIdentityCorrelator
 {
+    /// <summary>
+    ///     The most <see cref="ResolveAsync" /> calls <see cref="ResolveManyAsync" /> has in flight at once, so a cold
+    ///     cache does not send hundreds of lookups to a source that serves only a few at a time.
+    /// </summary>
+    const int MaxConcurrentResolutions = 4;
+
     Task<MovieIdentityCorrelation> ResolveAsync(
         SourceMovieReference reference,
         CancellationToken cancellationToken = default);
@@ -16,7 +22,7 @@ public interface IMovieIdentityCorrelator
     ///     reference even when the same reference (e.g., the same Tautulli/Plex rating key) appears many
     ///     times, such as repeated watch-history events for one movie. Callers that already de-duplicate a
     ///     batch of duplicate history events benefit from this without any per-reference bookkeeping of
-    ///     their own.
+    ///     their own. At most <see cref="MaxConcurrentResolutions" /> calls run at once.
     /// </summary>
     async Task<IReadOnlyDictionary<SourceMovieReference, MovieIdentityCorrelation>> ResolveManyAsync(
         IReadOnlyCollection<SourceMovieReference> references,
@@ -28,12 +34,19 @@ public interface IMovieIdentityCorrelator
             .Distinct()
             .ToList();
 
-        var resolutions = await Task
-            .WhenAll(distinctReferences.Select(async reference => (Reference: reference,
-                Correlation: await ResolveAsync(reference, cancellationToken)
-                    .ConfigureAwait(false))))
+        var resolutions = new ConcurrentDictionary<SourceMovieReference, MovieIdentityCorrelation>();
+
+        await Parallel
+            .ForEachAsync(distinctReferences,
+                new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = MaxConcurrentResolutions,
+                    CancellationToken = cancellationToken,
+                },
+                async (reference, token) => resolutions[reference] = await ResolveAsync(reference, token)
+                    .ConfigureAwait(false))
             .ConfigureAwait(false);
 
-        return resolutions.ToDictionary(r => r.Reference, r => r.Correlation);
+        return resolutions.ToDictionary();
     }
 }
