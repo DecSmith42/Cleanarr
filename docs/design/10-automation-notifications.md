@@ -979,7 +979,8 @@ distinctive values that cannot appear by chance, for example a token `987654321:
 - **A test send is a send like any other.** `INotificationSettingsService.SendTestAsync` records a Pending `Test` send
   and a `test:` event row before the request, and gets a next attempt by the usual rule, so an `Unreachable` or `Tls`
   failure is retried by the dispatcher's existing `Test` rebuild. It is allowed while the channel's switch is off, so
-  the admin can check a channel before turning it on. It is refused while a run is in progress, within 30 seconds of
+  the admin can check a channel before turning it on; such a test gets no next attempt, because the dispatcher only
+  serves channels that are switched on and the retry would otherwise go out late. It is refused while a run is in progress, within 30 seconds of
   the channel's latest test and at the hourly limit. The cooldown is read from the store, so it holds across tabs and
   circuits, and a process-wide `NotificationTestGate` serializes the checks and the insert.
 - **Saving.** Saving is refused while no channel is configured (the tab is read only then). A save keeps the stored

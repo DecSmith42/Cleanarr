@@ -266,6 +266,25 @@ public sealed class NotificationSettingsServiceTests
     }
 
     [Fact]
+    public async Task TestSend_ThroughAChannelSwitchedOff_ThatFailsBeforeSending_IsNotTriedAgain()
+    {
+        // The dispatcher only retries on channels whose switch is on, so such a retry would wait and go out late.
+        await _harness.SaveSettingsAsync(settings => settings with { TelegramEnabled = false });
+        Client.Result = _ => NotificationSendResult.Failure(NotificationFailureCategory.Unreachable);
+
+        var result = await _harness
+            .CreateSettingsService()
+            .SendTestAsync(NotificationChannelKind.Telegram);
+
+        Assert.Equal(NotificationTestOutcome.Failed, result.Outcome);
+        Assert.False(result.WillRetry);
+
+        var send = Assert.Single(_harness.Store.Sends);
+        Assert.Equal(NotificationSendStatus.Failed, send.Status);
+        Assert.Null(send.NextAttemptUtc);
+    }
+
+    [Fact]
     public async Task TestSend_ThatAReceiverRejects_IsFinal()
     {
         Client.Result = _ => NotificationSendResult.Failure(NotificationFailureCategory.Rejected, 401);

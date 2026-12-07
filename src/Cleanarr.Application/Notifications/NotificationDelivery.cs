@@ -12,7 +12,8 @@ internal static class NotificationDelivery
     ///     Sends <paramref name="message" /> through the channel's client and writes the result to the Pending
     ///     <paramref name="send" />. The client takes no cancellation token and its timeout bounds the send; the result
     ///     write is not cancelled. A client that throws counts as Unknown, and an unregistered client as
-    ///     InvalidConfiguration. Only a failure before any request byte left Cleanarr gets a next attempt.
+    ///     InvalidConfiguration. Only a failure before any request byte left Cleanarr gets a next attempt, and only when
+    ///     <paramref name="allowRetry" /> is true.
     /// </summary>
     public static async Task<NotificationSendResult> SendAndRecordAsync(
         IServiceProvider services,
@@ -20,7 +21,8 @@ internal static class NotificationDelivery
         NotificationSendRecord send,
         NotificationMessage message,
         IClock clock,
-        ILogger logger)
+        ILogger logger,
+        bool allowRetry = true)
     {
         NotificationSendResult result;
 
@@ -71,7 +73,7 @@ internal static class NotificationDelivery
 
         // Only a failure before any request byte left Cleanarr is sent again: at most three attempts, at least a minute
         // apart, and never past the maximum event age (section 6.4).
-        var nextAttempt = NextAttempt(send, result.Retryable, now);
+        var nextAttempt = NextAttempt(send, allowRetry && result.Retryable, now);
 
         CleanarrTelemetry.NotificationsFailed.Add(1,
             new("channel", channelName),

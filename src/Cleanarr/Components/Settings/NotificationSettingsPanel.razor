@@ -312,6 +312,7 @@
     private string? _loadError;
     private string? _error;
     private Timer? _testTimer;
+    private bool _disposed;
 
     private bool HasUnsavedChanges() =>
         _snapshot.IsChanged(_model);
@@ -477,11 +478,13 @@
 
         _testTimer = new(_ => _ = InvokeAsync(async () =>
             {
-                if (_lifetime.IsCancellationRequested)
+                if (_disposed)
                     return;
 
                 await LoadAsync(resetModel: false);
-                StateHasChanged();
+
+                if (!_disposed)
+                    StateHasChanged();
             }),
             null,
             delay + TimeSpan.FromMilliseconds(250),
@@ -508,6 +511,7 @@
 
     public void Dispose()
     {
+        _disposed = true;
         _testTimer?.Dispose();
         _lifetime.Cancel();
         _lifetime.Dispose();

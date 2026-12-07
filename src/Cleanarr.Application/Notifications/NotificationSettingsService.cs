@@ -334,6 +334,10 @@ internal sealed class NotificationSettingsService(
                 SettingsVersion = settings.Version,
             };
 
+            // The dispatcher retries only on channels whose switch is on, so a test through a channel switched off gets no
+            // next attempt: it would otherwise wait, and go out late once the channel is switched on.
+            var allowRetry = settings.IsChannelEnabled(channel);
+
             // From here nothing is cancelled: leaving the page while the request is out must still record its result.
             await store
                 .InsertSendAsync(send, CancellationToken.None)
@@ -358,7 +362,8 @@ internal sealed class NotificationSettingsService(
                     send,
                     NotificationMessageComposer.ComposeTest(send.Id, now),
                     clock,
-                    logger)
+                    logger,
+                    allowRetry)
                 .ConfigureAwait(false);
 
             return result.Sent
@@ -366,7 +371,7 @@ internal sealed class NotificationSettingsService(
                 : new(NotificationTestOutcome.Failed,
                     result.FailureCategory ?? NotificationFailureCategory.Unknown,
                     result.HttpStatus,
-                    NotificationDelivery.NextAttempt(send, result.Retryable, clock.UtcNow) is not null);
+                    NotificationDelivery.NextAttempt(send, allowRetry && result.Retryable, clock.UtcNow) is not null);
         }
         finally
         {
