@@ -9,7 +9,7 @@ public sealed class ProtectionRuleRepositoryTests : IDisposable
         _fixture.Dispose();
 
     private ProtectionRuleRepository CreateRepository() =>
-        new(_fixture.CreateContext(), _clock);
+        new(new TestDbContextFactory(_fixture.CreateContext), _clock);
 
     [Fact]
     public async Task AddOrUpdateAsync_WithEmptyId_CreatesNewRule_WithTimestampsFromClock()
@@ -31,7 +31,7 @@ public sealed class ProtectionRuleRepositoryTests : IDisposable
         var created = await repository.AddOrUpdateAsync(NewRule(Guid.Empty, displayLabel: "Original"));
 
         var laterClock = new FrozenClock(_clock.UtcNow.AddDays(1));
-        var laterRepository = new ProtectionRuleRepository(_fixture.CreateContext(), laterClock);
+        var laterRepository = new ProtectionRuleRepository(new TestDbContextFactory(_fixture.CreateContext), laterClock);
 
         var updated = await laterRepository.AddOrUpdateAsync(created with
         {
@@ -78,7 +78,7 @@ public sealed class ProtectionRuleRepositoryTests : IDisposable
         var created = await repository.AddOrUpdateAsync(NewRule(Guid.Empty));
 
         var laterClock = new FrozenClock(_clock.UtcNow.AddHours(3));
-        var laterRepository = new ProtectionRuleRepository(_fixture.CreateContext(), laterClock);
+        var laterRepository = new ProtectionRuleRepository(new TestDbContextFactory(_fixture.CreateContext), laterClock);
         await laterRepository.DeactivateAsync(created.Id);
 
         var active = await laterRepository.GetActiveRulesAsync();

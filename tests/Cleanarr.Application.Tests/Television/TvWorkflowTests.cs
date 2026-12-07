@@ -10,6 +10,7 @@ using Cleanarr.Domain.Time;
 using Cleanarr.Sonarr;
 using Cleanarr.Tautulli;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Cleanarr.Application.Tests.Television;
 
@@ -504,7 +505,7 @@ public sealed class TvWorkflowTests
         });
 
         Assert.False((await storage.RecommendAsync([TvTestData.Item()], new())).IsAvailable);
-        var settings = new TvRankingSettingsService(stores, stores, new FakeSeerrRequestHistoryProvider());
+        var settings = new TvRankingSettingsService(stores, stores, new FakeSeerrRequestHistoryProvider(), NullLogger<TvRankingSettingsService>.Instance);
 
         await Assert.ThrowsAsync<ArgumentException>(() => settings.SavePolicyAsync(new()
         {

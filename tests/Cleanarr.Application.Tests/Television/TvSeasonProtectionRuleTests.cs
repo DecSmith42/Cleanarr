@@ -1,6 +1,7 @@
 using Cleanarr.Application.Tests.Requests;
 using Cleanarr.Application.Television;
 using Cleanarr.Domain.Television;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Cleanarr.Application.Tests.Television;
 
@@ -126,5 +127,5 @@ public sealed class TvSeasonProtectionRuleTests
     }
 
     private static TvRankingSettingsService Settings(TvMemoryStores stores) =>
-        new(stores, stores, new FakeSeerrRequestHistoryProvider());
+        new(stores, stores, new FakeSeerrRequestHistoryProvider(), NullLogger<TvRankingSettingsService>.Instance);
 }

@@ -10,6 +10,7 @@ using Cleanarr.Domain.Scoring;
 using Cleanarr.Domain.Scoring.Rules;
 using Cleanarr.Domain.Television;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Cleanarr.Application.Tests.Settings;
 
@@ -80,7 +81,7 @@ public sealed class RequesterWatchSettingsTests
     public async Task TvSave_StoresTheMinimumRequestAge()
     {
         var stores = new TvMemoryStores();
-        var service = new TvRankingSettingsService(stores, stores, new FakeSeerrRequestHistoryProvider());
+        var service = new TvRankingSettingsService(stores, stores, new FakeSeerrRequestHistoryProvider(), NullLogger<TvRankingSettingsService>.Instance);
 
         var saved = await service.SavePolicyAsync(new()
         {
@@ -97,7 +98,7 @@ public sealed class RequesterWatchSettingsTests
     public async Task TvSave_WithAnAgeOutsideZeroTo3650Days_IsRefused(int days)
     {
         var stores = new TvMemoryStores();
-        var service = new TvRankingSettingsService(stores, stores, new FakeSeerrRequestHistoryProvider());
+        var service = new TvRankingSettingsService(stores, stores, new FakeSeerrRequestHistoryProvider(), NullLogger<TvRankingSettingsService>.Instance);
 
         await Assert.ThrowsAnyAsync<ArgumentException>(() => service.SavePolicyAsync(new()
         {
@@ -174,7 +175,7 @@ public sealed class RequesterWatchSettingsTests
     public async Task TvSave_TurnsTheSeerrClearOn()
     {
         var stores = new TvMemoryStores();
-        var service = new TvRankingSettingsService(stores, stores, new FakeSeerrRequestHistoryProvider());
+        var service = new TvRankingSettingsService(stores, stores, new FakeSeerrRequestHistoryProvider(), NullLogger<TvRankingSettingsService>.Instance);
 
         var saved = await service.SavePolicyAsync(new()
         {
@@ -215,7 +216,8 @@ public sealed class RequesterWatchSettingsTests
         new(store,
             new NoProtectionRuleStore(),
             [new RequesterUnwatchedScoringRule(), new TotalPlaysScoringRule()],
-            new FakeSeerrRequestHistoryProvider());
+            new FakeSeerrRequestHistoryProvider(),
+            NullLogger<RankingSettingsService>.Instance);
 
     private sealed class MemoryPolicyStore : IScoringPolicyStore
     {

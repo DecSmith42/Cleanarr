@@ -6,9 +6,13 @@ namespace Cleanarr.Application.Television;
 public sealed class TvRankingSettingsService(
     ITvPolicyStore policies,
     ITvProtectionStore protections,
-    ISeerrRequestHistoryProvider requests
+    ISeerrRequestHistoryProvider requests,
+    ILogger<TvRankingSettingsService> logger
 ) : ITvRankingSettingsService
 {
+    /// <summary>How long a protection write may run before it is reported as failed; tests shorten it.</summary>
+    internal TimeSpan ProtectionWriteTimeout { get; init; } = ProtectionRuleWrite.DefaultTimeout;
+
     public bool IsSeerrConfigured => requests.IsConfigured;
 
     public Task<TvPolicySettings> GetPolicyAsync(CancellationToken cancellationToken = default) =>
@@ -51,15 +55,30 @@ public sealed class TvRankingSettingsService(
             throw new ArgumentException("A season number (0 or more) is required for a Season rule and only for one.",
                 nameof(rule));
 
-        return protections.SaveAsync(rule with
-            {
-                DisplayLabel = rule.DisplayLabel.Trim(),
-            },
+        var trimmed = rule with
+        {
+            DisplayLabel = rule.DisplayLabel.Trim(),
+        };
+
+        return ProtectionRuleWrite.RunAsync(token => protections.SaveAsync(trimmed, token),
+            new("TV",
+                "save",
+                rule.SeasonNumber is { } season
+                    ? $"{rule.Kind} season {season}"
+                    : rule.Kind.ToString(),
+                rule.ExternalId.ToString(CultureInfo.InvariantCulture),
+                rule.Id),
+            ProtectionWriteTimeout,
+            logger,
             cancellationToken);
     }
 
     public Task DeactivateProtectionRuleAsync(Guid id, CancellationToken cancellationToken = default) =>
-        protections.DeactivateAsync(id, cancellationToken);
+        ProtectionRuleWrite.RunAsync(token => protections.DeactivateAsync(id, token),
+            new("TV", "deactivation", "", "", id),
+            ProtectionWriteTimeout,
+            logger,
+            cancellationToken);
 }
 
 public sealed class TvRankingProgressTracker : ITvRankingProgressReporter

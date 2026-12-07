@@ -2,13 +2,19 @@ namespace Cleanarr.Persistence.Repositories;
 
 /// <summary>
 ///     EF Core/SQLite-backed store for configurable protection rules (allowlists, Radarr tag overrides, and manual
-///     protections).
+///     protections). Each call uses its own context from the factory, so a write does not depend on the lifetime of the
+///     scope (for the UI, the Blazor circuit) that asked for it.
 /// </summary>
-public sealed class ProtectionRuleRepository(CleanarrDbContext db, IClock clock) : IProtectionRuleStore
+public sealed class ProtectionRuleRepository(IDbContextFactory<CleanarrDbContext> factory, IClock clock)
+    : IProtectionRuleStore
 {
     public async Task<IReadOnlyList<ProtectionRuleDefinition>> GetActiveRulesAsync(
         CancellationToken cancellationToken = default)
     {
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
         var entities = await db
             .ProtectionRules
             .Where(r => r.IsActive)
@@ -26,6 +32,10 @@ public sealed class ProtectionRuleRepository(CleanarrDbContext db, IClock clock)
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(rule);
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
 
         var now = clock.UtcNow;
 
@@ -70,6 +80,10 @@ public sealed class ProtectionRuleRepository(CleanarrDbContext db, IClock clock)
 
     public async Task DeactivateAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
         var entity = await db
             .ProtectionRules
             .FirstOrDefaultAsync(r => r.Id == id, cancellationToken)

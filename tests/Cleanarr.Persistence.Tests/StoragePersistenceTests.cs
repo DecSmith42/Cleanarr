@@ -335,7 +335,7 @@ public sealed class StoragePersistenceTests : IDisposable
 
         var movieWorkflow = new RankingWorkflow(clock,
             new ScoringPolicyRepository(_fixture.CreateContext(), clock),
-            new ProtectionRuleRepository(_fixture.CreateContext(), clock),
+            new ProtectionRuleRepository(new TestDbContextFactory(_fixture.CreateContext), clock),
             new MovieGatherer(),
             new EligibilityEvaluator(),
             new MovieProtectionEvaluator(new ProtectionEvaluator()),
