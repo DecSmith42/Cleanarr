@@ -492,6 +492,12 @@ internal sealed class NotificationHarness
     public const string DistinctiveToken = "987654321:CLEANARR-TEST-TOKEN_zz9q";
     public const long DistinctiveChatId = -1009876543210123;
 
+    // Private IDs on seeded rows, which no payload or delivery record may carry. Item n of a seeded run adds n.
+    public const int SeededItemManagerId = 914242001;
+    public const int SeededItemTmdbId = 917770001;
+    public const int UnresolvedManagerId = 914343001;
+    public const int UnresolvedTmdbId = 918880001;
+
     public NotificationHarness(RunnerHarness? automation = null)
     {
         Automation = automation ?? new RunnerHarness();
@@ -646,8 +652,8 @@ internal sealed class NotificationHarness
                 {
                     Position = index,
                     MediaKind = DeletionMediaKind.Movie,
-                    ManagerId = 4242 + index,
-                    TmdbId = 777001 + index,
+                    ManagerId = SeededItemManagerId + index,
+                    TmdbId = SeededItemTmdbId + index,
                     Title = $"Distinctive Title {index} <&*_>",
                     ExpectedBytes = 4 * AutomationTestData.GiB,
                     CumulativeExpectedBytes = (index + 1) * 4 * AutomationTestData.GiB,
@@ -669,8 +675,8 @@ internal sealed class NotificationHarness
         {
             Id = Guid.NewGuid(),
             MediaKind = kind,
-            ManagerId = 4343,
-            TmdbId = 888001,
+            ManagerId = UnresolvedManagerId,
+            TmdbId = UnresolvedTmdbId,
             Title = "Distinctive Unresolved Title",
             Trigger = DeletionTrigger.SingleRow,
             AttemptedUtc = Clock.UtcNow - (attemptedAgo ?? TimeSpan.FromHours(2)),

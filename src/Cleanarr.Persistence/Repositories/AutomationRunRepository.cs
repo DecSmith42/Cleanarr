@@ -476,9 +476,11 @@ public sealed class AutomationRunRepository(IDbContextFactory<CleanarrDbContext>
     }
 
     /// <summary>
-    ///     <c>CompletedUtc</c> is stored as text, which SQLite cannot compare as a time, so the status filter runs in SQL
-    ///     over the run rows only, the time comparison in memory, and the item counts are read for the runs that remain.
-    ///     Skipped runs, by far the most numerous, never leave the database.
+    ///     <c>CompletedUtc</c> is stored as text, which EF Core cannot compare as a time on SQLite. The SQL read filters
+    ///     the status and bounds the completion time coarsely with SQLite's own date parsing: whole seconds, one second
+    ///     early, and any value SQLite cannot parse kept. That bound only ever keeps a row too many, so the exact
+    ///     comparison then runs in memory, and the item counts are read for the runs that remain. Skipped runs, by far
+    ///     the most numerous, and runs completed more than two seconds before the window never leave the database.
     /// </summary>
     public async Task<IReadOnlyList<AutomationFinishedRun>> GetFinishedSinceAsync(
         DateTimeOffset since,
@@ -492,6 +494,7 @@ public sealed class AutomationRunRepository(IDbContextFactory<CleanarrDbContext>
 
         var candidates = await db
             .Set<AutomationRunEntity>()
+            .FromSql(CompletedNoEarlierThan(since))
             .AsNoTracking()
             .Where(r => r.Status != Running && r.Status != skipped && r.CompletedUtc != null)
             .ToListAsync(cancellationToken)
@@ -549,6 +552,24 @@ public sealed class AutomationRunRepository(IDbContextFactory<CleanarrDbContext>
                     .Where(count => count.Parsed)
                     .ToDictionary(count => count.Outcome, count => count.Count)))
             .ToList();
+    }
+
+    /// <summary>
+    ///     The run rows whose <c>CompletedUtc</c>, read by SQLite's <c>strftime('%s')</c> as whole UTC seconds (an offset
+    ///     suffix applied), is no earlier than one second before <paramref name="since" />. Truncation and the spare
+    ///     second make it a superset of the exact window; a value SQLite cannot parse is kept, so it is never silently
+    ///     dropped.
+    /// </summary>
+    private static FormattableString CompletedNoEarlierThan(DateTimeOffset since)
+    {
+        var bound = since.ToUnixTimeSeconds() - 1;
+
+        return $"""
+                SELECT * FROM "AutomationRuns"
+                WHERE "CompletedUtc" IS NOT NULL
+                  AND (strftime('%s', "CompletedUtc") IS NULL
+                       OR CAST(strftime('%s', "CompletedUtc") AS INTEGER) >= {bound})
+                """;
     }
 
     private async Task InsertAsync(AutomationRunEntity entity, CancellationToken cancellationToken)

@@ -653,6 +653,82 @@ public sealed class AutomationRunRepositoryTests : IDisposable
         Assert.Empty(await Repository.GetFinishedSinceAsync(Now.AddMinutes(3).AddTicks(1)));
     }
 
+    [Fact]
+    public async Task GetFinishedSinceAsync_BoundsTheCompletionTimeInTheSqlRead()
+    {
+        var old = await Repository.StartRunAsync(Start(startedUtc: Now.AddDays(-3)));
+        await Repository.CompleteRunAsync(old, AutomationRunStatus.Completed, null, null, null, Now.AddDays(-3));
+
+        var recent = await Repository.StartRunAsync(Start(startedUtc: Now.AddMinutes(-1)));
+        await Repository.CompleteRunAsync(recent, AutomationRunStatus.Completed, null, null, null, Now);
+
+        var commands = new List<string>();
+        var repository = new AutomationRunRepository(new TestDbContextFactory(() => _fixture.CreateContext(commands.Add)));
+
+        var finished = await repository.GetFinishedSinceAsync(Now);
+
+        Assert.Equal([recent], finished.Select(run => run.Run.Id));
+
+        // The run read compares the completion time in SQL, so the old run never leaves the database.
+        var runRead = Assert.Single(commands, command => command.Contains("FROM \"AutomationRuns\"", StringComparison.Ordinal));
+        Assert.Contains("strftime('%s', \"CompletedUtc\")", runRead, StringComparison.Ordinal);
+
+        // Every completion time this store writes is one SQLite can parse, so the bound applies to all of them.
+        await using var db = _fixture.CreateContext();
+
+        var unparsed = await db
+            .Database
+            .SqlQueryRaw<int>(
+                "SELECT COUNT(*) AS Value FROM \"AutomationRuns\" WHERE \"CompletedUtc\" IS NOT NULL AND strftime('%s', \"CompletedUtc\") IS NULL")
+            .SingleAsync();
+
+        Assert.Equal(0, unparsed);
+    }
+
+    [Fact]
+    public async Task GetFinishedSinceAsync_KeepsTheExactWindowAcrossFractionsAndOffsets()
+    {
+        var since = Now.AddTicks(5_000_000);
+
+        var tickBefore = await FinishAtAsync(since.AddTicks(-1));
+        var atSince = await FinishAtAsync(since);
+        var tickAfter = await FinishAtAsync(since.AddTicks(1));
+        var secondBefore = await FinishAtAsync(since.AddSeconds(-1));
+
+        // Rows written with an offset: the text of the first sorts before the window's start although its instant is
+        // inside it, so a text comparison would drop it; the second is the reverse.
+        var behindUtc = await FinishAtAsync(Now);
+        await SetCompletedTextAsync(behindUtc, "2026-12-01 01:00:00.5000001-08:00");
+
+        var aheadOfUtc = await FinishAtAsync(Now);
+        await SetCompletedTextAsync(aheadOfUtc, "2026-12-01 19:00:00.4999999+10:00");
+
+        var finished = await Repository.GetFinishedSinceAsync(since);
+
+        Assert.Equal([atSince, tickAfter, behindUtc], finished.Select(run => run.Run.Id));
+        Assert.DoesNotContain(tickBefore, finished.Select(run => run.Run.Id));
+        Assert.DoesNotContain(secondBefore, finished.Select(run => run.Run.Id));
+        Assert.DoesNotContain(aheadOfUtc, finished.Select(run => run.Run.Id));
+        Assert.Equal(since.AddTicks(1), finished[2].Run.CompletedUtc);
+    }
+
+    private async Task<Guid> FinishAtAsync(DateTimeOffset completedUtc)
+    {
+        var id = await Repository.StartRunAsync(Start(startedUtc: completedUtc.AddMinutes(-1)));
+        await Repository.CompleteRunAsync(id, AutomationRunStatus.Completed, null, null, null, completedUtc);
+
+        return id;
+    }
+
+    private async Task SetCompletedTextAsync(Guid runId, string text)
+    {
+        await using var db = _fixture.CreateContext();
+
+        Assert.Equal(1,
+            await db.Database.ExecuteSqlAsync(
+                $"UPDATE \"AutomationRuns\" SET \"CompletedUtc\" = {text} WHERE \"Id\" = {runId}"));
+    }
+
     private async Task<Guid> StartExecuteAsync() =>
         await Repository.StartRunAsync(Start());
 

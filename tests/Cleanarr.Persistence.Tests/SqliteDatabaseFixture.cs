@@ -1,3 +1,5 @@
+using Microsoft.EntityFrameworkCore.Diagnostics;
+
 namespace Cleanarr.Persistence.Tests;
 
 /// <summary>
@@ -28,4 +30,11 @@ public sealed class SqliteDatabaseFixture : IDisposable
 
     public CleanarrDbContext CreateContext() =>
         new(_options);
+
+    /// <summary>A context over the same connection that passes the text of each command it executes to <paramref name="log" />.</summary>
+    public CleanarrDbContext CreateContext(Action<string> log) =>
+        new(new DbContextOptionsBuilder<CleanarrDbContext>()
+            .UseSqlite(_connection)
+            .LogTo(log, [RelationalEventId.CommandExecuted])
+            .Options);
 }

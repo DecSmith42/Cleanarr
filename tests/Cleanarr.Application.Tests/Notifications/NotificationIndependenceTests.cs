@@ -2,6 +2,7 @@ using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Cleanarr.Application.Automation;
 using Cleanarr.Application.Deletion;
 using Cleanarr.Application.Notifications;
@@ -186,14 +187,29 @@ public sealed class NotificationIndependenceTests
 
         Assert.Equal(3, recorded.Messages.Count);
 
-        var composed = string.Join("\n",
-            recorded.Messages.Select(message => NotificationTextFormatter.Format(message) + JsonSerializer.Serialize(message)));
+        // Run IDs are random GUIDs, whose hex digits could spell a seeded number by chance, so they are masked first.
+        // Nothing seeded is GUID-shaped, so the mask hides no leak.
+        var composed = GuidShaped.Replace(string.Join("\n",
+                recorded.Messages.Select(message =>
+                    NotificationTextFormatter.Format(message) + JsonSerializer.Serialize(message))),
+            "<guid>");
+
+        var seededIds = Enumerable
+            .Range(0, 3)
+            .SelectMany(index => new[]
+            {
+                NotificationHarness.SeededItemManagerId + index,
+                NotificationHarness.SeededItemTmdbId + index,
+            })
+            .Append(NotificationHarness.UnresolvedManagerId)
+            .Append(NotificationHarness.UnresolvedTmdbId)
+            .Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
         foreach (var forbidden in new[]
-                 {
-                     "Distinctive Title", "Distinctive Unresolved Title", "Distinctive Person Name", "Distinctive Skip Detail",
-                     "4242", "4343", "777001", "888001",
-                 })
+                     {
+                         "Distinctive Title", "Distinctive Unresolved Title", "Distinctive Person Name", "Distinctive Skip Detail",
+                     }
+                     .Concat(seededIds))
             Assert.DoesNotContain(forbidden, composed, StringComparison.Ordinal);
     }
 
@@ -242,6 +258,11 @@ public sealed class NotificationIndependenceTests
                  })
             Assert.DoesNotContain(forbidden, records, StringComparison.Ordinal);
     }
+
+    /// <summary>A GUID in its dashed or 32-digit form.</summary>
+    private static readonly Regex GuidShaped = new(
+        "[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}",
+        RegexOptions.CultureInvariant);
 
     private static string Snapshot<T>(IEnumerable<T> rows) =>
         JsonSerializer.Serialize(rows);
