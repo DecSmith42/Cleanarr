@@ -556,6 +556,135 @@ public sealed class TautulliMovieIdentityCorrelatorTests
         Assert.Equal(0, cache.SaveCallCount);
     }
 
+    [Fact]
+    public async Task ResolveAsync_WhenLookupTimesOutWithoutCallerCancellation_ReturnsUnresolved()
+    {
+        var client = new FakeTautulliClient();
+
+        // What HttpClient throws when its own timeout elapses: a cancellation the caller did not ask for.
+        client.SetFailure(903, new TaskCanceledException("The request was canceled due to the configured timeout."));
+        var cache = new FakeMovieIdentityMappingCache();
+        var correlator = CreateCorrelator(client, cache);
+
+        var result = await correlator.ResolveAsync(Reference(903));
+
+        Assert.Equal(CorrelationConfidence.Unresolved, result.Confidence);
+        Assert.Equal(0, cache.SaveCallCount);
+    }
+
+    [Fact]
+    public async Task ResolveManyAsync_WithOneTimedOutLookup_StillResolvesOthers()
+    {
+        var client = new FakeTautulliClient();
+        client.SetFailure(904, new TaskCanceledException("Timed out."));
+
+        client.SetMetadata(905,
+            new()
+            {
+                RatingKey = 905,
+                MediaType = "movie",
+                Title = "Healthy Lookup",
+                Year = 2018,
+                Guids = ["tmdb://34"],
+            });
+
+        var correlator = CreateCorrelator(client, new());
+
+        var results = await correlator.ResolveManyAsync([Reference(904), Reference(905)]);
+
+        Assert.Equal(CorrelationConfidence.Unresolved, results[Reference(904)].Confidence);
+        Assert.Equal(34, results[Reference(905)].Identity!.TmdbId);
+    }
+
+    [Fact]
+    public async Task ResolveManyAsync_WithCancelledToken_PropagatesCancellation()
+    {
+        var client = new FakeTautulliClient();
+
+        foreach (var ratingKey in Enumerable.Range(910, 10))
+            client.SetHandler(ratingKey,
+                async ct =>
+                {
+                    await Task
+                        .Delay(Timeout.Infinite, ct)
+                        .ConfigureAwait(false);
+
+                    throw new InvalidOperationException("Unreachable.");
+                });
+
+        var correlator = CreateCorrelator(client, new());
+        using var cts = new CancellationTokenSource();
+
+        var resolveTask = correlator.ResolveManyAsync(Enumerable
+                .Range(910, 10)
+                .Select(ratingKey => Reference(ratingKey))
+                .ToList(),
+            cts.Token);
+
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resolveTask);
+    }
+
+    [Fact]
+    public async Task ResolveManyAsync_WithManyReferences_NeverExceedsConcurrencyLimit()
+    {
+        var client = new FakeTautulliClient();
+        var inFlight = 0;
+        var maxInFlight = 0;
+        var keys = Enumerable
+            .Range(1000, 40)
+            .ToList();
+
+        foreach (var ratingKey in keys)
+            client.SetHandler(ratingKey,
+                async _ =>
+                {
+                    var current = Interlocked.Increment(ref inFlight);
+                    InterlockedMax(ref maxInFlight, current);
+
+                    await Task
+                        .Delay(TimeSpan.FromMilliseconds(10))
+                        .ConfigureAwait(false);
+
+                    Interlocked.Decrement(ref inFlight);
+
+                    return new()
+                    {
+                        RatingKey = ratingKey,
+                        MediaType = "movie",
+                        Title = $"Movie {ratingKey}",
+                        Year = 2020,
+                        Guids = [$"tmdb://{ratingKey}"],
+                    };
+                });
+
+        var correlator = CreateCorrelator(client, new());
+
+        var results = await correlator.ResolveManyAsync(keys
+            .Select(ratingKey => Reference(ratingKey))
+            .ToList());
+
+        Assert.Equal(keys.Count, results.Count);
+        Assert.Equal(keys.Count, client.CallCount);
+        Assert.InRange(maxInFlight, 2, IMovieIdentityCorrelator.MaxConcurrentResolutions);
+    }
+
+    private static void InterlockedMax(ref int target, int value)
+    {
+        var current = Volatile.Read(ref target);
+
+        while (value > current)
+        {
+            var observed = Interlocked.CompareExchange(ref target, value, current);
+
+            if (observed == current)
+                return;
+
+            current = observed;
+        }
+    }
+
     // --- Constructor guards --------------------------------------------
 
     [Fact]

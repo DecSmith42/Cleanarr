@@ -189,7 +189,7 @@ public sealed class RankingWorkflow(
 
             return snapshots;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             activity?.SetStatus(ActivityStatusCode.Error, "cancelled");
 

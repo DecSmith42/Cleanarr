@@ -126,10 +126,27 @@ public sealed class RankingWorkflowTests
             new RecordingSnapshotStore(),
             runStore);
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => workflow.RunAsync());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => workflow.RunAsync(cancellation.Token));
 
         Assert.True(runStore.FailRunCalled);
         Assert.False(runStore.CompleteRunCalled);
+        Assert.Equal("Ranking run was cancelled.", Assert.Single(runStore.Failures).ErrorMessage);
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenACallTimesOutWithoutCancellation_FailsWithTheRealCauseRatherThanCancelled()
+    {
+        var runStore = new RecordingRunStore();
+
+        // What HttpClient throws when its own timeout elapses while the run's token is still live.
+        var workflow = CreateWorkflow(new ThrowingMeasurementProvider(new TaskCanceledException("Synthetic timeout.")),
+            new RecordingSnapshotStore(),
+            runStore);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => workflow.RunAsync());
+
+        Assert.True(runStore.FailRunCalled);
+        Assert.Equal("Synthetic timeout.", Assert.Single(runStore.Failures).ErrorMessage);
     }
 
     [Fact]

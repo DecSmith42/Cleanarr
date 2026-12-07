@@ -246,7 +246,7 @@ public sealed class TmdbClient : ITmdbClient
         }
         catch (OperationCanceledException)
         {
-            throw new HttpRequestException("The TMDb request timed out.");
+            throw new HttpRequestException("The TMDb request timed out.", new TimeoutException());
         }
         catch (JsonException)
         {

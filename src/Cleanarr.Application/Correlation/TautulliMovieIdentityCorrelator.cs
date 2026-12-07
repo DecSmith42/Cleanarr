@@ -87,14 +87,15 @@ public sealed partial class TautulliMovieIdentityCorrelator : IMovieIdentityCorr
             metadata = await GetMetadataAsync(ratingKey, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
         catch (Exception)
         {
             // A single unreachable/failing lookup must not prevent other references from resolving; it
-            // is treated conservatively rather than corrupting or aborting a larger correlation batch.
+            // is treated conservatively rather than corrupting or aborting a larger correlation batch. A
+            // cancellation the caller did not ask for is a request that timed out, and is handled the same way.
             return MovieIdentityCorrelation.Unresolved(reference);
         }
 
