@@ -346,6 +346,22 @@ internal sealed class MemoryNotificationStore : INotificationStore
                 .FirstOrDefault());
     }
 
+    public Task<NotificationSendRecord?> GetLatestRunSendAsync(
+        NotificationChannelKind channel,
+        IReadOnlyCollection<NotificationKind> runKinds,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+            return Task.FromResult(_sends
+                .Where(send => send.Channel == channel &&
+                               (runKinds.Contains(send.Kind) ||
+                                (send.Kind == NotificationKind.Digest &&
+                                 _events.Any(row => row.SendId == send.Id && row.RunId is not null))))
+                .OrderByDescending(send => send.CreatedUtc)
+                .ThenByDescending(send => send.Id)
+                .FirstOrDefault());
+    }
+
     public Task<int> FailStalePendingSendsAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default)
     {
         lock (_gate)

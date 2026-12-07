@@ -561,6 +561,44 @@ public sealed class NotificationRepository(IDbContextFactory<CleanarrDbContext> 
             : ToSend(entity);
     }
 
+    public async Task<NotificationSendRecord?> GetLatestRunSendAsync(
+        NotificationChannelKind channel,
+        IReadOnlyCollection<NotificationKind> runKinds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(runKinds);
+
+        var channelName = ChannelName(channel);
+        var digest = nameof(NotificationKind.Digest);
+
+        var kindNames = runKinds
+            .Distinct()
+            .Select(kind => kind.ToString())
+            .ToList();
+
+        await using var db = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var events = db.Set<NotificationEventEntity>();
+
+        // The digest test is an EXISTS over the SendId index, so a digest counts only while a run event row names it.
+        var entity = await db
+            .Set<NotificationSendEntity>()
+            .AsNoTracking()
+            .Where(s => s.Channel == channelName &&
+                        (kindNames.Contains(s.Kind) ||
+                         (s.Kind == digest && events.Any(e => e.SendId == s.Id && e.RunId != null))))
+            .OrderByDescending(s => s.CreatedUtc)
+            .ThenByDescending(s => s.Id)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return entity is null
+            ? null
+            : ToSend(entity);
+    }
+
     public async Task<int> FailStalePendingSendsAsync(
         DateTimeOffset cutoff,
         CancellationToken cancellationToken = default)
