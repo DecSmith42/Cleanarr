@@ -455,9 +455,13 @@ public sealed class TvIsolatedStateChangeTests(IsolatedHostFixture fixture) : E2
                     .ToBeVisibleAsync();
 
                 // Each save is awaited before the next step, through the button text that renders only once the rule
-                // is saved: a disabled button means the save is still running. Navigating away while a save is in
-                // flight closes the circuit and can drop it, which is how this test once lost the creator rule.
+                // is saved. Waiting for the button to be disabled is not enough, because it is disabled while the save
+                // is still running too. Navigating away while a save is in flight closes the circuit and can drop it,
+                // which is how this test once lost the creator rule.
                 var protectSeries = details.GetByTestId("protect-ranking-series");
+
+                await Expect(protectSeries)
+                    .ToHaveTextAsync("Protect series");
 
                 await protectSeries.ClickAsync();
 
