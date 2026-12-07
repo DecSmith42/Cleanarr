@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 
@@ -115,7 +116,11 @@ public static class CleanarrDataProtectionConfiguration
             .LogInformation("Data Protection keys are stored in {KeysPath}.", keys.Path);
     }
 
-    /// <summary>Creates <paramref name="path" /> if needed and writes and deletes a probe file in it, or throws.</summary>
+    /// <summary>
+    ///     Creates <paramref name="path" /> if needed and writes, flushes and deletes a probe file in it, or throws.
+    ///     Outside Windows the directory ends at mode 700: an existing directory open to its group or others is
+    ///     tightened, and refused if it cannot be, because the keys in it are not encrypted.
+    /// </summary>
     public static void EnsureWritable(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -127,16 +132,40 @@ public static class CleanarrDataProtectionConfiguration
             if (OperatingSystem.IsWindows())
                 Directory.CreateDirectory(path);
             else
-                Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                EnsurePrivateDirectory(path);
 
-            using (new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose))
-            {
-            }
+            using var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+
+            // A real write, flushed to the device, so a full or read-only volume fails here rather than at the first key.
+            stream.WriteByte(0);
+            stream.Flush(true);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             throw new InvalidOperationException(
                 $"Cleanarr will not start: the Data Protection key directory {path} cannot be created or written ({exception.Message}). Mount a data directory the application's user can write, or set {KeysPathKey}.",
+                exception);
+        }
+    }
+
+    [UnsupportedOSPlatform("windows")]
+    private static void EnsurePrivateDirectory(string path)
+    {
+        const UnixFileMode Private = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+
+        Directory.CreateDirectory(path, Private);
+
+        if ((File.GetUnixFileMode(path) & ~Private) == 0)
+            return;
+
+        try
+        {
+            File.SetUnixFileMode(path, Private);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException(
+                $"Cleanarr will not start: the Data Protection key directory {path} is open to other users and its permissions cannot be changed to 700 ({exception.Message}). Use a directory the application's user owns, or set {KeysPathKey}.",
                 exception);
         }
     }

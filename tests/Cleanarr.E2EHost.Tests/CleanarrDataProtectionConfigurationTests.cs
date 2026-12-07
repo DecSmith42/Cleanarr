@@ -87,6 +87,22 @@ public sealed class CleanarrDataProtectionConfigurationTests : IDisposable
     }
 
     [Fact]
+    public void EnsureWritable_ExistingDirectoryOpenToOthers_IsTightenedTo700()
+    {
+        // Windows has no Unix modes; the keys there are encrypted with DPAPI instead.
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var path = Path.Combine(_root, "open-keys");
+        Directory.CreateDirectory(path);
+        File.SetUnixFileMode(path, (UnixFileMode)0b111_111_111);
+
+        CleanarrDataProtectionConfiguration.EnsureWritable(path);
+
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(path));
+    }
+
+    [Fact]
     public void EnsureWritable_WhenTheDirectoryCannotBeCreated_ThrowsNamingTheKey()
     {
         // A directory cannot be created beneath a file, on any platform and for any user, root included.
