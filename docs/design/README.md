@@ -87,6 +87,11 @@ Recorded 2026-11-28. These override the matching open decision in each design.
   become possible later channels.
 - **Recycle-bin warning approved, hardlink detection not (2026-12-05):** design 07 optional PR 7 ships the read-only
   recycle-bin warning (open decision 7). Open decision 6 stays document only, so optional PR 8 is not built.
+- **Roadmap decisions (2026-12-07):** hardlink detection (design 07 open decision 6, optional PR 8) and automation
+  with several storage volumes are closed, not planned: on the owner's server downloads are on a separate filesystem
+  from the library, so no media file is hardlinked, and the library is one pooled filesystem that single-path mode
+  measures correctly. Automated season cleanup and season-level Seerr request data are deferred until the owner has
+  reviewed about a month of live automation runs. Per-episode cleanup and Sonarr import-list protection are unchanged.
 - **Design docs after shipping:** keep each one, marked shipped, as an architecture record. The PR that ships an item
   updates its design to match the code.
 
@@ -151,7 +156,8 @@ lock of its own.
 
 Automation v1 (design 08) runs only in single-path storage mode. When volume mode (design 07) is configured, every
 automation policy except Off is refused at save and at run time with an explicit reason. Per-volume-group automation
-targets are a later design, owned by neither 07 nor 08 v1.
+targets were left to a later design, owned by neither 07 nor 08 v1; the owner closed them as not planned on
+2026-12-07.
 
 ### X7. Stored-policy normalization
 
