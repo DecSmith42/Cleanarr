@@ -888,6 +888,61 @@ public sealed class NotificationRepositoryTests : IDisposable
         Assert.Null(await Repository.GetLatestSendAsync(NotificationChannelKind.Telegram, []));
     }
 
+    [Fact]
+    public async Task GetLatestRunSendAsync_CountsADigest_OnlyWhileItCarriedARun()
+    {
+        NotificationKind[] runKinds = [NotificationKind.RunDeleted, NotificationKind.RunNeedsAttention];
+
+        var runSend = Send(NotificationChannelKind.Telegram, Now.AddHours(-3));
+        var runDigest = Send(NotificationChannelKind.Telegram, Now.AddHours(-2)) with { Kind = NotificationKind.Digest };
+        var controlDigest = Send(NotificationChannelKind.Telegram, Now.AddHours(-1)) with { Kind = NotificationKind.Digest };
+        var emptyDigest = Send(NotificationChannelKind.Telegram, Now) with { Kind = NotificationKind.Digest };
+        var webhookDigest = Send(NotificationChannelKind.Webhook, Now) with { Kind = NotificationKind.Digest };
+
+        foreach (var send in new[] { runSend, runDigest, controlDigest, emptyDigest, webhookDigest })
+            await Repository.InsertSendAsync(send);
+
+        await Repository.TryInsertEventAsync(Event(NotificationChannelKind.Telegram, "run:a", sendId: runSend.Id) with
+        {
+            RunId = Guid.NewGuid(),
+        });
+
+        await Repository.TryInsertEventAsync(Event(NotificationChannelKind.Telegram, "control:1", sendId: runDigest.Id));
+        await Repository.TryInsertEventAsync(Event(NotificationChannelKind.Telegram, "run:b", sendId: runDigest.Id) with
+        {
+            RunId = Guid.NewGuid(),
+        });
+
+        await Repository.TryInsertEventAsync(Event(NotificationChannelKind.Telegram, "control:2", sendId: controlDigest.Id));
+
+        // A run event of another send does not make the webhook's digest a run send.
+        await Repository.TryInsertEventAsync(Event(NotificationChannelKind.Webhook, "control:3", sendId: webhookDigest.Id));
+        await Repository.TryInsertEventAsync(Event(NotificationChannelKind.Webhook, "run:c", sendId: runSend.Id) with
+        {
+            RunId = Guid.NewGuid(),
+        });
+
+        // The newer digests carried no run, so the digest that carried one is the latest run send.
+        Assert.Equal(runDigest.Id,
+            (await Repository.GetLatestRunSendAsync(NotificationChannelKind.Telegram, runKinds))?.Id);
+
+        // A run-kind send newer than every digest is still the latest.
+        var newerRunSend = Send(NotificationChannelKind.Telegram, Now.AddMinutes(1)) with
+        {
+            Kind = NotificationKind.RunNeedsAttention,
+        };
+
+        await Repository.InsertSendAsync(newerRunSend);
+
+        Assert.Equal(newerRunSend.Id,
+            (await Repository.GetLatestRunSendAsync(NotificationChannelKind.Telegram, runKinds))?.Id);
+
+        Assert.Null(await Repository.GetLatestRunSendAsync(NotificationChannelKind.Webhook, runKinds));
+
+        // With no run kinds, only a digest that carried a run counts.
+        Assert.Equal(runDigest.Id, (await Repository.GetLatestRunSendAsync(NotificationChannelKind.Telegram, []))?.Id);
+    }
+
     private static NotificationSendRecord Send(NotificationChannelKind channel, DateTimeOffset createdUtc) =>
         new()
         {

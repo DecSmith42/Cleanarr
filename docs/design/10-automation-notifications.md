@@ -767,6 +767,8 @@ Saving creates a new `NotificationSettings` version. With no channel configured,
 
 - `/automation` shows a small line under the library cards when the last delivery for a run failed: "The notification
   for this run could not be sent (category)." It reads only `NotificationSends` and `NotificationEvents`, and it is informational.
+  A digest that carried a run (section 5.4) is that run's delivery, so a failed digest shows the line like a failed run
+  message does, and a sent one clears it (O12). A digest that carried no run is not considered.
 - No banner. A failed notification is not something that blocks anything.
 
 ## 12. Logging and telemetry
@@ -995,8 +997,8 @@ distinctive values that cannot appear by chance, for example a token `987654321:
   configured and switched on in the saved settings. A send on a channel switched off or no longer configured shows no
   retry; switched back on within the window, it is retried and shows one again.
 - **The `/automation` line** is one line per configured channel, under the library cards, shown when that channel's
-  latest send of a run kind (`RunDeleted`, `RunNeedsAttention`, `RunInterrupted`, `DryRunResults`) failed. Digests are
-  not considered. A failure with a retry still due adds "It will be tried again.", by the same rule as the history, so
+  latest send of a run kind (`RunDeleted`, `RunNeedsAttention`, `RunInterrupted`, `DryRunResults`) failed. Digests were
+  not considered at first; see "Digest follow-up" below. A failure with a retry still due adds "It will be tried again.", by the same rule as the history, so
   not while the channel is switched off. A channel no longer configured shows no line. A failed read shows no line.
 - **The E2E variant is a host option, not a scenario.** `E2EHostOptions.NotificationSink` on the Automation scenario
   configures the Telegram channel with a synthetic, distinctive token and chat ID and registers the recording sink as
@@ -1020,6 +1022,21 @@ distinctive values that cannot appear by chance, for example a token `987654321:
 - **The independence test cannot fail by chance.** `PayloadsAndDeliveryRecords_NeverCarrySeededPrivateValues` masks
   GUIDs before it searches for the seeded IDs, so a random run ID can no longer spell one, and it now checks every
   seeded item's IDs.
+
+**Digest follow-up (O12, after PR 3).** The `/automation` line now also reflects digests, with no change to delivery,
+the hourly cap or the schema:
+
+- **What counts as a run's delivery.** `INotificationStore.GetLatestRunSendAsync` returns the channel's newest send that
+  is either of a run kind or a `Digest` with at least one carried event row that has a run ID (an `EXISTS` over the
+  `SendId` index). Any run counts, latched (08 D17) or not. A digest that carried only pause, resume or
+  unresolved-attempt events, or none (a claim that changed no row), is skipped: it neither shows the line nor clears or
+  hides an earlier failed run message.
+- **Same line, same rules.** A failed digest shows the same text as a failed run message, links the first run it carried
+  (by event row order) and, like an aggregated run message, does not say how many runs it carried; the delivery history
+  lists them all. "It will be tried again." follows the same rule as before: a digest is retried by the dispatcher's
+  existing `Digest` rebuild, so it is promised only while a next attempt is due within `MaxEventAge` and the channel is
+  configured and switched on. A sent digest that carried a run clears an earlier failure on that channel, as a sent run
+  message does.
 
 ## 15. Documentation updates
 
@@ -1059,7 +1076,7 @@ distinctive values that cannot appear by chance, for example a token `987654321:
 
 ## 17. Owner decisions
 
-The owner answered every decision on 2026-12-06. Each took the recommendation except O2. O11 was raised and answered during PR 1.
+The owner answered every decision on 2026-12-06. Each took the recommendation except O2. O11 was raised and answered during PR 1, and O12 after PR 3.
 
 | # | Question | Answer (2026-12-06) |
 |---|---|---|
@@ -1074,6 +1091,7 @@ The owner answered every decision on 2026-12-06. Each took the recommendation ex
 | O9 | Sign webhook bodies (HMAC) in v1? | No, as recommended. The optional `Authorization` header is enough on a LAN. |
 | O10 | `Notifications:LinkBaseUrl` must be in `AllowedHosts`? | Yes, as recommended, so a link can only point at an address Cleanarr answers on. |
 | O11 | PR 1 could not confirm the Telegram facts marked assumed (no bot, no recorded answers). How does the client decide a 2xx is a success? | Answered 2026-12-06 during PR 1: section 9's fallback. A 2xx is `Sent` only when the body, read capped at 64 KiB with nothing else parsed or kept, has `"ok": true`; otherwise it is `Failed` with `Unknown`, never retried. Non-2xx answers are classified by status as designed. The assumed facts stay recorded as unconfirmed against a live bot. |
+| O12 | Should the `/automation` line (section 11.3) also reflect a failed digest that carried a run? As shipped in PR 3 it read only run messages, so a run whose events were held by the hourly cap and then lost with a failed digest was never shown there. | Answered 2026-12-07: yes. A digest that carried a run is that run's delivery: a failed one shows the line like a failed run message, with the same retry wording (only while the channel is configured and switched on), and a sent one clears it. Digests that carried no run are ignored. Delivery, the cap and the schema are unchanged ("Digest follow-up" under PR 3). |
 
 ## 18. Out of scope and interactions
 

@@ -15,6 +15,50 @@ public sealed class NotificationSettingsServiceTests
     private RecordingNotificationClient Client =>
         _harness.Recorded;
 
+    /// <summary>
+    ///     Fills the Telegram hour with test sends, runs <paramref name="seed" /> so its events are held, then moves on until
+    ///     the hour has room and one digest carries them, sent with whatever result <see cref="Client" /> gives.
+    /// </summary>
+    private async Task HoldThenDigestAsync(Func<Task> seed)
+    {
+        for (var index = 0; index < NotificationLimits.SendsPerHour; index++)
+            _harness.Store.SeedSend(new()
+            {
+                Id = Guid.NewGuid(),
+                Channel = NotificationChannelKind.Telegram,
+                Kind = NotificationKind.Test,
+                CreatedUtc = _harness.Clock.UtcNow.AddMinutes(-59),
+                LastAttemptUtc = _harness.Clock.UtcNow.AddMinutes(-59),
+                Attempts = 1,
+                Status = NotificationSendStatus.Sent,
+                HttpStatus = 200,
+                SettingsVersion = 0,
+            });
+
+        await seed();
+
+        var dispatcher = _harness.CreateDispatcher();
+        await dispatcher.RunTickAsync(CancellationToken.None);
+
+        Assert.Contains(_harness.Store.Events, row => row.Status == NotificationEventStatus.Held);
+
+        _harness.Clock.UtcNow += TimeSpan.FromMinutes(2);
+        await dispatcher.RunTickAsync(CancellationToken.None);
+    }
+
+    private async Task<AutomationRunRecord> HoldThenDigestAsync(Func<AutomationRunRecord> seed)
+    {
+        AutomationRunRecord? run = null;
+
+        await HoldThenDigestAsync(() =>
+        {
+            run = seed();
+            return Task.CompletedTask;
+        });
+
+        return run!;
+    }
+
     [Fact]
     public async Task View_ShowsWhichChannelsAreConfigured_AndNoConfiguredValue()
     {
@@ -535,6 +579,145 @@ public sealed class NotificationSettingsServiceTests
         Assert.NotNull(telegram.Send.NextAttemptUtc);
         Assert.False(telegram.RetryPending);
         Assert.Empty(await service.GetRunDeliveryFailuresAsync());
+    }
+
+    [Fact]
+    public async Task AFailedDigestCarryingALatchedRun_ShowsOnTheLine_AsThatRunsDelivery()
+    {
+        Client.Result = _ => NotificationSendResult.Failure(NotificationFailureCategory.ServerError, 503);
+
+        var latched = await HoldThenDigestAsync(() => _harness.SeedRun(AutomationMode.Execute,
+            AutomationRunStatus.Stopped,
+            AutomationStopReason.SpaceNotReclaimed,
+            outcomes: [AutomationItemOutcome.Deleted]));
+
+        var digest = Assert.Single(_harness.Store.Sends, send => send.Kind == NotificationKind.Digest);
+        Assert.Equal(NotificationSendStatus.Failed, digest.Status);
+
+        var failure = Assert.Single(await _harness
+            .CreateSettingsService()
+            .GetRunDeliveryFailuresAsync());
+
+        Assert.Equal(NotificationChannelKind.Telegram, failure.Channel);
+        Assert.Equal(latched.Id, failure.RunId);
+        Assert.Equal(NotificationFailureCategory.ServerError, failure.FailureCategory);
+        Assert.Equal(503, failure.HttpStatus);
+        Assert.False(failure.RetryDue);
+    }
+
+    [Fact]
+    public async Task AFailedDigestCarryingARun_PromisesARetry_OnlyWhileTheChannelIsSwitchedOn()
+    {
+        Client.Result = _ => NotificationSendResult.Failure(NotificationFailureCategory.Unreachable);
+
+        var run = await HoldThenDigestAsync(() => _harness.SeedRun(AutomationMode.Execute,
+            AutomationRunStatus.Completed,
+            AutomationStopReason.TargetReached,
+            outcomes: [AutomationItemOutcome.Deleted]));
+
+        var service = _harness.CreateSettingsService();
+        var failure = Assert.Single(await service.GetRunDeliveryFailuresAsync());
+
+        Assert.Equal(run.Id, failure.RunId);
+        Assert.Equal(NotificationFailureCategory.Unreachable, failure.FailureCategory);
+        Assert.True(failure.RetryDue);
+
+        // Switched off, the dispatcher's retry step no longer reads the channel, so the line promises nothing.
+        await service.SaveAsync(NotificationSettings.Default with { TelegramEnabled = false });
+
+        Assert.False(Assert.Single(await service.GetRunDeliveryFailuresAsync()).RetryDue);
+
+        // Restarted with the Telegram keys removed, the channel has no line at all.
+        _harness.TelegramConfigured = false;
+
+        Assert.Empty(await _harness
+            .CreateSettingsService()
+            .GetRunDeliveryFailuresAsync());
+    }
+
+    [Fact]
+    public async Task ASentDigestCarryingARun_ClearsAnEarlierFailedRunNotification()
+    {
+        _harness.SeedRun(AutomationMode.Execute,
+            AutomationRunStatus.Completed,
+            AutomationStopReason.TargetReached,
+            completedAgo: TimeSpan.FromMinutes(10),
+            outcomes: [AutomationItemOutcome.Deleted]);
+
+        Client.Result = _ => NotificationSendResult.Failure(NotificationFailureCategory.ServerError, 503);
+
+        await _harness
+            .CreateDispatcher()
+            .RunTickAsync(CancellationToken.None);
+
+        var service = _harness.CreateSettingsService();
+        Assert.Single(await service.GetRunDeliveryFailuresAsync());
+
+        Client.Result = _ => NotificationSendResult.Success(200);
+        _harness.Clock.UtcNow += TimeSpan.FromMinutes(1);
+
+        await HoldThenDigestAsync(() => _harness.SeedRun(AutomationMode.Execute,
+            AutomationRunStatus.Completed,
+            AutomationStopReason.TargetReached,
+            outcomes: [AutomationItemOutcome.Deleted]));
+
+        Assert.Equal(NotificationSendStatus.Sent,
+            Assert.Single(_harness.Store.Sends, send => send.Kind == NotificationKind.Digest).Status);
+        Assert.Empty(await service.GetRunDeliveryFailuresAsync());
+    }
+
+    [Fact]
+    public async Task ADigestCarryingNoRun_NeitherShowsOnTheLine_NorHidesAnEarlierFailedRunNotification()
+    {
+        var run = _harness.SeedRun(AutomationMode.Execute,
+            AutomationRunStatus.Completed,
+            AutomationStopReason.TargetReached,
+            completedAgo: TimeSpan.FromMinutes(10),
+            outcomes: [AutomationItemOutcome.Deleted]);
+
+        Client.Result = _ => NotificationSendResult.Failure(NotificationFailureCategory.ServerError, 503);
+
+        await _harness
+            .CreateDispatcher()
+            .RunTickAsync(CancellationToken.None);
+
+        var service = _harness.CreateSettingsService();
+        Assert.Equal(run.Id, Assert.Single(await service.GetRunDeliveryFailuresAsync()).RunId);
+
+        // A digest of a pause and a resume carries no run. Failed or sent, it says nothing about the run's notification.
+        Client.Result = _ => NotificationSendResult.Failure(NotificationFailureCategory.Unreachable);
+        _harness.Clock.UtcNow += TimeSpan.FromMinutes(1);
+
+        await HoldThenDigestAsync(async () =>
+        {
+            await _harness.Control.SetPausedAsync(true, _harness.Clock.UtcNow);
+            await _harness.Control.SetPausedAsync(false, _harness.Clock.UtcNow);
+        });
+
+        Assert.Equal(NotificationSendStatus.Failed,
+            Assert.Single(_harness.Store.Sends, send => send.Kind == NotificationKind.Digest).Status);
+
+        var failure = Assert.Single(await service.GetRunDeliveryFailuresAsync());
+        Assert.Equal(run.Id, failure.RunId);
+        Assert.Equal(NotificationFailureCategory.ServerError, failure.FailureCategory);
+    }
+
+    [Fact]
+    public async Task AFailedDigestCarryingNoRun_ShowsNothing()
+    {
+        Client.Result = _ => NotificationSendResult.Failure(NotificationFailureCategory.ServerError, 503);
+
+        await HoldThenDigestAsync(async () =>
+        {
+            await _harness.Control.SetPausedAsync(true, _harness.Clock.UtcNow);
+            await _harness.Control.SetPausedAsync(false, _harness.Clock.UtcNow);
+        });
+
+        Assert.Equal(NotificationSendStatus.Failed,
+            Assert.Single(_harness.Store.Sends, send => send.Kind == NotificationKind.Digest).Status);
+        Assert.Empty(await _harness
+            .CreateSettingsService()
+            .GetRunDeliveryFailuresAsync());
     }
 
     [Fact]

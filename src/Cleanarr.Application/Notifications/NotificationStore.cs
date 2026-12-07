@@ -266,6 +266,17 @@ public interface INotificationStore
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    ///     The most recently created send of <paramref name="channel" /> that delivered a run's notification: one whose
+    ///     kind is one of <paramref name="runKinds" />, or a <see cref="NotificationKind.Digest" /> that carried at least one
+    ///     event row with a run ID. A digest that carried only control or unresolved-attempt events, or none, is not one.
+    ///     Null when there is none (design 10 section 11.3).
+    /// </summary>
+    Task<NotificationSendRecord?> GetLatestRunSendAsync(
+        NotificationChannelKind channel,
+        IReadOnlyCollection<NotificationKind> runKinds,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     ///     Marks every Pending send whose last attempt is before <paramref name="cutoff" /> Failed with
     ///     <see cref="NotificationFailureCategory.Unknown" /> and no next attempt: its result was never written, so the
     ///     receiver may have it, and it is never sent again. Returns how many changed.

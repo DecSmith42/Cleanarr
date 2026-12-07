@@ -93,14 +93,15 @@ public sealed record NotificationTestResult(
     bool WillRetry = false);
 
 /// <summary>
-///     The last delivery of a run's notification through one channel, when it failed (design 10 section 11.3).
+///     The last delivery of a run's notification through one channel, when it failed (design 10 section 11.3): the run's
+///     own message, or a digest that carried the run (O12).
 ///     Informational only: nothing reads it to decide anything.
 /// </summary>
 public sealed record NotificationRunDeliveryFailure
 {
     public required NotificationChannelKind Channel { get; init; }
 
-    /// <summary>The first run the send carried, if its event rows are still kept.</summary>
+    /// <summary>The first run the send carried, if its event rows are still kept. A digest may carry several.</summary>
     public Guid? RunId { get; init; }
 
     public required NotificationFailureCategory FailureCategory { get; init; }
@@ -142,7 +143,8 @@ public interface INotificationSettingsService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    ///     For each configured channel whose latest run notification failed, that failure (design 10 section 11.3).
+    ///     For each configured channel whose latest run notification failed, that failure (design 10 section 11.3). A
+    ///     digest that carried a run counts as that run's notification; a digest that carried no run does not (O12).
     /// </summary>
     Task<IReadOnlyList<NotificationRunDeliveryFailure>> GetRunDeliveryFailuresAsync(
         CancellationToken cancellationToken = default);
@@ -173,7 +175,10 @@ internal sealed class NotificationSettingsService(
     private static readonly NotificationChannelKind[] ChannelOrder =
         [NotificationChannelKind.Telegram, NotificationChannelKind.Webhook];
 
-    /// <summary>The kinds that name a run's own message (design 10 section 5.1).</summary>
+    /// <summary>
+    ///     The kinds that name a run's own message (design 10 section 5.1). A digest that carried a run also delivers that
+    ///     run's notification, so the <c>/automation</c> line reads it too (owner decision O12).
+    /// </summary>
     private static readonly NotificationKind[] RunKinds =
     [
         NotificationKind.RunInterrupted,
@@ -403,7 +408,7 @@ internal sealed class NotificationSettingsService(
         foreach (var channel in ChannelOrder.Where(configuration.IsConfigured))
         {
             var latest = await store
-                .GetLatestSendAsync(channel, RunKinds, cancellationToken)
+                .GetLatestRunSendAsync(channel, RunKinds, cancellationToken)
                 .ConfigureAwait(false);
 
             if (latest is not { Status: NotificationSendStatus.Failed })

@@ -358,7 +358,8 @@ and from there to whatever service it forwards to. Review attempts never carry t
 before any byte left Cleanarr (the receiver could not be reached, or TLS failed). Any answer from the receiver, a 429
 or a 5xx included, and any timeout are final, because the receiver may already have acted on it. So a message can be
 missed: the delivery history on `/settings/notifications` shows each send with its result, kept for 90 days, and
-`/automation` says when the latest run's notification could not be sent.
+`/automation` says when the latest run's notification could not be sent, including a digest that carried the run
+because the hourly limit was reached.
 
 **Not a liveness monitor.** Notifications run inside Cleanarr and read its database. A stopped process, a stopped
 scheduler or an unreadable database produces silence, not a message. To be alerted when Cleanarr stops working, alert
