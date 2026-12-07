@@ -103,6 +103,8 @@ public static class CleanarrE2EHostFactory
         builder.Services.AddSingleton<Cleanarr.Application.Automation.IAutomationMasterSwitch>(
             new Cleanarr.Services.ConfiguredAutomationMasterSwitch(options.AllowAutomationExecution));
 
+        RegisterNotifications(builder.Services, options.NotificationSink, clock);
+
         builder.Services.AddCleanarrPersistence($"Data Source={tempDbPath}");
         builder.Services.AddCleanarrTelemetry(builder.Configuration, builder.Environment);
 
@@ -218,6 +220,33 @@ public static class CleanarrE2EHostFactory
 
         services.AddSingleton(layout);
         services.AddSingleton(measurements(clock));
+    }
+
+    /// <summary>
+    ///     Registers notifications before <c>AddCleanarrApplication</c>, whose fallback is a configuration with no
+    ///     channel. With a sink, the Telegram channel is configured with the sink's synthetic values and the sink replaces
+    ///     the real client, so no request is ever made. The dispatcher's process start is the scenario clock's instant,
+    ///     so runs completed on the scenario clock fall inside each channel's backlog window.
+    /// </summary>
+    private static void RegisterNotifications(
+        IServiceCollection services,
+        Fakes.RecordingNotificationSink? sink,
+        IClock clock)
+    {
+        if (sink is null)
+            return;
+
+        var configuration = new NotificationConfiguration(new TelegramNotificationChannel(
+                Fakes.RecordingNotificationSink.DistinctiveToken,
+                Fakes.RecordingNotificationSink.DistinctiveChatId),
+            null,
+            NotificationConfigurationRules.DefaultTimeout,
+            null,
+            false);
+
+        services.AddSingleton(configuration);
+        services.AddSingleton<ITelegramNotificationClient>(sink);
+        services.AddCleanarrNotificationDispatcher(configuration, clock.UtcNow);
     }
 
     /// <summary>

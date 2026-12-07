@@ -29,6 +29,9 @@ public sealed class ComposeSampleTests
         "Ranking:RunOnStartup",
         Cleanarr.Services.CleanarrAutomationConfiguration.AllowExecutionKey,
         "OTEL_EXPORTER_OTLP_ENDPOINT",
+        Cleanarr.Services.CleanarrNotificationConfiguration.TimeoutKey,
+        Cleanarr.Services.CleanarrNotificationConfiguration.LinkBaseUrlKey,
+        Cleanarr.Services.CleanarrNotificationConfiguration.AllowTitlesKey,
     ];
 
     [Fact]
@@ -41,6 +44,11 @@ public sealed class ComposeSampleTests
             .Concat(OptionKeys<TautulliOptions>("Tautulli"))
             .Concat(OptionKeys<TmdbOptions>("Tmdb"))
             .Concat(OptionKeys<SeerrOptions>("Seerr"))
+            .Concat(OptionKeys<Cleanarr.Notifications.NotificationOptions>(Cleanarr.Notifications.NotificationOptions.SectionName))
+            .Concat(OptionKeys<Cleanarr.Notifications.TelegramNotificationOptions>(
+                Cleanarr.Notifications.TelegramNotificationOptions.SectionName))
+            .Concat(OptionKeys<Cleanarr.Notifications.WebhookNotificationOptions>(
+                Cleanarr.Notifications.WebhookNotificationOptions.SectionName))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         // Storage keys are indexed and named by the owner, so the storage reader itself decides whether it reads them.
@@ -51,6 +59,8 @@ public sealed class ComposeSampleTests
         Assert.NotEmpty(keys);
         Assert.Contains(CleanarrAuthConfiguration.UsernameKey, keys);
         Assert.Contains(CleanarrAuthConfiguration.PasswordHashKey, keys);
+        Assert.Contains(Cleanarr.Services.CleanarrNotificationConfiguration.TelegramBotTokenKey, keys);
+        Assert.Contains(Cleanarr.Services.CleanarrNotificationConfiguration.WebhookAuthorizationHeaderKey, keys);
         Assert.All(keys, key => Assert.True(known.Contains(key), $"cleanarr.env.example lists {key}, which nothing reads."));
     }
 
@@ -83,6 +93,8 @@ public sealed class ComposeSampleTests
         [
             "Auth:Username", "Auth:PasswordHash", "Radarr:ApiKey", "Sonarr:ApiKey", "Plex:Token",
             "Plex:ClientIdentifier", "Tautulli:ApiKey", "Tmdb:AccessToken", "Tmdb:ApiKey", "Seerr:ApiKey",
+            "Notifications:Telegram:BotToken", "Notifications:Telegram:ChatId", "Notifications:Webhook:Url",
+            "Notifications:Webhook:AuthorizationHeader",
         ];
 
         foreach (var (key, value) in TemplateEntries())

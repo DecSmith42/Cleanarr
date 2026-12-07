@@ -1,6 +1,7 @@
 global using System.Collections.Concurrent;
 global using Cleanarr.Application.Correlation;
 global using Cleanarr.Application.DependencyInjection;
+global using Cleanarr.Application.Notifications;
 global using Cleanarr.Application.Protection;
 global using Cleanarr.Application.Ranking;
 global using Cleanarr.Application.Scoring;
@@ -19,6 +20,7 @@ global using Cleanarr.Domain.Time;
 global using Cleanarr.E2EHost;
 global using Cleanarr.E2EHost.Fakes;
 global using Cleanarr.E2EHost.Scenarios;
+global using Cleanarr.Notifications;
 global using Cleanarr.Persistence.DependencyInjection;
 global using Cleanarr.Plex;
 global using Cleanarr.Radarr;

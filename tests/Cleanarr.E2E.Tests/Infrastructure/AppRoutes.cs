@@ -54,6 +54,9 @@ public static class AppRoutes
     /// <summary>The TV automation policy tab.</summary>
     public const string AutomationTvSettings = "/settings/automation/tv";
 
+    /// <summary>The notifications tab.</summary>
+    public const string NotificationSettings = "/settings/notifications";
+
     /// <summary>The run detail route for a run ID no scenario records, so it renders the not-found message.</summary>
     public const string AutomationUnknownRun = "/automation/runs/00000000-0000-0000-0000-000000000001";
 
@@ -86,6 +89,7 @@ public static class AppRoutes
         Automation,
         AutomationMovieSettings,
         AutomationTvSettings,
+        NotificationSettings,
         LegacyAutomationMovieSettings,
         LegacyAutomationTvSettings,
         AutomationUnknownRun,
@@ -107,6 +111,7 @@ public static class AppRoutes
             Automation => "Automation",
             AutomationMovieSettings or LegacyAutomationMovieSettings => "Movie automation settings",
             AutomationTvSettings or LegacyAutomationTvSettings => "TV automation settings",
+            NotificationSettings => "Notification settings",
             AutomationUnknownRun => "Automation run",
             Unknown => "Not found",
             _ => throw new ArgumentOutOfRangeException(nameof(route), route, "Unknown route."),
@@ -127,6 +132,7 @@ public static class AppRoutes
             Automation => "Automation",
             AutomationMovieSettings or LegacyAutomationMovieSettings => "Movie automation settings",
             AutomationTvSettings or LegacyAutomationTvSettings => "TV automation settings",
+            NotificationSettings => "Notification settings",
             AutomationUnknownRun => "Automation run",
             Unknown => "Page not found",
             _ => throw new ArgumentOutOfRangeException(nameof(route), route, "Unknown route."),

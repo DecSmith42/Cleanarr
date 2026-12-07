@@ -106,6 +106,7 @@ public sealed partial class AuthenticationHostTests
         Assert.Contains("/ranking/movies", routes);
         Assert.Contains("/deletions", routes);
         Assert.Contains("/settings/automation/tv", routes);
+        Assert.Contains("/settings/notifications", routes);
         Assert.Contains("/not-found", routes);
         Assert.Contains($"/automation/runs/{Guid.Empty}", routes);
         Assert.DoesNotContain(routes, route => route.Contains('{'));
