@@ -23,7 +23,7 @@ internal static class PlaywrightProcessScope
     /// </summary>
     /// <param name="executablePath">The process's executable path, or <see langword="null" /> when it cannot be read.</param>
     /// <param name="ownedDirectory">The build output folder whose drivers belong to this checkout.</param>
-    /// <param name="ignoreCase">Compare case-insensitively, as on Windows and macOS file systems.</param>
+    /// <param name="ignoreCase">Compare case-insensitively, as on Windows file systems.</param>
     public static bool IsOwnedDriver(string? executablePath, string ownedDirectory, bool ignoreCase)
     {
         if (string.IsNullOrWhiteSpace(executablePath) || string.IsNullOrWhiteSpace(ownedDirectory))
@@ -43,8 +43,12 @@ internal static class PlaywrightProcessScope
         return path[(directory.Length - 1)..].Contains("/.playwright/", comparison);
     }
 
-    /// <summary>Whether this platform's file system is usually case-insensitive (Windows and macOS).</summary>
-    public static bool PlatformIgnoresCase => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
+    /// <summary>
+    ///     Whether to compare paths case-insensitively: on Windows only. A macOS volume may be case-sensitive, where
+    ///     <c>Cleanarr</c> and <c>cleanarr</c> can be two checkouts, and stopping another checkout's driver is the failure
+    ///     this cleanup exists to avoid, while missing a leftover of our own only leaves it running.
+    /// </summary>
+    public static bool PlatformIgnoresCase => OperatingSystem.IsWindows();
 
     private static string Normalize(string path) =>
         path
