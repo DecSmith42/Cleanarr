@@ -91,6 +91,15 @@ internal static class TvShowAncestry
     }
 
     /// <summary>
+    ///     Every series the identifiers could name, for identifiers that conflict and resolve nothing: those any of them
+    ///     names, and, as in <see cref="Resolve" />, those with no identifier of a kind named to compare.
+    /// </summary>
+    public static IEnumerable<int> PossiblyNamedBy(IReadOnlyList<SeriesScoringInput> series, StableIds ids) =>
+        series
+            .Where(s => MatchesAny(s.Identity, ids) || !HasComparableIdentifier(s.Identity, ids))
+            .Select(s => s.Identity.SonarrId);
+
+    /// <summary>
     ///     A title reduced to lower-case ASCII letters and digits. Titles only bound which series unresolved history
     ///     could belong to; they never resolve a show.
     /// </summary>
@@ -131,5 +140,8 @@ internal static class TvShowAncestry
 
         /// <summary>Whether any identifier was named, including conflicting ones (two of one kind).</summary>
         public bool HasAnyIdentifier => Tvdb.Count > 0 || Tmdb.Count > 0 || Imdb.Count > 0;
+
+        /// <summary>Whether any kind of identifier was named more than once.</summary>
+        public bool HasConflict => Tvdb.Count > 1 || Tmdb.Count > 1 || Imdb.Count > 1;
     }
 }

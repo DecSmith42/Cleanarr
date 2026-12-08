@@ -17,7 +17,8 @@ public sealed class RedirectTests
 
         foreach (var client in new[]
                  {
-                     "radarr", "radarr-mediamanagement", "sonarr", "sonarr-mediamanagement", "plex", "tautulli",
+                     "radarr", "radarr-mediamanagement", "sonarr", "sonarr-mediamanagement", "plex", "plex-sections",
+                     "plex-episodes", "plex-metadata", "tautulli",
                      "tautulli-users", "tmdb", "seerr", "seerr-users",
                  })
         foreach (var status in RedirectStatuses)
@@ -151,6 +152,12 @@ public sealed class RedirectTests
                 .GetMediaManagementSettingsAsync(),
             "plex" => provider.GetRequiredService<IPlexClient>()
                 .GetIdentityAsync(),
+            "plex-sections" => provider.GetRequiredService<IPlexClient>()
+                .GetShowSectionKeysAsync(),
+            "plex-episodes" => provider.GetRequiredService<IPlexClient>()
+                .FindEpisodesByGuidAsync("2", "plex://episode/5d9c0000000000000000aa01"),
+            "plex-metadata" => provider.GetRequiredService<IPlexClient>()
+                .GetShowGuidsAsync(777),
             "tautulli" => provider.GetRequiredService<ITautulliClient>()
                 .GetTautulliInfoAsync(),
             "tautulli-users" => provider.GetRequiredService<ITautulliClient>()
