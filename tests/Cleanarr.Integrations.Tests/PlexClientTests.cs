@@ -258,6 +258,142 @@ public sealed class PlexClientTests
     }
 
     [Fact]
+    public async Task GetMovieSectionKeysAsync_ReturnsOnlyMovieSections()
+    {
+        const string json = """
+                            {
+                              "MediaContainer": {
+                                "size": 4,
+                                "Directory": [
+                                  { "key": "1", "type": "movie" },
+                                  { "key": "2", "type": "show" },
+                                  { "key": "5", "type": "movie" },
+                                  { "key": "9", "type": "artist" }
+                                ]
+                              }
+                            }
+                            """;
+
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        var keys = await provider
+            .GetRequiredService<IPlexClient>()
+            .GetMovieSectionKeysAsync();
+
+        Assert.Equal(["1", "5"], keys);
+        IntegrationTestServices.AssertJsonGet(Assert.Single(handler.Requests),
+            "https://plex.example/proxy/plex/library/sections");
+    }
+
+    [Theory]
+    [InlineData("""{"MediaContainer":{"Directory":[{"key":"1","type":"movie"},{"key":"3"}]}}""")]
+    [InlineData("""{"MediaContainer":{"size":2,"Directory":[{"key":"1","type":"movie"}]}}""")]
+    [InlineData("""{"MediaContainer":{"Directory":[{"key":"../x","type":"movie"}]}}""")]
+    public async Task GetMovieSectionKeysAsync_RejectsInvalidResponses(string json)
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => provider
+            .GetRequiredService<IPlexClient>()
+            .GetMovieSectionKeysAsync());
+    }
+
+    [Fact]
+    public async Task FindMoviesByGuidAsync_SendsTheFilterAndReadsTheRatingKey()
+    {
+        const string json = """
+                            {
+                              "MediaContainer": {
+                                "size": 1,
+                                "Metadata": [
+                                  {
+                                    "ratingKey": "777",
+                                    "type": "movie",
+                                    "guid": "plex://movie/5d776b59ad5437001f79c6f8",
+                                    "title": "Synthetic movie"
+                                  }
+                                ]
+                              }
+                            }
+                            """;
+
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        var matches = await provider
+            .GetRequiredService<IPlexClient>()
+            .FindMoviesByGuidAsync("1", "plex://movie/5d776b59ad5437001f79c6f8");
+
+        var match = Assert.Single(matches);
+        Assert.Equal("plex://movie/5d776b59ad5437001f79c6f8", match.Guid);
+        Assert.Equal("movie", match.Type);
+        Assert.Equal(777, match.RatingKey);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal("/proxy/plex/library/sections/1/all", request.Uri.AbsolutePath);
+        var query = request.Query();
+        Assert.Equal("1", query["type"]);
+        Assert.Equal("plex://movie/5d776b59ad5437001f79c6f8", query["guid"]);
+        Assert.Equal("2", query["X-Plex-Container-Size"]);
+        Assert.Contains("guid=plex%3A%2F%2Fmovie%2F", request.Uri.Query, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"MediaContainer":{"size":1}}""")]
+    [InlineData("""{"MediaContainer":{"size":2,"Metadata":[{"type":"movie","guid":"plex://movie/a1","ratingKey":"7"}]}}""")]
+    [InlineData("""{"MediaContainer":{}}""")]
+    [InlineData("""null""")]
+    public async Task FindMoviesByGuidAsync_RejectsAResultWithoutItsItems(string json)
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => provider
+            .GetRequiredService<IPlexClient>()
+            .FindMoviesByGuidAsync("1", "plex://movie/a1"));
+    }
+
+    [Theory]
+    [InlineData("""{"MediaContainer":{"size":0}}""", null)]
+    [InlineData("""{"MediaContainer":{"Metadata":[{"type":"movie","guid":"plex://movie/a1","ratingKey":"x7"}]}}""", "none")]
+    [InlineData("""{"MediaContainer":{"Metadata":[{"type":"movie","guid":"plex://movie/a1","ratingKey":42}]}}""", "42")]
+    public async Task FindMoviesByGuidAsync_ParsesRatingKeysStrictly(string json, string? expectedKey)
+    {
+        var handler = SnapshotHttpMessageHandler.Returning(json);
+        await using var provider = CreateProvider(handler);
+
+        var matches = await provider
+            .GetRequiredService<IPlexClient>()
+            .FindMoviesByGuidAsync("1", "plex://movie/a1");
+
+        if (expectedKey is null)
+            Assert.Empty(matches);
+        else
+            Assert.Equal(expectedKey == "none" ? null : int.Parse(expectedKey, System.Globalization.CultureInfo.InvariantCulture),
+                Assert.Single(matches).RatingKey);
+    }
+
+    [Theory]
+    [InlineData("1", "plex://episode/5d9c")]
+    [InlineData("1", "plex://movie/5d9c&type=4")]
+    [InlineData("1", "tmdb://603")]
+    [InlineData("1/../3", "plex://movie/5d9c")]
+    [InlineData("", "plex://movie/5d9c")]
+    public async Task FindMoviesByGuidAsync_RefusesMalformedInputBeforeSending(string section, string guid)
+    {
+        var handler = SnapshotHttpMessageHandler.Returning("{}");
+        await using var provider = CreateProvider(handler);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => provider
+            .GetRequiredService<IPlexClient>()
+            .FindMoviesByGuidAsync(section, guid));
+
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
     public async Task GetShowGuidsAsync_ReturnsTheShowGuidAndItsExternalGuids()
     {
         const string json = """

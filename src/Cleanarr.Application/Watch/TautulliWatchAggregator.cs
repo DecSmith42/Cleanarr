@@ -1,3 +1,5 @@
+using Cleanarr.Plex;
+
 namespace Cleanarr.Application.Watch;
 
 /// <summary>
@@ -47,8 +49,19 @@ public sealed record MovieWatchAggregation
     public IReadOnlySet<int> UnattributedPlayTmdbIds { get; init; } = new HashSet<int>();
 }
 
-/// <summary>Default <see cref="ITautulliWatchAggregator" /> backed by Tautulli history and the identity correlator.</summary>
-public sealed partial class TautulliWatchAggregator(ITautulliClient client, IMovieIdentityCorrelator correlator)
+/// <summary>
+///     Default <see cref="ITautulliWatchAggregator" /> backed by Tautulli history and the identity correlator. A rating
+///     key the correlator leaves unresolved, whose rows carry a <c>plex://movie/</c> GUID, is looked up in Plex by that
+///     GUID (see <see cref="MoviePlexLookup" />): Plex can give movies new rating keys while Tautulli history keeps the
+///     old ones, whose metadata then fails. Without a Plex client that step is skipped.
+/// </summary>
+public sealed partial class TautulliWatchAggregator(
+    ITautulliClient client,
+    IMovieIdentityCorrelator correlator,
+    IMovieIdentityMappingCache? mappingCache = null,
+    IClock? clock = null,
+    IPlexClient? plex = null,
+    ILogger<TautulliWatchAggregator>? logger = null)
     : ITautulliWatchAggregator
 {
     public async Task<MovieWatchAggregation> AggregateAsync(
@@ -81,9 +94,14 @@ public sealed partial class TautulliWatchAggregator(ITautulliClient client, IMov
 
         var correlations = references.Count == 0
             ? new Dictionary<SourceMovieReference, MovieIdentityCorrelation>()
-            : await correlator
+            : (await correlator
                 .ResolveManyAsync(references, cancellationToken)
-                .ConfigureAwait(false);
+                .ConfigureAwait(false)).ToDictionary();
+
+        Dictionary<int, ConflictingIds> conflicts = [];
+
+        await ResolveThroughPlexAsync(movieRecords, correlations, conflicts, asOfUtc, cancellationToken)
+            .ConfigureAwait(false);
 
         var accumulators = new Dictionary<int, WatchAccumulator>();
         var unresolved = new List<UnresolvedMovieWatchHistory>();
@@ -95,7 +113,24 @@ public sealed partial class TautulliWatchAggregator(ITautulliClient client, IMov
                 correlation.Confidence == CorrelationConfidence.Unresolved ||
                 correlation.Identity is null)
             {
-                unresolved.Add(DescribeUnresolved(record));
+                var described = DescribeUnresolved(record);
+                unresolved.Add(described);
+
+                // Every movie the conflicting Plex IDs name may own these plays, whatever its title.
+                if (record.RatingKey is { } key && conflicts.TryGetValue(key, out var ids))
+                {
+                    unresolved.AddRange(ids.TmdbIds.Select(id => described with
+                    {
+                        TmdbId = id,
+                        ImdbId = null,
+                    }));
+
+                    unresolved.AddRange(ids.ImdbIds.Select(id => described with
+                    {
+                        TmdbId = null,
+                        ImdbId = id,
+                    }));
+                }
 
                 continue;
             }
@@ -122,6 +157,211 @@ public sealed partial class TautulliWatchAggregator(ITautulliClient client, IMov
                 .ToHashSet(),
         };
     }
+
+    /// <summary>
+    ///     Looks up in Plex, by the <c>plex://movie/</c> GUID every one of its rows carries, each rating key the
+    ///     correlator left unresolved,
+    ///     and adds each movie Plex identifies strictly to <paramref name="correlations" />. A movie is trusted only when
+    ///     exactly one item in all movie sections matches and Plex gives it exactly one TMDb ID and at most one IMDb ID.
+    ///     A resolution is cached under the history's rating key, so later runs resolve it from the cache while it is
+    ///     fresh. Any failure leaves the key unresolved; only the run's cancellation is rethrown. Logs one information
+    ///     line of outcome counts, with no key, title or GUID.
+    /// </summary>
+    private async Task ResolveThroughPlexAsync(
+        IReadOnlyList<TautulliHistoryRecord> movieRecords,
+        Dictionary<SourceMovieReference, MovieIdentityCorrelation> correlations,
+        Dictionary<int, ConflictingIds> conflicts,
+        DateTimeOffset asOfUtc,
+        CancellationToken cancellationToken)
+    {
+        if (plex is null)
+            return;
+
+        // Each unresolved key whose rows all carry the same movie GUID. A row with another GUID (a legacy agent's TMDb
+        // or IMDb ID, say) or none may name another movie, so its key is left for the title step, which only bounds.
+        var pending = movieRecords
+            .Where(r => r.RatingKey is > 0 && !IsResolved(correlations, Reference(r.RatingKey!.Value)))
+            .GroupBy(r => r.RatingKey!.Value)
+            .Select(g => (Key: g.Key, Guids: g
+                .Select(r => MoviePlexLookup.MovieGuid(r.Guid))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray()))
+            .Where(p => p.Guids is [not null])
+            .Select(p => (p.Key, Guid: p.Guids[0]!))
+            .ToArray();
+
+        if (pending.Length == 0)
+            return;
+
+        int resolved = 0, notFound = 0, unexpected = 0, noTmdbId = 0, ambiguous = 0, failed = 0;
+
+        IReadOnlyDictionary<string, MoviePlexLookupResult> results;
+
+        try
+        {
+            results = await new MoviePlexLookup(plex)
+                .LookupAsync(pending
+                        .Select(p => p.Guid)
+                        .Distinct(StringComparer.Ordinal)
+                        .ToArray(),
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // The lookup handles expected failures itself; anything else must not sink the whole aggregation.
+            results = new Dictionary<string, MoviePlexLookupResult>();
+        }
+
+        var verifiedUtc = clock?.UtcNow ?? asOfUtc;
+
+        foreach (var (key, guid) in pending)
+        {
+            var result = results.GetValueOrDefault(guid) ?? MoviePlexLookupResult.Of(MoviePlexLookupOutcome.Failed);
+
+            switch (result.Outcome)
+            {
+                case MoviePlexLookupOutcome.NotFound:
+                    notFound++;
+
+                    continue;
+                case MoviePlexLookupOutcome.Unexpected:
+                    unexpected++;
+
+                    continue;
+                case MoviePlexLookupOutcome.Ambiguous:
+                    ambiguous++;
+
+                    continue;
+                case MoviePlexLookupOutcome.Failed:
+                    failed++;
+
+                    continue;
+            }
+
+            var (tmdbIds, imdbIds) = ParsePlexGuids(result.Guids);
+
+            if (tmdbIds.Count > 1 || imdbIds.Count > 1)
+            {
+                // Conflicting identifiers name more than one movie: none of them is trusted, and each of them keeps
+                // unknown watch activity rather than zero plays.
+                conflicts[key] = new(tmdbIds, imdbIds);
+                ambiguous++;
+
+                continue;
+            }
+
+            if (tmdbIds.Count == 0)
+            {
+                noTmdbId++;
+
+                continue;
+            }
+
+            var reference = Reference(key);
+
+            var identity = new MovieIdentity
+            {
+                TmdbId = tmdbIds[0],
+                ImdbId = imdbIds.Count == 1
+                    ? imdbIds[0]
+                    : null,
+                PlexRatingKey = reference.SourceId,
+            };
+
+            correlations[reference] =
+                MovieIdentityCorrelation.Resolved(reference, identity, CorrelationConfidence.Confirmed, verifiedUtc);
+
+            resolved++;
+
+            if (mappingCache is null)
+                continue;
+
+            try
+            {
+                await mappingCache
+                    .SaveAsync(new()
+                        {
+                            Source = reference,
+                            Identity = identity,
+                            Confidence = CorrelationConfidence.Confirmed,
+                            LastVerifiedUtc = verifiedUtc,
+                        },
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // The resolution stands for this run; the next run looks the movie up again.
+            }
+        }
+
+        logger?.LogInformation(
+            "Plex movie lookup for stale movie history: {Resolved} resolved, {NotFound} not found, {Unexpected} " +
+            "unexpected results, {NoTmdbId} without a TMDb ID, {Ambiguous} ambiguous, {Failed} failed.",
+            resolved,
+            notFound,
+            unexpected,
+            noTmdbId,
+            ambiguous,
+            failed);
+    }
+
+    /// <summary>The TMDb and IMDb IDs Plex gave a movie whose IDs conflict.</summary>
+    private sealed record ConflictingIds(IReadOnlyList<int> TmdbIds, IReadOnlyList<string> ImdbIds);
+
+    private static bool IsResolved(
+        IReadOnlyDictionary<SourceMovieReference, MovieIdentityCorrelation> correlations,
+        SourceMovieReference reference) =>
+        correlations.TryGetValue(reference, out var correlation) &&
+        correlation.Confidence != CorrelationConfidence.Unresolved &&
+        correlation.Identity is not null;
+
+    /// <summary>The distinct TMDb and IMDb IDs among the GUIDs Plex holds for a movie.</summary>
+    private static (IReadOnlyList<int> TmdbIds, IReadOnlyList<string> ImdbIds) ParsePlexGuids(
+        IEnumerable<string> guids)
+    {
+        HashSet<int> tmdbIds = [];
+        HashSet<string> imdbIds = new(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var guid in guids)
+        {
+            var tmdb = PlexTmdbGuidPattern()
+                .Match(guid);
+
+            if (tmdb.Success &&
+                int.TryParse(tmdb.Groups["id"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var tmdbId) &&
+                tmdbId > 0)
+            {
+                tmdbIds.Add(tmdbId);
+
+                continue;
+            }
+
+            var imdb = PlexImdbGuidPattern()
+                .Match(guid);
+
+            if (imdb.Success)
+                // MovieIdentity accepts only a lower-case "tt"; the pattern ignores case.
+                imdbIds.Add(imdb.Groups["id"].Value.ToLowerInvariant());
+        }
+
+        return ([.. tmdbIds], [.. imdbIds]);
+    }
+
+    [GeneratedRegex("^tmdb://(?<id>[0-9]{1,10})$", RegexOptions.IgnoreCase)]
+    private static partial Regex PlexTmdbGuidPattern();
+
+    [GeneratedRegex("^imdb://(?<id>tt[0-9]{1,12})$", RegexOptions.IgnoreCase)]
+    private static partial Regex PlexImdbGuidPattern();
 
     private static bool IsMovie(TautulliHistoryRecord record) =>
         string.Equals(record.MediaType, "movie", StringComparison.OrdinalIgnoreCase);
