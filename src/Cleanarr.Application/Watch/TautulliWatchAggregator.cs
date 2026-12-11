@@ -140,7 +140,8 @@ public sealed partial class TautulliWatchAggregator(
     }
 
     /// <summary>
-    ///     Looks up in Plex, by its rows' one <c>plex://movie/</c> GUID, every rating key the correlator left unresolved,
+    ///     Looks up in Plex, by the <c>plex://movie/</c> GUID every one of its rows carries, each rating key the
+    ///     correlator left unresolved,
     ///     and adds each movie Plex identifies strictly to <paramref name="correlations" />. A movie is trusted only when
     ///     exactly one item in all movie sections matches and Plex gives it exactly one TMDb ID and at most one IMDb ID.
     ///     A resolution is cached under the history's rating key, so later runs resolve it from the cache while it is
@@ -156,17 +157,17 @@ public sealed partial class TautulliWatchAggregator(
         if (plex is null)
             return;
 
-        // Each unresolved key with exactly one usable movie GUID across its rows; a key whose rows disagree is left.
+        // Each unresolved key whose rows all carry the same movie GUID. A row with another GUID (a legacy agent's TMDb
+        // or IMDb ID, say) or none may name another movie, so its key is left for the title step, which only bounds.
         var pending = movieRecords
             .Where(r => r.RatingKey is > 0 && !IsResolved(correlations, Reference(r.RatingKey!.Value)))
             .GroupBy(r => r.RatingKey!.Value)
             .Select(g => (Key: g.Key, Guids: g
                 .Select(r => MoviePlexLookup.MovieGuid(r.Guid))
-                .OfType<string>()
                 .Distinct(StringComparer.Ordinal)
                 .ToArray()))
-            .Where(p => p.Guids.Length == 1)
-            .Select(p => (p.Key, Guid: p.Guids[0]))
+            .Where(p => p.Guids is [not null])
+            .Select(p => (p.Key, Guid: p.Guids[0]!))
             .ToArray();
 
         if (pending.Length == 0)
@@ -324,7 +325,8 @@ public sealed partial class TautulliWatchAggregator(
                 .Match(guid);
 
             if (imdb.Success)
-                imdbIds.Add(imdb.Groups["id"].Value);
+                // MovieIdentity accepts only a lower-case "tt"; the pattern ignores case.
+                imdbIds.Add(imdb.Groups["id"].Value.ToLowerInvariant());
         }
 
         return ([.. tmdbIds], [.. imdbIds]);

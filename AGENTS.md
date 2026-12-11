@@ -1110,7 +1110,8 @@ exception, trace, record or page; the settings tab shows only "Configured" or "N
   null Tautulli source timestamp) for every movie it could belong to, never zero plays.
 - Plex can give movies new rating keys (a library move or rescan) while Tautulli history keeps the old ones, whose
   metadata then fails. Before reporting a rating key as unresolved, `TautulliWatchAggregator` looks it up in Plex
-  (`MoviePlexLookup`) when its rows carry exactly one `plex://movie/` GUID: the movie sections, then each section
+  (`MoviePlexLookup`) when every one of its rows carries the same `plex://movie/` GUID (a row with a legacy agent's ID or
+  no GUID may name another movie, so the key is not looked up): the movie sections, then each section
   filtered by GUID (`type=1`), then the item's metadata with `includeGuids=1`. Only exactly one item across all movie
   sections, with the requested GUID, type `movie` and a rating key whose metadata is type `movie`, is trusted; the
   same movie in two libraries is ambiguous. The item must have exactly one TMDb ID and at most one IMDb ID; conflicting

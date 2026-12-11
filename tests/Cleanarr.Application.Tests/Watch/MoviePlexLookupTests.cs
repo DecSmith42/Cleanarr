@@ -227,6 +227,37 @@ public sealed class MoviePlexLookupTests
     }
 
     [Theory]
+    [InlineData("tmdb://604")]
+    [InlineData("com.plexapp.agents.imdb://tt0000001?lang=en")]
+    [InlineData(null)]
+    public async Task KeyWhoseRowsDoNotAllCarryTheMovieGuidIsNotLookedUp(string? otherGuid)
+    {
+        var client = StaleHistory();
+        client.MovieHistory = [Play(AsOfUtc.AddDays(-1)), Play(AsOfUtc.AddDays(-2), otherGuid)];
+
+        var plex = PlexWithMovie("tmdb://603");
+
+        var result = await Aggregator(client, new(), plex)
+            .AggregateAsync(Policy(), AsOfUtc);
+
+        Assert.Empty(result.Aggregates);
+        Assert.NotEmpty(result.UnresolvedHistory);
+        Assert.Equal(0, plex.Calls);
+    }
+
+    [Fact]
+    public async Task UpperCaseImdbIdIsNormalized()
+    {
+        var cache = new FakeMovieIdentityMappingCache();
+
+        var result = await Aggregator(StaleHistory(), cache, PlexWithMovie("tmdb://603", "IMDB://TT0133093"))
+            .AggregateAsync(Policy(), AsOfUtc);
+
+        Assert.Equal([603], result.Aggregates.Keys);
+        Assert.Equal("tt0133093", Assert.Single(cache.SavedMappings).Identity.ImdbId);
+    }
+
+    [Theory]
     [InlineData("plex://movie/5d776b59ad5437001f79c6f8?lang=en", "plex://movie/5d776b59ad5437001f79c6f8")]
     [InlineData("plex://movie/", null)]
     [InlineData("plex://movie/abc/def", null)]
@@ -290,7 +321,7 @@ public sealed class MoviePlexLookupTests
             FreeSpaceBufferBytes = 0,
         };
 
-    private static TautulliHistoryRecord Play(DateTimeOffset watchedUtc, string guid = MovieGuid) =>
+    private static TautulliHistoryRecord Play(DateTimeOffset watchedUtc, string? guid = MovieGuid) =>
         new()
         {
             Date = watchedUtc.ToUnixTimeSeconds(),
