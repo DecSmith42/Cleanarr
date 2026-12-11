@@ -892,15 +892,17 @@ exception, trace, record or page; the settings tab shows only "Configured" or "N
 - Preserve source service and stable external identifiers when correlating media.
 - Radarr and Sonarr use authenticated `api/v3/system/status` probes. Plex `identity` is public and confirms reachability,
   not credential validity.
-- The Plex library reads (`GetShowSectionKeysAsync`, `FindEpisodesByGuidAsync`, `GetShowGuidsAsync`) serve only the
-  TV watch fallback. `FindEpisodesByGuidAsync` refuses a section key that is not digits or a GUID not of the form
-  `plex://episode/<letters and digits>` before sending, and asks for at most two items. Rating keys must be positive
+- The Plex library reads (`GetShowSectionKeysAsync`, `FindEpisodesByGuidAsync`, `GetMovieSectionKeysAsync`,
+  `FindMoviesByGuidAsync`, `GetShowGuidsAsync`) serve only the TV and movie watch fallbacks; `GetShowGuidsAsync`
+  reads any library item, a movie included. `FindEpisodesByGuidAsync` and `FindMoviesByGuidAsync` refuse a section
+  key that is not digits or a GUID not of the form `plex://episode/<letters and digits>` (`plex://movie/...` for
+  movies) before sending, and ask for at most two items. Rating keys must be positive
   integers (a JSON number or a string of digits). A response missing its container, a section without a type, or a
   missing item list without an explicit `size` of 0, or a list whose length differs from `size`, fails rather than
   reading as no match. Failures, transport ones
   included, carry fixed text and the HTTP status, never the address or an inner exception. The
   Plex client's default `HttpClient` logging is off, because the queries carry watch-history GUIDs. The E2E Plex fake
-  has no TV sections.
+  has no TV or movie sections.
 - Keep status response models strict enough to reject missing required fields rather than accepting default JSON values.
 - Season source data (design 06 PR 1): season ranking reads `SonarrSeries.SeriesType`, `SonarrEpisodeFile.SeasonNumber`,
   the Tautulli history fields `ParentMediaIndex` and `MediaIndex`, and `ITautulliClient.GetChildrenMetadataAsync`
@@ -1106,6 +1108,18 @@ exception, trace, record or page; the settings tab shows only "Configured" or "N
 - Uncorrelated Tautulli movie history (no rating key, or an unresolved/ambiguous rating key) is reported by
   `TautulliWatchAggregator` as `UnresolvedHistory`. `RankingInputGatherer` leaves watch data unavailable (null, with a
   null Tautulli source timestamp) for every movie it could belong to, never zero plays.
+- Plex can give movies new rating keys (a library move or rescan) while Tautulli history keeps the old ones, whose
+  metadata then fails. Before reporting a rating key as unresolved, `TautulliWatchAggregator` looks it up in Plex
+  (`MoviePlexLookup`) when its rows carry exactly one `plex://movie/` GUID: the movie sections, then each section
+  filtered by GUID (`type=1`), then the item's metadata with `includeGuids=1`. Only exactly one item across all movie
+  sections, with the requested GUID, type `movie` and a rating key whose metadata is type `movie`, is trusted; the
+  same movie in two libraries is ambiguous. The item must have exactly one TMDb ID and at most one IMDb ID; conflicting
+  IDs or no TMDb ID leave the key unresolved. A resolution is cached (`Confirmed`, stamped with `IClock`) under the
+  old Tautulli key, so the correlator resolves it from the cache while it is fresh. At most three lookups run at once,
+  each limited to 20 seconds; after three failures in a row the rest of the run is not tried. Any failure leaves the
+  key unresolved; only the run's cancellation is rethrown. Without a registered `IPlexClient` the step is skipped.
+  One information line per run (`Cleanarr.Application.Watch.TautulliWatchAggregator`) gives outcome counts, with no
+  key, title or GUID.
 - TV continuing protection defaults on, and reaches every season unless active-series season candidates are on. TV
   release grace uses latest aired episode; added grace and added-age scoring
   use the later of series-added and latest file-added time. Unknown required dates/status remain blockers.

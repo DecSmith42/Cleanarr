@@ -393,6 +393,15 @@ internal sealed class TvPlexClient : IPlexClient
         return Episodes.GetValueOrDefault(episodeGuid) ?? [];
     }
 
+    public Task<IReadOnlyList<string>> GetMovieSectionKeysAsync(CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<PlexMovieMatch>> FindMoviesByGuidAsync(
+        string sectionKey,
+        string movieGuid,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
     public Task<PlexShowGuids> GetShowGuidsAsync(int ratingKey, CancellationToken cancellationToken = default)
     {
         Interlocked.Increment(ref calls);

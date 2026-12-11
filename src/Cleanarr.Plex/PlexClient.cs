@@ -72,13 +72,20 @@ public sealed class PlexClient : IPlexClient
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<string>> GetShowSectionKeysAsync(CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<string>> GetShowSectionKeysAsync(CancellationToken cancellationToken = default) =>
+        GetSectionKeysAsync("show", cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<string>> GetMovieSectionKeysAsync(CancellationToken cancellationToken = default) =>
+        GetSectionKeysAsync("movie", cancellationToken);
+
+    private async Task<IReadOnlyList<string>> GetSectionKeysAsync(string type, CancellationToken cancellationToken)
     {
         var envelope = await GetAsync<PlexSectionsEnvelope>("library/sections", "sections", cancellationToken)
             .ConfigureAwait(false);
 
         // A missing list is accepted only for an explicitly empty server. Every entry must name its type: an entry
-        // without one could be a TV library, and leaving it out would let a match elsewhere look unique.
+        // without one could be a library of the type asked for, and leaving it out would let a match elsewhere look unique.
         var container = envelope?.MediaContainer ??
                         throw new InvalidOperationException("The Plex sections response had no container.");
 
@@ -87,7 +94,7 @@ public sealed class PlexClient : IPlexClient
                               ? []
                               : throw new InvalidOperationException("The Plex sections response had no section list."));
 
-        // A list shorter than the reported size omits a library, where a duplicate of the episode could be.
+        // A list shorter than the reported size omits a library, where a duplicate of the item could be.
         if (container.Size is { } sectionCount && sectionCount != directories.Count)
             throw new InvalidOperationException("The Plex sections response did not list every section.");
 
@@ -98,7 +105,7 @@ public sealed class PlexClient : IPlexClient
             if (directory is null || string.IsNullOrWhiteSpace(directory.Type))
                 throw new InvalidOperationException("The Plex sections response contained a section without a type.");
 
-            if (!string.Equals(directory.Type, "show", StringComparison.Ordinal))
+            if (!string.Equals(directory.Type, type, StringComparison.Ordinal))
                 continue;
 
             if (!IsDigits(directory.Key))
@@ -121,36 +128,74 @@ public sealed class PlexClient : IPlexClient
         if (!IsDigits(sectionKey))
             throw new ArgumentException("The Plex section key must contain only digits.", nameof(sectionKey));
 
-        if (!IsEpisodeGuid(episodeGuid))
+        if (!IsGuid(episodeGuid, "episode"))
             throw new ArgumentException("The Plex episode GUID is not of the form plex://episode/<id>.",
                 nameof(episodeGuid));
 
-        // Two items are enough to tell one match from an ignored or loose filter, without reading a whole library.
-        var envelope = await GetAsync<PlexMetadataEnvelope>(
-                $"library/sections/{sectionKey}/all?type=4&guid={Uri.EscapeDataString(episodeGuid)}" +
-                "&X-Plex-Container-Start=0&X-Plex-Container-Size=2",
-                "episode search",
-                cancellationToken)
+        var items = await SearchByGuidAsync(sectionKey, 4, episodeGuid, "episode search", cancellationToken)
             .ConfigureAwait(false);
-
-        // A missing list is accepted only for an explicitly empty result: anything else is unverified, not "no match".
-        var container = envelope?.MediaContainer ??
-                        throw new InvalidOperationException("The Plex episode search response had no container.");
-
-        var items = container.Metadata ??
-                    (container.Size == 0
-                        ? []
-                        : throw new InvalidOperationException("The Plex episode search response had no item list."));
-
-        // A list that disagrees with the reported size may have dropped a second match.
-        if (container.Size is { } itemCount && itemCount != items.Count)
-            throw new InvalidOperationException("The Plex episode search response did not list every item.");
 
         return items
             .Select(item => item is null
                 ? new PlexEpisodeMatch(null, null, null)
                 : new(item.Guid, item.Type, ParseKey(item.GrandparentRatingKey)))
             .ToArray();
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<PlexMovieMatch>> FindMoviesByGuidAsync(
+        string sectionKey,
+        string movieGuid,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsDigits(sectionKey))
+            throw new ArgumentException("The Plex section key must contain only digits.", nameof(sectionKey));
+
+        if (!IsGuid(movieGuid, "movie"))
+            throw new ArgumentException("The Plex movie GUID is not of the form plex://movie/<id>.", nameof(movieGuid));
+
+        var items = await SearchByGuidAsync(sectionKey, 1, movieGuid, "movie search", cancellationToken)
+            .ConfigureAwait(false);
+
+        return items
+            .Select(item => item is null
+                ? new PlexMovieMatch(null, null, null)
+                : new(item.Guid, item.Type, ParseKey(item.RatingKey)))
+            .ToArray();
+    }
+
+    /// <summary>
+    ///     At most two items of one type in one section for a <c>guid</c> filter. Two items are enough to tell one
+    ///     match from an ignored or loose filter, without reading a whole library.
+    /// </summary>
+    private async Task<IReadOnlyList<PlexMetadataItem?>> SearchByGuidAsync(
+        string sectionKey,
+        int type,
+        string guid,
+        string name,
+        CancellationToken cancellationToken)
+    {
+        var envelope = await GetAsync<PlexMetadataEnvelope>(
+                $"library/sections/{sectionKey}/all?type={type.ToString(CultureInfo.InvariantCulture)}" +
+                $"&guid={Uri.EscapeDataString(guid)}&X-Plex-Container-Start=0&X-Plex-Container-Size=2",
+                name,
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        // A missing list is accepted only for an explicitly empty result: anything else is unverified, not "no match".
+        var container = envelope?.MediaContainer ??
+                        throw new InvalidOperationException($"The Plex {name} response had no container.");
+
+        var items = container.Metadata ??
+                    (container.Size == 0
+                        ? []
+                        : throw new InvalidOperationException($"The Plex {name} response had no item list."));
+
+        // A list that disagrees with the reported size may have dropped a second match.
+        if (container.Size is { } itemCount && itemCount != items.Count)
+            throw new InvalidOperationException($"The Plex {name} response did not list every item.");
+
+        return items;
     }
 
     /// <inheritdoc />
@@ -224,10 +269,10 @@ public sealed class PlexClient : IPlexClient
     private static bool IsDigits(string? value) =>
         !string.IsNullOrEmpty(value) && value.Length <= 10 && value.All(char.IsAsciiDigit);
 
-    private static bool IsEpisodeGuid(string? value) =>
+    private static bool IsGuid(string? value, string kind) =>
         value is not null &&
         Regex.IsMatch(value,
-            "^plex://episode/[A-Za-z0-9]{1,64}$",
+            $"^plex://{kind}/[A-Za-z0-9]{{1,64}}$",
             RegexOptions.CultureInvariant,
             TimeSpan.FromSeconds(1));
 
