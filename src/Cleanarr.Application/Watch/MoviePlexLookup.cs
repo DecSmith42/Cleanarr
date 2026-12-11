@@ -20,7 +20,8 @@ internal enum MoviePlexLookupOutcome
 
     /// <summary>
     ///     Plex returned something other than the movie asked for: another GUID or type, no rating key, or metadata for
-    ///     another key or type. The <c>guid</c> filter may not be applied; nothing is trusted.
+    ///     another key or type, or without the requested GUID. The <c>guid</c> filter may not be applied, or Plex
+    ///     re-matched the item; nothing is trusted.
     /// </summary>
     Unexpected,
 
@@ -158,7 +159,11 @@ internal sealed class MoviePlexLookup(IPlexClient plex)
                 .GetShowGuidsAsync(ratingKey, timeout.Token)
                 .ConfigureAwait(false);
 
-            return movie.RatingKey == ratingKey && string.Equals(movie.Type, "movie", StringComparison.Ordinal)
+            // The metadata must still carry the GUID searched for: Plex may have re-matched the item in between, and its
+            // external IDs would then name another movie.
+            return movie.RatingKey == ratingKey &&
+                   string.Equals(movie.Type, "movie", StringComparison.Ordinal) &&
+                   movie.Guids.Contains(guid, StringComparer.Ordinal)
                 ? new(MoviePlexLookupOutcome.Found, movie.Guids)
                 : MoviePlexLookupResult.Of(MoviePlexLookupOutcome.Unexpected);
         }

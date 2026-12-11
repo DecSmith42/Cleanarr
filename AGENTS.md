@@ -1114,8 +1114,9 @@ exception, trace, record or page; the settings tab shows only "Configured" or "N
   no GUID may name another movie, so the key is not looked up): the movie sections, then each section
   filtered by GUID (`type=1`), then the item's metadata with `includeGuids=1`. Only exactly one item across all movie
   sections, with the requested GUID, type `movie` and a rating key whose metadata is type `movie`, is trusted; the
-  same movie in two libraries is ambiguous. The item must have exactly one TMDb ID and at most one IMDb ID; conflicting
-  IDs or no TMDb ID leave the key unresolved. A resolution is cached (`Confirmed`, stamped with `IClock`) under the
+  same movie in two libraries is ambiguous. The metadata must still list the requested GUID (Plex may have re-matched
+  the item). The item must have exactly one TMDb ID and at most one IMDb ID; conflicting IDs or no TMDb ID leave the key
+  unresolved, and with conflicting IDs every movie they name, by TMDb or IMDb ID, also keeps unknown watch activity. A resolution is cached (`Confirmed`, stamped with `IClock`) under the
   old Tautulli key, so the correlator resolves it from the cache while it is fresh. At most three lookups run at once,
   each limited to 20 seconds; after three failures in a row the rest of the run is not tried. Any failure leaves the
   key unresolved; only the run's cancellation is rethrown. Without a registered `IPlexClient` the step is skipped.

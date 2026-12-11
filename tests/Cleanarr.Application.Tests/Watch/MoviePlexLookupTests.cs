@@ -107,7 +107,7 @@ public sealed class MoviePlexLookupTests
         var result = await Aggregator(StaleHistory(), cache, PlexWithMovie(guids))
             .AggregateAsync(Policy(), AsOfUtc);
 
-        AssertUnresolved(result);
+        AssertUnresolvedWithConflicts(result);
         Assert.Empty(cache.SavedMappings);
     }
 
@@ -127,6 +127,34 @@ public sealed class MoviePlexLookupTests
             .AggregateAsync(Policy(), AsOfUtc));
 
         Assert.Equal(0, plex.MetadataCalls);
+    }
+
+    [Fact]
+    public async Task ConflictingIdsKeepEveryNamedMovieUnknown()
+    {
+        var result = await Aggregator(StaleHistory(), new(), PlexWithMovie("tmdb://603", "tmdb://604",
+                "imdb://tt0000001", "imdb://tt0000002"))
+            .AggregateAsync(Policy(), AsOfUtc);
+
+        Assert.Empty(result.Aggregates);
+
+        // A movie of another title still could own the plays when a conflicting Plex ID names it.
+        var otherTitle = new[] { "Another Title" };
+        Assert.Contains(result.UnresolvedHistory, h => h.CouldBelongTo(new() { TmdbId = 604 }, otherTitle, 2005));
+        Assert.Contains(result.UnresolvedHistory,
+            h => h.CouldBelongTo(new() { TmdbId = 9, ImdbId = "tt0000002" }, otherTitle, 2005));
+        Assert.DoesNotContain(result.UnresolvedHistory,
+            h => h.CouldBelongTo(new() { TmdbId = 9, ImdbId = "tt0000009" }, otherTitle, 2005));
+    }
+
+    [Fact]
+    public async Task MetadataWithoutTheRequestedGuidIsNotTrusted()
+    {
+        var plex = PlexWithMovie();
+        plex.Metadata[CurrentKey] = new(CurrentKey, "movie", ["plex://movie/5d776b59ad5437001f79c000", "tmdb://604"]);
+
+        AssertUnresolved(await Aggregator(StaleHistory(), new(), plex)
+            .AggregateAsync(Policy(), AsOfUtc));
     }
 
     [Fact]
@@ -271,6 +299,12 @@ public sealed class MoviePlexLookupTests
     {
         Assert.Empty(result.Aggregates);
         Assert.Equal("The Matrix", Assert.Single(result.UnresolvedHistory).Title);
+    }
+
+    private static void AssertUnresolvedWithConflicts(MovieWatchAggregation result)
+    {
+        Assert.Empty(result.Aggregates);
+        Assert.All(result.UnresolvedHistory, h => Assert.Equal("The Matrix", h.Title));
     }
 
     private static MoviePlexClient PlexWithMovie(params string[] externalGuids)

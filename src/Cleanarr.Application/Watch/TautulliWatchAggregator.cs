@@ -98,7 +98,9 @@ public sealed partial class TautulliWatchAggregator(
                 .ResolveManyAsync(references, cancellationToken)
                 .ConfigureAwait(false)).ToDictionary();
 
-        await ResolveThroughPlexAsync(movieRecords, correlations, asOfUtc, cancellationToken)
+        Dictionary<int, ConflictingIds> conflicts = [];
+
+        await ResolveThroughPlexAsync(movieRecords, correlations, conflicts, asOfUtc, cancellationToken)
             .ConfigureAwait(false);
 
         var accumulators = new Dictionary<int, WatchAccumulator>();
@@ -111,7 +113,24 @@ public sealed partial class TautulliWatchAggregator(
                 correlation.Confidence == CorrelationConfidence.Unresolved ||
                 correlation.Identity is null)
             {
-                unresolved.Add(DescribeUnresolved(record));
+                var described = DescribeUnresolved(record);
+                unresolved.Add(described);
+
+                // Every movie the conflicting Plex IDs name may own these plays, whatever its title.
+                if (record.RatingKey is { } key && conflicts.TryGetValue(key, out var ids))
+                {
+                    unresolved.AddRange(ids.TmdbIds.Select(id => described with
+                    {
+                        TmdbId = id,
+                        ImdbId = null,
+                    }));
+
+                    unresolved.AddRange(ids.ImdbIds.Select(id => described with
+                    {
+                        TmdbId = null,
+                        ImdbId = id,
+                    }));
+                }
 
                 continue;
             }
@@ -151,6 +170,7 @@ public sealed partial class TautulliWatchAggregator(
     private async Task ResolveThroughPlexAsync(
         IReadOnlyList<TautulliHistoryRecord> movieRecords,
         Dictionary<SourceMovieReference, MovieIdentityCorrelation> correlations,
+        Dictionary<int, ConflictingIds> conflicts,
         DateTimeOffset asOfUtc,
         CancellationToken cancellationToken)
     {
@@ -227,7 +247,9 @@ public sealed partial class TautulliWatchAggregator(
 
             if (tmdbIds.Count > 1 || imdbIds.Count > 1)
             {
-                // Conflicting identifiers name more than one movie: none of them is trusted.
+                // Conflicting identifiers name more than one movie: none of them is trusted, and each of them keeps
+                // unknown watch activity rather than zero plays.
+                conflicts[key] = new(tmdbIds, imdbIds);
                 ambiguous++;
 
                 continue;
@@ -292,6 +314,9 @@ public sealed partial class TautulliWatchAggregator(
             ambiguous,
             failed);
     }
+
+    /// <summary>The TMDb and IMDb IDs Plex gave a movie whose IDs conflict.</summary>
+    private sealed record ConflictingIds(IReadOnlyList<int> TmdbIds, IReadOnlyList<string> ImdbIds);
 
     private static bool IsResolved(
         IReadOnlyDictionary<SourceMovieReference, MovieIdentityCorrelation> correlations,
